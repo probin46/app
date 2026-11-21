@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:camera/camera.dart';
@@ -12,11 +13,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:flutter_contacts/flutter_contacts.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:google_generative_ai/google_generative_ai.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -24,7 +20,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:photo_manager/photo_manager.dart' hide LatLng;
+import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -32,22 +28,15 @@ import 'package:video_player/video_player.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
-import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
 // ═══════════════════════════════════════════════════════════════════════════
 const String _kGiphyApiKey = '7tXB3cisPGymcszQX85JFOY6kp3Gz47T';
-const String _kGeminiModel = 'gemini-2.0-flash';
 
-// Field names in your Firestore `users` documents.
-// PhoneEntryScreen saves the number in `phone`; older docs may use `phone_number`.
-const String _kUserPhoneField = 'phone';
-const String _kUserPhoneLegacyField = 'phone_number';
 const String _kUserNameField = 'display_name';
 const String _kUserAvatarField = 'avatar_url';
-const String _kUserOnlineField = 'is_online';
 
 const Color _kAccent = Color(0xFF3390EC);
 const int _kPageSize = 80;
@@ -84,13 +73,6 @@ const List<String> _kWallpaperPresets = [
 // ═══════════════════════════════════════════════════════════════════════════
 String _fmtDur(int s) =>
     '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
-
-/// Keeps the last 10 digits so "+234 913 405 7359" and "0913 405 7359" match.
-String _digitsTail(String raw) {
-  final d = raw.replaceAll(RegExp(r'[^0-9]'), '');
-  if (d.length >= 10) return d.substring(d.length - 10);
-  return d;
-}
 
 double _c01(double v) => v < 0 ? 0.0 : (v > 1 ? 1.0 : v);
 
@@ -143,12 +125,6 @@ String _previewOf(Map<String, dynamic>? m) {
       return 'Sticker';
     case 'file':
       return '📎 ${m['file_name'] ?? 'File'}';
-    case 'location':
-      return '📍 Location';
-    case 'live_location':
-      return '📍 Live location';
-    case 'contact':
-      return '👤 ${m['contact_name'] ?? 'Contact'}';
     case 'system':
       return (m['content'] ?? m['text'] ?? '').toString();
     default:
@@ -173,6 +149,45 @@ Future<void> _openUrl(String url) async {
   } catch (_) {}
 }
 
+/// Turns any picked image into a 512x512 transparent PNG sticker.
+/// shape: 'rounded' | 'circle' | 'original'
+Future<Uint8List> _renderSticker(Uint8List source, String shape) async {
+  final codec = await ui.instantiateImageCodec(source, targetWidth: 1024);
+  final frame = await codec.getNextFrame();
+  final img = frame.image;
+  const s = 512.0;
+  final rec = ui.PictureRecorder();
+  final canvas = Canvas(rec, const Rect.fromLTWH(0, 0, s, s));
+  final iw = img.width.toDouble();
+  final ih = img.height.toDouble();
+  final paint = Paint()
+    ..isAntiAlias = true
+    ..filterQuality = FilterQuality.high;
+  if (shape == 'original') {
+    final scale = math.min(s / iw, s / ih);
+    final w = iw * scale;
+    final h = ih * scale;
+    final dst = Rect.fromLTWH((s - w) / 2, (s - h) / 2, w, h);
+    canvas.clipRRect(RRect.fromRectAndRadius(dst, const Radius.circular(28)));
+    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, iw, ih), dst, paint);
+  } else {
+    final scale = math.max(s / iw, s / ih);
+    final sw = s / scale;
+    final sh = s / scale;
+    final srcRect = Rect.fromLTWH((iw - sw) / 2, (ih - sh) / 2, sw, sh);
+    const dst = Rect.fromLTWH(0, 0, s, s);
+    if (shape == 'circle') {
+      canvas.clipPath(Path()..addOval(dst));
+    } else {
+      canvas.clipRRect(RRect.fromRectAndRadius(dst, const Radius.circular(96)));
+    }
+    canvas.drawImageRect(img, srcRect, dst, paint);
+  }
+  final out = await rec.endRecording().toImage(512, 512);
+  final data = await out.toByteData(format: ui.ImageByteFormat.png);
+  return data!.buffer.asUint8List();
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // NATIVE RECORDER (talks directly to MainActivity.kt)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -186,8 +201,8 @@ class _LocalRecorder {
     } catch (_) {}
   }
 
-  /// Optional: returns MediaRecorder.getMaxAmplitude() if MainActivity implements
-  /// an `amplitude` method. Returns null when it is not available.
+  /// Returns MediaRecorder.maxAmplitude when MainActivity implements an
+  /// `amplitude` method. Returns null when it is not available.
   Future<int?> amplitude() async {
     try {
       return await _channel.invokeMethod<int>('amplitude');
@@ -197,21 +212,12 @@ class _LocalRecorder {
   }
 }
 
-class _LumaContact {
-  final String name;
-  final String phone;
-  final String uid;
-  final String? avatar;
-  _LumaContact({required this.name, required this.phone, required this.uid, this.avatar});
-}
-
 class _ChatChoice {
   final String id;
   final String title;
   final String? avatar;
   _ChatChoice({required this.id, required this.title, this.avatar});
 }
-
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SCREEN
@@ -240,6 +246,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   final _picker = ImagePicker();
   final _audioPlayer = AudioPlayer();
   final _LocalRecorder _audioRecorder = _LocalRecorder();
+  final ValueNotifier<int> _infoTick = ValueNotifier<int>(0);
 
   // Session
   String? _me;
@@ -247,8 +254,21 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   bool _isMePremium = false;
   Map<String, dynamic>? _channel;
   Map<String, dynamic>? _myData;
-  String? _wallpaper;
   String? _loadError;
+
+  // Wallpapers: the newest of (channel wallpaper, my personal wallpaper) wins
+  String? _channelWallpaper;
+  int _channelWallpaperMs = 0;
+  String? _personalWallpaper;
+  int _personalWallpaperMs = 0;
+
+  String? get _wallpaper {
+    final c = _channelWallpaper;
+    final p = _personalWallpaper;
+    if (p == null) return c;
+    if (c == null) return p;
+    return _channelWallpaperMs > _personalWallpaperMs ? c : p;
+  }
 
   // Messages
   List<Map<String, dynamic>> _live = [];
@@ -256,6 +276,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   List<Map<String, dynamic>> _visible = [];
   List<Map<String, dynamic>> _scheduled = [];
   List<Map<String, dynamic>> _pins = [];
+  List<Map<String, dynamic>> _myStickers = [];
   DateTime? _nextDue;
   int _pinIndex = 0;
   bool _messagesLoaded = false;
@@ -268,6 +289,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   StreamSubscription? _chanSub;
   StreamSubscription? _pinSub;
   StreamSubscription? _meSub;
+  StreamSubscription? _stickerSub;
   Timer? _loadingFallback;
   Timer? _ticker;
   Timer? _flashTimer;
@@ -305,7 +327,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   bool _recCancel = false;
   int _recSeconds = 0;
   DateTime? _recStart;
-  bool _ampSupported = true;
+  bool _ampReal = true; // flips to false when MainActivity has no amplitude()
+  double _simLevel = 0.3;
+  final math.Random _rnd = math.Random();
   final List<double> _ampSamples = [];
 
   // Audio playback
@@ -366,6 +390,12 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   String get _description => (_channel?['description'] ?? _channel?['about'] ?? '').toString();
+  String get _channelLink {
+    final l = _channel?['invite_link'];
+    if (l is String && l.isNotEmpty) return l;
+    return 'lumachat://channel/${widget.channelId}';
+  }
+
   String get _mySignature {
     final n = _myData?[_kUserNameField];
     if (n is String && n.isNotEmpty) return n;
@@ -408,6 +438,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     _listenToMessages();
     _listenToPins();
     _listenToMe();
+    _listenToStickers();
     _loadWallpaper();
   }
 
@@ -450,9 +481,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     _chanSub?.cancel();
     _pinSub?.cancel();
     _meSub?.cancel();
+    _stickerSub?.cancel();
     for (final t in _viewTimers.values) {
       t.cancel();
     }
+    _infoTick.dispose();
     _messageController.dispose();
     _messageFocus.dispose();
     _scrollController.dispose();
@@ -472,7 +505,6 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         changed = true;
       }
     }
-    // A scheduled post became due: show it.
     final due = _nextDue;
     if (due != null && !due.isAfter(DateTime.now())) {
       _refreshVisible();
@@ -497,8 +529,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       setState(() {
         _channel = doc.data();
         final w = _channel?['wallpaper_url'];
-        if (_wallpaper == null && w is String && w.isNotEmpty) _wallpaper = w;
+        _channelWallpaper = (w is String && w.isNotEmpty) ? w : null;
+        final ts = _channel?['wallpaper_updated_at'];
+        _channelWallpaperMs = ts is Timestamp ? ts.millisecondsSinceEpoch : 0;
       });
+      _infoTick.value++;
     }, onError: (e) {
       if (mounted) {
         setState(() {
@@ -517,6 +552,20 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         _myData = d;
         _isMePremium = d['is_premium'] == true;
       });
+    }, onError: (_) {});
+  }
+
+  void _listenToStickers() {
+    _stickerSub = FirebaseFirestore.instance
+        .collection('users')
+        .doc(_me)
+        .collection('stickers')
+        .orderBy('created_at', descending: true)
+        .limit(100)
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      setState(() => _myStickers = snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}).toList());
     }, onError: (_) {});
   }
 
@@ -558,6 +607,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         if (loaded.length < _kPageSize && !snap.metadata.isFromCache) _noMoreOlder = true;
         _refreshVisible();
       });
+      _infoTick.value++;
 
       if (!_firstSnapshotDone && _messagesLoaded) {
         _firstSnapshotDone = true;
@@ -598,10 +648,16 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       if (doc.exists && mounted) {
         final data = doc.data();
         final walls = data?['chat_wallpapers'];
-        if (walls is Map && walls[widget.channelId] is String) {
-          final v = walls[widget.channelId] as String;
-          if (v.isNotEmpty) setState(() => _wallpaper = v);
-        }
+        final times = data?['chat_wallpaper_times'];
+        setState(() {
+          if (walls is Map && walls[widget.channelId] is String) {
+            final v = walls[widget.channelId] as String;
+            if (v.isNotEmpty) _personalWallpaper = v;
+          }
+          if (times is Map && times[widget.channelId] is num) {
+            _personalWallpaperMs = (times[widget.channelId] as num).toInt();
+          }
+        });
       }
     } catch (_) {}
   }
@@ -622,6 +678,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       } catch (_) {}
     }
     if (mounted) setState(() {});
+    _infoTick.value++;
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -949,6 +1006,92 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     if (id != null && mounted) setState(() => _activePanel = null);
   }
 
+  // ─── Custom stickers ───
+  Future<AssetEntity?> _pickAsset(String title) {
+    return Navigator.push<AssetEntity>(
+      context,
+      MaterialPageRoute(fullscreenDialog: true, builder: (_) => _GalleryPickerScreen(title: title)),
+    );
+  }
+
+  Future<File?> _assetToJpeg(AssetEntity a, {int w = 1080, int h = 1080}) async {
+    try {
+      final data = await a.thumbnailDataWithSize(ThumbnailSize(w, h), quality: 88);
+      if (data == null) return null;
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/pick_${DateTime.now().millisecondsSinceEpoch}.jpg');
+      await f.writeAsBytes(data);
+      return f;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _createSticker() async {
+    final me = _me;
+    if (me == null) return;
+    final asset = await _pickAsset('Pick a photo for your sticker');
+    if (asset == null || !mounted) return;
+    final raw = await asset.thumbnailDataWithSize(const ThumbnailSize(1024, 1024), quality: 95);
+    if (raw == null) {
+      _showSnack('Could not read that image');
+      return;
+    }
+    if (!mounted) return;
+    final png = await showDialog<Uint8List>(
+      context: context,
+      builder: (_) => _StickerEditorDialog(source: raw),
+    );
+    if (png == null || !mounted) return;
+    _showSnack('Creating sticker...');
+    try {
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/sticker_${DateTime.now().millisecondsSinceEpoch}.png');
+      await f.writeAsBytes(png);
+      final url = await CloudinaryService.uploadImage(f, 'luma/stickers');
+      if (url == null) {
+        _showSnack('Upload failed');
+        return;
+      }
+      await _saveSticker(url);
+      _showSnack('Sticker added to your collection');
+    } catch (e) {
+      _showSnack('Could not create sticker: $e');
+    }
+  }
+
+  Future<void> _saveSticker(String url) async {
+    final me = _me;
+    if (me == null) return;
+    if (_myStickers.any((s) => s['url'] == url)) {
+      _showSnack('Already in your stickers');
+      return;
+    }
+    final id = const Uuid().v4();
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(me).collection('stickers').doc(id).set({
+        'id': id,
+        'url': url,
+        'created_at': FieldValue.serverTimestamp(),
+      });
+      _showSnack('Added to your stickers');
+    } catch (e) {
+      _showSnack('Could not save sticker: $e');
+    }
+  }
+
+  Future<void> _deleteSticker(String id) async {
+    final me = _me;
+    if (me == null) return;
+    final ok = await _confirm('Delete sticker?', 'It will be removed from your collection.');
+    if (!ok) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(me).collection('stickers').doc(id).delete();
+    } catch (e) {
+      _showSnack('Could not delete: $e');
+    }
+  }
+
   Future<void> _sendAssets(List<AssetEntity> assets) async {
     final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     for (var i = 0; i < assets.length; i++) {
@@ -1134,8 +1277,16 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // VOICE POSTS
+  // VOICE POSTS (with live waveform)
   // ═══════════════════════════════════════════════════════════════════════
+  double _nextAmplitudeSample(int? real) {
+    if (_ampReal && real != null) return math.sqrt(_c01(real / 32767.0));
+    // No native amplitude: animate a natural-looking voice wave instead.
+    final target = 0.12 + _rnd.nextDouble() * 0.88;
+    _simLevel += (target - _simLevel) * 0.55;
+    return _c01(_simLevel);
+  }
+
   Future<void> _startRecording() async {
     if (_isRecording || _recStarting || !_isAdmin) return;
     _recStarting = true;
@@ -1152,7 +1303,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       await _audioRecorder.start(path);
       HapticFeedback.mediumImpact();
       _ampSamples.clear();
-      _ampSupported = true;
+      _ampReal = true;
+      _simLevel = 0.3;
       _recStart = DateTime.now();
       if (!mounted) return;
       setState(() {
@@ -1161,15 +1313,15 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         _recCancel = false;
       });
       _ampTimer?.cancel();
-      _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
+      _ampTimer = Timer.periodic(const Duration(milliseconds: 80), (_) async {
         if (!_isRecording) return;
-        final a = await _audioRecorder.amplitude();
-        if (a == null) {
-          _ampSupported = false;
-          _ampTimer?.cancel();
-          return;
+        int? real;
+        if (_ampReal) {
+          real = await _audioRecorder.amplitude();
+          if (real == null) _ampReal = false;
         }
-        _ampSamples.add(math.sqrt(_c01(a / 32767.0)));
+        if (!_isRecording) return;
+        _ampSamples.add(_nextAmplitudeSample(real));
         if (mounted) setState(() {});
       });
     } catch (e) {
@@ -1184,7 +1336,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   List<int>? _buildWaveform() {
-    if (!_ampSupported || _ampSamples.length < 8) return null;
+    if (_ampSamples.length < 8) return null;
     const bars = 40;
     final out = <int>[];
     for (var i = 0; i < bars; i++) {
@@ -1481,15 +1633,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Map<String, dynamic> _forwardPayload(Map<String, dynamic> m) {
-    const keep = [
-      'type', 'media_type', 'text', 'media_url', 'file_name', 'duration', 'waveform',
-      'latitude', 'longitude', 'accuracy',
-    ];
+    const keep = ['type', 'media_type', 'text', 'media_url', 'file_name', 'duration', 'waveform'];
     final out = <String, dynamic>{};
     for (final k in keep) {
       if (m[k] != null) out[k] = m[k];
     }
-    if (out['type'] == 'live_location') out['type'] = 'location';
     out['forwarded_from'] = m['forwarded_from'] ?? _name;
     out['forwarded_from_id'] = m['forwarded_from_id'] ?? widget.channelId;
     return out;
@@ -1720,10 +1868,6 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  void _openChannelInfo() {
-    Navigator.pushNamed(context, '/channel_info', arguments: {'channelId': widget.channelId});
-  }
-
   void _onBackPressed() {
     if (_activePanel != null) {
       setState(() => _activePanel = null);
@@ -1754,7 +1898,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: GestureDetector(
-                onTap: _openChannelInfo,
+                onTap: _showChannelInfo,
                 child: Container(
                   height: 46,
                   padding: const EdgeInsets.fromLTRB(4, 0, 12, 0),
@@ -2092,97 +2236,263 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  Widget _buildPost(Map<String, dynamic> m, ThemeData theme, bool isDark) {
-    final id = m['id'].toString();
-    final selected = _selectedIds.contains(id);
-    final baseColor = isDark ? const Color(0xFF1F2C34) : Colors.white;
-    var color = baseColor;
-    if (selected) color = Color.alphaBlend(_kAccent.withOpacity(0.3), baseColor);
-    if (_highlightId == id) color = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
+  // ═══════════════════════════════════════════════════════════════════════
+  // POST CARD (shrink-wrapped like Telegram, with inline footer)
+  // ═══════════════════════════════════════════════════════════════════════
+  double _metaReserve(Map<String, dynamic> m) {
+    var w = 46.0; // time
+    if (m['_pending'] != true) w += 52; // eye + views
+    if (m['is_silent'] == true) w += 16;
+    if (m['edited'] == true) w += 38;
+    final sig = m['signature']?.toString();
+    if (sig != null && sig.isNotEmpty) w += math.min(sig.length * 6.5, 100) + 10;
+    return w;
+  }
 
-    final metaColor = theme.colorScheme.onSurface.withOpacity(0.5);
+  /// Views + time footer. onMedia = white pill that sits on top of a photo/video/sticker.
+  Widget _metaRow(Map<String, dynamic> m, ThemeData theme, {bool onMedia = false}) {
+    final metaColor = onMedia ? Colors.white : theme.colorScheme.onSurface.withOpacity(0.5);
     final views = (m['views'] as num?)?.toInt() ?? 0;
-    final reactions = m['reactions'];
-    final hasReactions = _reactionsEnabled && reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
-    final maxW = MediaQuery.of(context).size.width * 0.92;
-    final signature = m['signature']?.toString();
-    final commentsCount = (m['comments_count'] as num?)?.toInt() ?? 0;
-
-    final card = AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      constraints: BoxConstraints(maxWidth: maxW),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 2, offset: const Offset(0, 1))],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (m['forwarded_from'] != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                'Forwarded from ${m['forwarded_from']}',
-                style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: _kAccent, fontWeight: FontWeight.w600),
-              ),
+    final sig = m['signature']?.toString();
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (sig != null && sig.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 100),
+              child: Text(sig,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: onMedia ? Colors.white : _kAccent, fontWeight: FontWeight.w600)),
             ),
-          ..._contentWidgets(m, theme, isDark),
-          if (hasReactions) _reactionsRow(m),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (signature != null && signature.isNotEmpty)
-                Flexible(
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Text(signature, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: _kAccent, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-              const Spacer(),
-              if (m['_pending'] == true)
-                Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.access_time, size: 12, color: metaColor))
-              else ...[
-                Icon(Icons.remove_red_eye_outlined, size: 13, color: metaColor),
-                const SizedBox(width: 3),
-                Text(_formatViews(views), style: TextStyle(fontSize: 11, color: metaColor)),
-                const SizedBox(width: 8),
-              ],
-              if (m['is_silent'] == true)
-                Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.notifications_off_outlined, size: 11, color: metaColor)),
-              if (m['edited'] == true)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Text('edited', style: TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: metaColor)),
-                ),
-              Text(DateFormat('HH:mm').format(_msgTime(m)), style: TextStyle(fontSize: 10.5, color: metaColor)),
-            ],
           ),
-          if (_commentsEnabled && m['_pending'] != true) ...[
-            const Divider(height: 14),
-            GestureDetector(
-              onTap: () => _openComments(m),
-              behavior: HitTestBehavior.opaque,
-              child: Row(
-                children: [
-                  const Icon(Icons.chat_bubble_outline, size: 16, color: _kAccent),
-                  const SizedBox(width: 8),
-                  Text(
-                    commentsCount == 0 ? 'Leave a comment' : '$commentsCount comment${commentsCount == 1 ? '' : 's'}',
-                    style: const TextStyle(fontSize: 13, color: _kAccent, fontWeight: FontWeight.w600),
-                  ),
-                  const Spacer(),
-                  const Icon(Icons.chevron_right, size: 18, color: _kAccent),
-                ],
-              ),
-            ),
-          ],
+        if (m['_pending'] == true)
+          Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.access_time, size: 12, color: metaColor))
+        else ...[
+          Icon(Icons.remove_red_eye_outlined, size: 13, color: metaColor),
+          const SizedBox(width: 3),
+          Text(_formatViews(views), style: TextStyle(fontSize: 11, color: metaColor)),
+          const SizedBox(width: 8),
         ],
+        if (m['is_silent'] == true)
+          Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.notifications_off_outlined, size: 11, color: metaColor)),
+        if (m['edited'] == true)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Text('edited', style: TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: metaColor)),
+          ),
+        Text(DateFormat('HH:mm').format(_msgTime(m)), style: TextStyle(fontSize: 10.5, color: metaColor)),
+      ],
+    );
+    if (!onMedia) return row;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(color: Colors.black.withOpacity(0.45), borderRadius: BorderRadius.circular(10)),
+      child: row,
+    );
+  }
+
+  Widget _withOverlay(Widget media, Widget? overlay) {
+    if (overlay == null) return media;
+    return Stack(children: [media, Positioned(right: 6, bottom: 6, child: overlay)]);
+  }
+
+  Widget _commentsChip(Map<String, dynamic> m, {required bool solid, required bool isDark}) {
+    final count = (m['comments_count'] as num?)?.toInt() ?? 0;
+    final label = count == 0 ? 'Leave a comment' : '$count comment${count == 1 ? '' : 's'}';
+    return GestureDetector(
+      onTap: () => _openComments(m),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+        decoration: BoxDecoration(
+          color: solid ? (isDark ? const Color(0xFF1F2C34) : Colors.white) : _kAccent.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: solid ? [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 3, offset: const Offset(0, 1))] : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.chat_bubble_outline, size: 15, color: _kAccent),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 13, color: _kAccent, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 2),
+            const Icon(Icons.chevron_right, size: 16, color: _kAccent),
+          ],
+        ),
       ),
     );
+  }
+
+  Widget _buildPost(Map<String, dynamic> m, ThemeData theme, bool isDark) {
+    final id = m['id'].toString();
+    final type = (m['type'] ?? m['media_type'] ?? 'text').toString();
+    final url = m['media_url']?.toString();
+    final text = (m['text'] ?? '').toString();
+    final selected = _selectedIds.contains(id);
+    final highlighted = _highlightId == id;
+
+    final frameless = (type == 'sticker' || type == 'gif') && url != null && text.isEmpty;
+    final isImgVid = (type == 'image' || type == 'video') && url != null;
+    final isAudio = type == 'audio' && url != null;
+    final isFile = type == 'file' && url != null;
+    final link = (type == 'text' && text.isNotEmpty) ? _firstUrl(text) : null;
+
+    final baseColor = isDark ? const Color(0xFF1F2C34) : Colors.white;
+    var color = frameless ? Colors.transparent : baseColor;
+    if (selected) color = Color.alphaBlend(_kAccent.withOpacity(0.3), color);
+    if (highlighted) color = Color.alphaBlend(_kAccent.withOpacity(0.35), color);
+
+    // Inner width: null = shrink-wrap to the text (like Telegram).
+    double? innerW;
+    if (isImgVid) {
+      innerW = 270;
+    } else if (isAudio || isFile) {
+      innerW = 238;
+    } else if (link != null) {
+      innerW = 230;
+    } else if ((type == 'sticker' || type == 'gif') && url != null) {
+      innerW = 230;
+    }
+
+    final overlayMeta = (isImgVid || frameless) && text.isEmpty;
+    final inlineMeta = text.isNotEmpty && innerW == null;
+    final needFooter = !inlineMeta && !overlayMeta;
+    final reactions = m['reactions'];
+    final hasReactions = _reactionsEnabled && reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
+    final showComments = _commentsEnabled && m['_pending'] != true;
+    final onSurface = theme.colorScheme.onSurface;
+
+    Widget pad(Widget w, {double top = 0}) =>
+        Padding(padding: EdgeInsets.fromLTRB(isImgVid ? 9 : 0, top, isImgVid ? 9 : 0, 0), child: w);
+
+    final parts = <Widget>[];
+
+    if (m['forwarded_from'] != null) {
+      parts.add(Padding(
+        padding: isImgVid ? const EdgeInsets.fromLTRB(9, 6, 9, 4) : const EdgeInsets.only(bottom: 4),
+        child: Text(
+          'Forwarded from ${m['forwarded_from']}',
+          style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: _kAccent, fontWeight: FontWeight.w600),
+        ),
+      ));
+    }
+
+    final pill = overlayMeta ? _metaRow(m, theme, onMedia: true) : null;
+    if (url != null) {
+      switch (type) {
+        case 'image':
+          parts.add(_withOverlay(_imageBubble(m, url), pill));
+          break;
+        case 'video':
+          parts.add(_withOverlay(
+            ClipRRect(borderRadius: BorderRadius.circular(15), child: _VideoBubble(key: ValueKey('vid_${m['id']}'), url: url)),
+            pill,
+          ));
+          break;
+        case 'audio':
+          parts.add(_buildAudioBubble(m, theme));
+          break;
+        case 'file':
+          parts.add(_buildFileBubble(m, theme));
+          break;
+        case 'sticker':
+          parts.add(_withOverlay(
+            CachedNetworkImage(
+              imageUrl: url,
+              width: 150,
+              height: 150,
+              fit: BoxFit.contain,
+              placeholder: (_, __) => const SizedBox(width: 150, height: 150),
+              errorWidget: (_, __, ___) => const SizedBox(width: 150, height: 150, child: Icon(Icons.broken_image, color: Colors.grey)),
+            ),
+            pill,
+          ));
+          break;
+        case 'gif':
+          parts.add(_withOverlay(
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: CachedNetworkImage(
+                imageUrl: url,
+                width: 220,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => const SizedBox(width: 220, height: 150),
+                errorWidget: (_, __, ___) => const SizedBox(width: 220, height: 120, child: Icon(Icons.broken_image, color: Colors.grey)),
+              ),
+            ),
+            pill,
+          ));
+          break;
+      }
+    }
+
+    if (text.isNotEmpty) {
+      final style = TextStyle(color: onSurface, fontSize: 16, height: 1.3);
+      final Widget body = inlineMeta
+          ? Stack(children: [
+              _RichMessageText(
+                text: text,
+                style: style,
+                mentionNames: const [],
+                mentionColor: _kAccent,
+                linkColor: _kAccent,
+                trailingWidth: _metaReserve(m),
+              ),
+              Positioned(right: 0, bottom: 0, child: _metaRow(m, theme)),
+            ])
+          : _RichMessageText(text: text, style: style, mentionNames: const [], mentionColor: _kAccent, linkColor: _kAccent);
+      parts.add(pad(body, top: parts.isEmpty ? 0 : 6));
+      if (link != null) parts.add(pad(_LinkPreviewCard(url: link), top: 6));
+    }
+
+    if (hasReactions && !frameless) parts.add(pad(_reactionsRow(m), top: 0));
+    if (needFooter && !frameless) parts.add(pad(Align(alignment: Alignment.centerRight, child: _metaRow(m, theme)), top: 4));
+    if (showComments && !frameless) parts.add(pad(_commentsChip(m, solid: false, isDark: isDark), top: 7));
+    if (isImgVid && parts.length > 1) parts.add(const SizedBox(height: 5));
+
+    final inner = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: parts);
+
+    final maxW = MediaQuery.of(context).size.width * 0.82;
+    final radius = const BorderRadius.only(
+      topLeft: Radius.circular(18),
+      topRight: Radius.circular(18),
+      bottomRight: Radius.circular(18),
+      bottomLeft: Radius.circular(5),
+    );
+
+    Widget card;
+    if (frameless) {
+      // Stickers / GIFs: no bubble, no background. Reactions + comments float beneath.
+      card = AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        constraints: BoxConstraints(maxWidth: maxW),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            inner,
+            if (hasReactions) _reactionsRow(m),
+            if (showComments) Padding(padding: const EdgeInsets.only(top: 4), child: _commentsChip(m, solid: true, isDark: isDark)),
+          ],
+        ),
+      );
+    } else {
+      card = AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        constraints: BoxConstraints(maxWidth: maxW),
+        padding: isImgVid ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(12, 7, 12, 6),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: radius,
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.07), blurRadius: 3, offset: const Offset(0, 1))],
+        ),
+        child: innerW != null ? SizedBox(width: innerW, child: inner) : inner,
+      );
+    }
 
     final row = Row(
       mainAxisAlignment: MainAxisAlignment.start,
@@ -2191,8 +2501,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         if (_multiSelectMode)
           Padding(
             padding: const EdgeInsets.only(right: 6, left: 2),
-            child: Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                color: selected ? _kAccent : Colors.grey, size: 22),
+            child: Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked, color: selected ? _kAccent : Colors.grey, size: 22),
           ),
         Flexible(
           child: GestureDetector(
@@ -2210,7 +2519,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       ],
     );
 
-    return Padding(padding: const EdgeInsets.only(bottom: 8), child: row);
+    return Padding(padding: const EdgeInsets.only(bottom: 6), child: row);
   }
 
   Widget _reactionsRow(Map<String, dynamic> m) {
@@ -2243,92 +2552,32 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  List<Widget> _contentWidgets(Map<String, dynamic> m, ThemeData theme, bool isDark) {
-    final type = (m['type'] ?? m['media_type'] ?? 'text').toString();
-    final url = m['media_url']?.toString();
-    final out = <Widget>[];
-
-    switch (type) {
-      case 'image':
-        if (url != null) out.add(_imageBubble(m, url));
-        break;
-      case 'video':
-        if (url != null) out.add(_VideoBubble(key: ValueKey('vid_${m['id']}'), url: url));
-        break;
-      case 'audio':
-        if (url != null) out.add(_buildAudioBubble(m, theme));
-        break;
-      case 'sticker':
-      case 'gif':
-        if (url != null) {
-          out.add(ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: CachedNetworkImage(imageUrl: url, width: type == 'sticker' ? 160 : 240, fit: BoxFit.contain),
-          ));
-        }
-        break;
-      case 'file':
-        if (url != null) out.add(_buildFileBubble(m, theme));
-        break;
-      default:
-        break;
-    }
-
-    final text = (m['text'] ?? '').toString();
-    if (text.isNotEmpty) {
-      out.add(Padding(
-        padding: EdgeInsets.only(top: out.isEmpty ? 0 : 6),
-        child: _RichMessageText(
-          text: text,
-          style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15.5, height: 1.28),
-          mentionNames: const [],
-          mentionColor: _kAccent,
-          linkColor: _kAccent,
-        ),
-      ));
-      final link = type == 'text' ? _firstUrl(text) : null;
-      if (link != null) {
-        out.add(Padding(padding: const EdgeInsets.only(top: 6), child: _LinkPreviewCard(url: link)));
-      }
-    }
-    return out;
-  }
-
   Widget _imageBubble(Map<String, dynamic> m, String url) {
     return GestureDetector(
       onTap: () => _openMedia(m),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Stack(
-          alignment: Alignment.topRight,
-          children: [
-            CachedNetworkImage(
-              imageUrl: url,
-              width: double.infinity,
-              fit: BoxFit.cover,
-              placeholder: (_, __) => Container(
-                height: 180,
-                color: Colors.black12,
-                alignment: Alignment.center,
-                child: const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-              ),
-              errorWidget: (_, __, ___) => Container(
-                height: 120,
-                color: Colors.black12,
-                alignment: Alignment.center,
-                child: const Icon(Icons.broken_image, color: Colors.grey),
-              ),
+        borderRadius: BorderRadius.circular(15),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 340),
+          child: CachedNetworkImage(
+            imageUrl: url,
+            width: 270,
+            fit: BoxFit.cover,
+            placeholder: (_, __) => Container(
+              width: 270,
+              height: 180,
+              color: Colors.black12,
+              alignment: Alignment.center,
+              child: const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
             ),
-            Positioned(
-              top: 6,
-              right: 6,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                child: const Icon(Icons.download, size: 16, color: Colors.white),
-              ),
+            errorWidget: (_, __, ___) => Container(
+              width: 270,
+              height: 120,
+              color: Colors.black12,
+              alignment: Alignment.center,
+              child: const Icon(Icons.broken_image, color: Colors.grey),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -2464,6 +2713,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final pinned = _pins.any((p) => p['message_id'] == id);
     final hasDownload = m['media_url'] != null && (type == 'image' || type == 'video' || type == 'file' || type == 'audio');
     final canReact = _reactionsEnabled && _isMember;
+    final isStickerLike = (type == 'sticker' || type == 'gif') && m['media_url'] != null;
 
     showModalBottomSheet(
       context: context,
@@ -2526,6 +2776,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                     close();
                     _forwardMessages([m]);
                   }),
+                  if (_isAdmin && isStickerLike)
+                    _menuTile(Icons.sticky_note_2_outlined, 'Add to my stickers', () {
+                      close();
+                      _saveSticker(m['media_url'].toString());
+                    }),
                   if (_isAdmin)
                     _menuTile(pinned ? Icons.push_pin_outlined : Icons.push_pin, pinned ? 'Unpin' : 'Pin', () {
                       close();
@@ -2620,52 +2875,47 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
-          // refresh once the user docs have been fetched
-          Future.delayed(const Duration(milliseconds: 700), () {
-            if (ctx.mounted) setSheet(() {});
-          });
-          return SafeArea(
-            child: Container(
-              margin: const EdgeInsets.all(10),
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.6),
-              decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: Text('Reactions', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+      builder: (ctx) => ValueListenableBuilder<int>(
+        valueListenable: _infoTick,
+        builder: (ctx, _, __) => SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(10),
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.6),
+            decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text('Reactions', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                ),
+                for (final e in entries) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                    child: Text('${e.key}  ${e.value.length}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                   ),
-                  for (final e in entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-                      child: Text('${e.key}  ${e.value.length}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                    ),
-                    for (final uid in e.value.take(50))
-                      ListTile(
-                        dense: true,
-                        leading: CircleAvatar(
-                          radius: 16,
-                          backgroundImage: _avatarOfUser(uid) != null ? CachedNetworkImageProvider(_avatarOfUser(uid)!) : null,
-                          child: _avatarOfUser(uid) == null ? const Icon(Icons.person, size: 16) : null,
-                        ),
-                        title: Text(uid == _me ? 'You' : _nameOfUser(uid)),
+                  for (final uid in e.value.take(50))
+                    ListTile(
+                      dense: true,
+                      leading: CircleAvatar(
+                        radius: 16,
+                        backgroundImage: _avatarOfUser(uid) != null ? CachedNetworkImageProvider(_avatarOfUser(uid)!) : null,
+                        child: _avatarOfUser(uid) == null ? const Icon(Icons.person, size: 16) : null,
                       ),
-                  ],
+                      title: Text(uid == _me ? 'You' : _nameOfUser(uid)),
+                    ),
                 ],
-              ),
+              ],
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // MORE MENU / SEARCH / WALLPAPER
+  // MORE MENU / SEARCH
   // ═══════════════════════════════════════════════════════════════════════
   void _showMoreMenu() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -2687,7 +2937,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                   const SizedBox(height: 6),
                   _menuTile(Icons.info_outline, 'Channel info', () {
                     close();
-                    _openChannelInfo();
+                    _showChannelInfo();
                   }),
                   _menuTile(Icons.search, 'Search', () {
                     close();
@@ -2723,17 +2973,12 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                   if (_isAdmin)
                     _menuTile(Icons.edit_outlined, 'Edit channel', () {
                       close();
-                      Navigator.pushNamed(context, '/edit_channel', arguments: {'channelId': widget.channelId});
+                      _showEditChannel();
                     }),
-                  if (_isAdmin && _subscriberCount >= 500)
-                    _menuTile(Icons.bar_chart, 'Statistics', () {
+                  if (_isAdmin)
+                    _menuTile(Icons.image_outlined, 'Wallpaper for all subscribers', () {
                       close();
-                      Navigator.pushNamed(context, '/channel_stats', arguments: {'channelId': widget.channelId});
-                    }),
-                  if (_isAdmin && _isMePremium)
-                    _menuTile(Icons.image_outlined, 'Set wallpaper for everyone', () {
-                      close();
-                      _setChannelWallpaper();
+                      _showWallpaperSheet(everyone: true);
                     }),
                   _menuTile(Icons.cleaning_services_outlined, 'Clear history', () {
                     close();
@@ -2823,50 +3068,61 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  Future<void> _setWallpaper(String? value) async {
+  // ═══════════════════════════════════════════════════════════════════════
+  // WALLPAPER (custom gallery, per-user OR for every subscriber)
+  // ═══════════════════════════════════════════════════════════════════════
+  Future<void> _applyWallpaper(String? value, {required bool everyone}) async {
     final me = _me;
     if (me == null) return;
-    setState(() => _wallpaper = value);
     try {
-      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
-        'chat_wallpapers': {widget.channelId: value ?? FieldValue.delete()},
-      }, SetOptions(merge: true));
+      if (everyone && _isAdmin) {
+        await _chatRef.update({
+          'wallpaper_url': value ?? FieldValue.delete(),
+          'wallpaper_updated_at': FieldValue.serverTimestamp(),
+        });
+        // The admin should see the channel wallpaper too, so drop a personal override.
+        if (_personalWallpaper != null) {
+          setState(() => _personalWallpaper = null);
+          await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
+            'chat_wallpapers': {widget.channelId: FieldValue.delete()},
+          }, SetOptions(merge: true));
+        }
+        _showSnack(value == null ? 'Channel wallpaper removed' : 'Wallpaper updated for all subscribers');
+      } else {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        setState(() {
+          _personalWallpaper = value;
+          _personalWallpaperMs = now;
+        });
+        await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
+          'chat_wallpapers': {widget.channelId: value ?? FieldValue.delete()},
+          'chat_wallpaper_times': {widget.channelId: now},
+        }, SetOptions(merge: true));
+      }
     } catch (e) {
       _showSnack('Could not save wallpaper: $e');
     }
   }
 
-  Future<void> _pickWallpaperFromGallery() async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
+  Future<void> _pickWallpaperFromGallery({required bool everyone}) async {
+    final asset = await _pickAsset('Choose wallpaper');
+    if (asset == null || !mounted) return;
     _showSnack('Uploading wallpaper...');
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/wallpapers');
+    final file = await _assetToJpeg(asset, w: 1440, h: 2560);
+    if (file == null) {
+      _showSnack('Could not read that image');
+      return;
+    }
+    final url = await CloudinaryService.uploadImage(file, everyone ? 'luma/channel_walls' : 'luma/wallpapers');
     if (url == null) {
       _showSnack('Upload failed');
       return;
     }
     if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await _setWallpaper(url);
+    await _applyWallpaper(url, everyone: everyone);
   }
 
-  Future<void> _setChannelWallpaper() async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
-    _showSnack('Uploading wallpaper...');
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/channel_walls');
-    if (url == null) {
-      _showSnack('Upload failed');
-      return;
-    }
-    try {
-      await _chatRef.update({'wallpaper_url': url});
-      _showSnack('Wallpaper updated for everyone');
-    } catch (e) {
-      _showSnack('Could not update: $e');
-    }
-  }
-
-  Widget _wallpaperSwatch(String value) {
+  Widget _wallpaperSwatch(String value, String? current, VoidCallback onTap) {
     BoxDecoration deco;
     try {
       if (value.startsWith('color:')) {
@@ -2881,12 +3137,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     } catch (_) {
       deco = BoxDecoration(color: Colors.grey, borderRadius: BorderRadius.circular(12));
     }
-    final selected = _wallpaper == value;
+    final selected = current == value;
     return GestureDetector(
-      onTap: () {
-        Navigator.pop(context);
-        _setWallpaper(value);
-      },
+      onTap: onTap,
       child: Container(
         decoration: deco.copyWith(border: Border.all(color: selected ? _kAccent : Colors.black12, width: selected ? 3 : 1)),
         child: selected ? const Center(child: Icon(Icons.check, color: Colors.white)) : null,
@@ -2894,2321 +3147,647 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  void _showWallpaperSheet() {
+  void _showWallpaperSheet({bool everyone = false}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    var forAll = everyone && _isAdmin;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Wallpaper (only for you)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 150,
-                child: GridView.count(
-                  crossAxisCount: 6,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: _kWallpaperPresets.map(_wallpaperSwatch).toList(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Choose from gallery'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickWallpaperFromGallery();
-                },
-              ),
-              if (_wallpaper != null)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
-                  title: const Text('Remove wallpaper', style: TextStyle(color: Colors.red)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _setWallpaper(null);
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════════
-  // BOTTOM AREA (admin composer / subscriber footer / selection bar)
-  // ═══════════════════════════════════════════════════════════════════════
-  Widget _buildBottomArea(ThemeData theme, bool isDark) {
-    Widget main;
-    if (_multiSelectMode) {
-      main = _buildMultiSelectBar(theme, isDark);
-    } else if (_isAdmin) {
-      main = _buildComposer(theme, isDark);
-    } else {
-      main = _buildSubscriberFooter(theme, isDark);
-    }
-    final showBars = !_multiSelectMode && _isAdmin;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (showBars && _editingId != null) _buildEditBar(theme, isDark),
-        if (showBars && _hasSelection) _buildFormatBar(theme, isDark),
-        if (showBars && _signaturesEnabled) _buildSignatureBanner(),
-        SafeArea(
-          top: false,
-          bottom: _activePanel == null,
-          child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 8), child: main),
-        ),
-        if (_activePanel != null && _isAdmin) _buildPanel(theme, isDark),
-      ],
-    );
-  }
-
-  Widget _buildSubscriberFooter(ThemeData theme, bool isDark) {
-    final member = _isMember;
-    final label = !member ? 'JOIN' : (_isMuted ? 'UNMUTE' : 'MUTE');
-    final icon = !member ? Icons.add : (_isMuted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined);
-    return Container(
-      height: 48,
-      decoration: _headerDecoration(isDark, radius: 26),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(26),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(26),
-          onTap: member ? _toggleMute : _joinChannel,
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 18, color: _kAccent),
-                const SizedBox(width: 8),
-                Text(label, style: const TextStyle(color: _kAccent, fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _barShell(bool isDark, Widget child) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-      decoration: _headerDecoration(isDark, radius: 16),
-      child: child,
-    );
-  }
-
-  Widget _buildEditBar(ThemeData theme, bool isDark) {
-    final msg = _findMessage(_editingId);
-    return _barShell(
-      isDark,
-      Row(children: [
-        const Icon(Icons.edit, size: 20, color: _kAccent),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Edit post', style: TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
-            Text(msg != null ? _stripFormatting((msg['text'] ?? '').toString()) : '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-          ]),
-        ),
-        IconButton(icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
-      ]),
-    );
-  }
-
-  Widget _buildFormatBar(ThemeData theme, bool isDark) {
-    Widget btn(String label, VoidCallback onTap, {TextStyle? style}) {
-      return Expanded(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Center(child: Text(label, style: style ?? const TextStyle(fontSize: 15))),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: _headerDecoration(isDark, radius: 16),
-      child: Row(children: [
-        btn('B', () => _wrapSelection('**'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-        btn('I', () => _wrapSelection('__'), style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 16)),
-        btn('Mono', () => _wrapSelection('`'), style: const TextStyle(fontFamily: 'monospace', fontSize: 14)),
-        btn('Spoiler', () => _wrapSelection('||'), style: const TextStyle(fontSize: 14)),
-      ]),
-    );
-  }
-
-  Widget _buildSignatureBanner() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-      child: Row(children: [
-        const Icon(Icons.draw_outlined, size: 14, color: _kAccent),
-        const SizedBox(width: 6),
-        Text('Posting as $_mySignature', style: const TextStyle(fontSize: 12, color: _kAccent, fontWeight: FontWeight.w600)),
-      ]),
-    );
-  }
-
-  Widget _buildMultiSelectBar(ThemeData theme, bool isDark) {
-    final selected = _visible.where((m) => _selectedIds.contains(m['id'])).toList();
-    return Container(
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: _headerDecoration(isDark, radius: 26),
-      child: Row(children: [
-        IconButton(
-          icon: const Icon(Icons.close),
-          onPressed: () => setState(() {
-            _multiSelectMode = false;
-            _selectedIds.clear();
-          }),
-        ),
-        Text('${_selectedIds.length} selected', style: const TextStyle(fontWeight: FontWeight.bold)),
-        const Spacer(),
-        IconButton(
-          icon: const Icon(Icons.copy),
-          onPressed: selected.isEmpty
-              ? null
-              : () {
-                  final list = [...selected]..sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
-                  final txt = list
-                      .where((m) => (m['text'] ?? '').toString().isNotEmpty && m['type'] == 'text')
-                      .map((m) => m['text'].toString())
-                      .join('\n\n');
-                  if (txt.isEmpty) {
-                    _showSnack('Nothing to copy');
-                    return;
-                  }
-                  Clipboard.setData(ClipboardData(text: txt));
-                  _showSnack('Copied');
-                },
-        ),
-        IconButton(
-          icon: const Icon(Icons.forward),
-          onPressed: selected.isEmpty ? null : () => _forwardMessages(selected),
-        ),
-        if (_isAdmin)
-          IconButton(
-            icon: const Icon(Icons.delete, color: Colors.red),
-            onPressed: selected.isEmpty
-                ? null
-                : () async {
-                    final ok = await _confirm('Delete ${selected.length} post${selected.length == 1 ? '' : 's'}?', 'They will be removed for all subscribers.');
-                    if (!ok) return;
-                    for (final m in selected) {
-                      await _deletePost(m['id'].toString());
-                    }
-                    if (mounted) {
-                      setState(() {
-                        _multiSelectMode = false;
-                        _selectedIds.clear();
-                      });
-                    }
-                  },
-          ),
-      ]),
-    );
-  }
-
-  // ─── Admin composer ───
-  Widget _buildComposer(ThemeData theme, bool isDark) {
-    final iconColor = theme.colorScheme.onSurface.withOpacity(0.55);
-    final surface = isDark ? const Color(0xFF1F2C34) : Colors.white;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(
-              color: surface,
-              borderRadius: BorderRadius.circular(26),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.10), blurRadius: 6, offset: const Offset(0, 2))],
-            ),
-            child: _isRecording
-                ? _buildRecordingInner(theme)
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      SizedBox(
-                        width: 46,
-                        height: 48,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          icon: Icon(_activePanel != null ? Icons.keyboard : Icons.emoji_emotions_outlined, color: iconColor),
-                          onPressed: () {
-                            if (_activePanel != null) {
-                              setState(() => _activePanel = null);
-                              _messageFocus.requestFocus();
-                              SystemChannels.textInput.invokeMethod('TextInput.show');
-                            } else {
-                              FocusScope.of(context).unfocus();
-                              setState(() => _activePanel = 'emoji');
-                            }
-                          },
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _messageController,
-                          focusNode: _messageFocus,
-                          minLines: 1,
-                          maxLines: 6,
-                          textCapitalization: TextCapitalization.sentences,
-                          onTap: () {
-                            if (_activePanel != null) setState(() => _activePanel = null);
-                          },
-                          decoration: InputDecoration(
-                            hintText: 'Broadcast',
-                            hintStyle: TextStyle(color: Colors.grey[500], fontSize: 16),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            isDense: true,
-                            filled: false,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 44,
-                        height: 48,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          icon: Icon(Icons.attach_file, color: iconColor),
-                          onPressed: _showAttachmentSheet,
-                        ),
-                      ),
-                      if (!_hasText && _editingId == null)
-                        SizedBox(
-                          width: 44,
-                          height: 48,
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            icon: Icon(Icons.camera_alt_outlined, color: iconColor),
-                            onPressed: _pickFromCamera,
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        _buildSendButton(theme),
-      ],
-    );
-  }
-
-  Widget _buildSendButton(ThemeData theme) {
-    final showSend = _hasText || _editingId != null;
-    Widget icon;
-    if (_editingId != null) {
-      icon = const Icon(Icons.check, color: Colors.white, size: 24);
-    } else if (_hasText) {
-      icon = const Icon(Icons.send, color: Colors.white, size: 22);
-    } else {
-      icon = const Icon(Icons.mic, color: Colors.white, size: 24);
-    }
-    final size = _isRecording ? 60.0 : 48.0;
-    final circle = AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: _recCancel ? Colors.red : _kAccent,
-        shape: BoxShape.circle,
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 2))],
-      ),
-      child: Center(child: icon),
-    );
-    if (showSend) {
-      return GestureDetector(
-        onTap: () => _sendPost(),
-        onLongPress: _editingId == null ? _showSendOptions : null,
-        child: circle,
-      );
-    }
-    return GestureDetector(
-      onTap: () => _showSnack('Hold to record, release to send'),
-      onLongPressStart: (_) => _startRecording(),
-      onLongPressMoveUpdate: (d) {
-        final cancel = d.offsetFromOrigin.dx < -90;
-        if (cancel != _recCancel) setState(() => _recCancel = cancel);
-      },
-      onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
-      child: circle,
-    );
-  }
-
-  Widget _buildRecordingInner(ThemeData theme) {
-    final bars = _ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples;
-    return SizedBox(
-      height: 48,
-      child: Row(
-        children: [
-          const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
-          const SizedBox(width: 8),
-          Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _recCancel
-                ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
-                : (_ampSupported && bars.isNotEmpty
-                    ? SizedBox(
-                        height: 26,
-                        child: CustomPaint(
-                          painter: _WavePainter(bars: bars, progress: 1.0, active: Colors.red, inactive: Colors.red),
-                          size: Size.infinite,
-                        ),
-                      )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════════
-  // EMOJI / GIFs / STICKERS PANEL
-  // ═══════════════════════════════════════════════════════════════════════
-  Widget _buildPanel(ThemeData theme, bool isDark) {
-    final bg = isDark ? const Color(0xFF17212B) : Colors.white;
-    Widget content;
-    if (_activePanel == 'sticker') {
-      content = _GiphyPanel(key: const ValueKey('giphy_stickers'), isSticker: true, apiKey: _kGiphyApiKey, onSelected: _sendSticker);
-    } else if (_activePanel == 'gif') {
-      content = _GiphyPanel(key: const ValueKey('giphy_gifs'), isSticker: false, apiKey: _kGiphyApiKey, onSelected: _sendGif);
-    } else {
-      content = EmojiPicker(
-        textEditingController: _messageController,
-        config: Config(
-          height: 272,
-          emojiViewConfig: EmojiViewConfig(backgroundColor: bg, columns: 8, emojiSizeMax: 28),
-          categoryViewConfig: CategoryViewConfig(
-            backgroundColor: bg,
-            indicatorColor: _kAccent,
-            iconColorSelected: _kAccent,
-            iconColor: theme.colorScheme.onSurface.withOpacity(0.55),
-          ),
-          bottomActionBarConfig: BottomActionBarConfig(
-            backgroundColor: bg,
-            buttonColor: Colors.transparent,
-            buttonIconColor: theme.colorScheme.onSurface.withOpacity(0.7),
-          ),
-          searchViewConfig: SearchViewConfig(backgroundColor: bg),
-        ),
-      );
-    }
-    return Container(
-      height: 340,
-      color: bg,
-      child: Column(children: [Expanded(child: content), _buildPanelTabs(theme, isDark)]),
-    );
-  }
-
-  Widget _buildPanelTabs(ThemeData theme, bool isDark) {
-    Widget tab(String label, String key) {
-      final selected = _activePanel == key;
-      return GestureDetector(
-        onTap: () => setState(() => _activePanel = key),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
-          decoration: BoxDecoration(
-            color: selected ? (isDark ? const Color(0xFF2B394A) : const Color(0xFFE9E9EC)) : Colors.transparent,
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Text(label,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurface.withOpacity(0.55),
-              )),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.only(top: 4, bottom: 8),
-      child: SafeArea(
-        top: false,
-        child: Center(
-          child: Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1F2C34) : Colors.white,
-              borderRadius: BorderRadius.circular(26),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
-            ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker')]),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════════
-  // ATTACHMENT SHEET (gallery / files / music)
-  // ═══════════════════════════════════════════════════════════════════════
-  void _showAttachmentSheet() {
-    _selectedBottomTab = 0;
-    _selectedAssets.clear();
-    _assetsFuture = _loadAssets(RequestType.common);
-    _audioFuture = null;
-    _musicSearch.clear();
-    FocusScope.of(context).unfocus();
-    if (_activePanel != null) setState(() => _activePanel = null);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setModalState) {
-            final isDark = Theme.of(ctx).brightness == Brightness.dark;
-            final bg = isDark ? const Color(0xFF17212B) : Colors.white;
-            return Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-              child: Container(
-                height: MediaQuery.of(ctx).size.height * 0.85,
-                decoration: BoxDecoration(color: bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  child: Stack(
-                    children: [
-                      Column(
-                        children: [
-                          Container(
-                            margin: const EdgeInsets.only(top: 10, bottom: 10),
-                            height: 4,
-                            width: 40,
-                            decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2)),
-                          ),
-                          Expanded(child: _buildBottomSheetContent(_selectedBottomTab, setModalState)),
-                        ],
-                      ),
-                      if (_selectedBottomTab == 0 && _selectedAssets.isNotEmpty)
-                        Positioned(
-                          right: 16,
-                          bottom: 96 + MediaQuery.of(ctx).padding.bottom,
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _kAccent,
-                              foregroundColor: Colors.white,
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                            ),
-                            icon: const Icon(Icons.send, size: 18),
-                            label: Text('Post ${_selectedAssets.length}'),
-                            onPressed: () {
-                              final list = List<AssetEntity>.from(_selectedAssets);
-                              _selectedAssets.clear();
-                              Navigator.pop(ctx);
-                              _sendAssets(list);
-                            },
-                          ),
-                        ),
-                      Positioned(
-                        left: 12,
-                        right: 12,
-                        bottom: 12 + MediaQuery.of(ctx).padding.bottom,
-                        child: _buildBottomTabBar(setModalState),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildBottomSheetContent(int index, StateSetter setModalState) {
-    switch (index) {
-      case 0:
-        return _buildCustomImagePicker(setModalState);
-      case 1:
-        return _buildFilePicker();
-      case 2:
-        return _buildMusicPicker(setModalState);
-      default:
-        return const Center(child: Text('Select an option'));
-    }
-  }
-
-  Widget _buildCustomImagePicker(StateSetter setModalState) {
-    return FutureBuilder<List<AssetEntity>>(
-      future: _assetsFuture,
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        if (snap.hasError) {
-          return Center(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.photo_library_outlined, size: 48, color: Colors.grey),
-              const SizedBox(height: 8),
-              const Text('Allow access to your photos'),
-              const SizedBox(height: 8),
-              TextButton(onPressed: () async => await PhotoManager.openSetting(), child: const Text('Open settings')),
-              TextButton(onPressed: () => setModalState(() => _assetsFuture = _loadAssets(RequestType.common)), child: const Text('Retry')),
-            ]),
-          );
-        }
-        final assets = snap.data ?? [];
-        return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(2, 2, 2, 110),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 2, mainAxisSpacing: 2),
-          itemCount: assets.length + 1,
-          itemBuilder: (context, i) {
-            if (i == 0) return _CameraPreviewTile(onTap: () => _pickFromCamera(closeSheet: true));
-            final a = assets[i - 1];
-            final selIndex = _selectedAssets.indexWhere((e) => e.id == a.id);
-            return _AssetThumb(
-              key: ValueKey(a.id),
-              entity: a,
-              selectedIndex: selIndex,
-              onTap: () => setModalState(() {
-                if (selIndex >= 0) {
-                  _selectedAssets.removeAt(selIndex);
-                } else {
-                  _selectedAssets.add(a);
-                }
-              }),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildListTile(IconData icon, Color color, String title, String subtitle, {required VoidCallback onTap}) {
-    return ListTile(
-      leading: CircleAvatar(backgroundColor: color, child: Icon(icon, color: Colors.white)),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-      subtitle: Text(subtitle, style: TextStyle(color: Colors.grey[600])),
-      onTap: onTap,
-    );
-  }
-
-  Widget _buildFilePicker() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
-      children: [
-        _buildListTile(Icons.storage, Colors.green, 'Internal Storage', 'Browse your file system', onTap: () async {
-          FilePickerResult? result = await FilePicker.platform.pickFiles();
-          if (result != null && result.files.single.path != null) {
-            if (!mounted) return;
-            Navigator.pop(context);
-            await _uploadAndSendFile(File(result.files.single.path!), result.files.single.name);
-          }
-        }),
-        _buildListTile(Icons.videocam, Colors.orange, 'Video', 'Pick a video from your gallery', onTap: () async {
-          Navigator.pop(context);
-          final x = await _picker.pickVideo(source: ImageSource.gallery);
-          if (x == null) return;
-          final file = File(x.path);
-          final size = await file.length();
-          final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
-          if (size > limit) {
-            _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
-            return;
-          }
-          _showSnack('Uploading...');
-          final url = await CloudinaryService.uploadVideo(file, 'luma/channels');
-          if (url == null) {
-            _showSnack('Upload failed');
-            return;
-          }
-          if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-          await _postMessage({'type': 'video', 'media_type': 'video', 'media_url': url});
-        }),
-      ],
-    );
-  }
-
-  Widget _buildMusicPicker(StateSetter setModalState) {
-    _audioFuture ??= _loadAssets(RequestType.audio, size: 200);
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(12.0),
-          child: TextField(
-            controller: _musicSearch,
-            onChanged: (_) => setModalState(() {}),
-            decoration: InputDecoration(
-              hintText: 'Search music',
-              prefixIcon: const Icon(Icons.search),
-              filled: true,
-              fillColor: Colors.grey.withOpacity(0.15),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide.none),
-            ),
-          ),
-        ),
-        ListTile(
-          leading: const CircleAvatar(backgroundColor: Colors.blue, child: Icon(Icons.audio_file, color: Colors.white)),
-          title: const Text('Pick Audio File from Device'),
-          subtitle: const Text('Select an MP3 or M4A'),
-          onTap: () async {
-            FilePickerResult? result = await FilePicker.platform.pickFiles(type: FileType.audio);
-            if (result != null && result.files.single.path != null) {
-              if (!mounted) return;
-              Navigator.pop(context);
-              _showSnack('Uploading audio...');
-              final file = File(result.files.single.path!);
-              final url = await CloudinaryService.uploadAudio(file, 'luma/music');
-              if (url != null) {
-                if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                await _postMessage({'type': 'audio', 'media_type': 'audio', 'media_url': url, 'file_name': result.files.single.name});
-              } else {
-                _showSnack('Upload failed');
-              }
-            }
-          },
-        ),
-        Expanded(
-          child: FutureBuilder<List<AssetEntity>>(
-            future: _audioFuture,
-            builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-              if (snap.hasError) {
-                return Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Text('Allow access to your music'),
-                    TextButton(onPressed: () async => await PhotoManager.openSetting(), child: const Text('Open settings')),
-                    TextButton(onPressed: () => setModalState(() => _audioFuture = _loadAssets(RequestType.audio, size: 200)), child: const Text('Retry')),
-                  ]),
-                );
-              }
-              final q = _musicSearch.text.trim().toLowerCase();
-              final items = (snap.data ?? []).where((a) => q.isEmpty || (a.title ?? '').toLowerCase().contains(q)).toList();
-              if (items.isEmpty) return const Center(child: Text('No music found'));
-              return ListView.builder(
-                padding: const EdgeInsets.only(bottom: 110),
-                itemCount: items.length,
-                itemBuilder: (context, i) {
-                  final a = items[i];
-                  final title = (a.title == null || a.title!.isEmpty) ? 'Audio' : a.title!;
-                  return ListTile(
-                    leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.music_note, color: Colors.white)),
-                    title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(_fmtDur(a.duration), style: TextStyle(color: Colors.grey[600])),
-                    onTap: () async {
-                      final file = await a.file;
-                      if (file == null) {
-                        _showSnack('Could not read this file');
-                        return;
-                      }
-                      if (!mounted) return;
-                      Navigator.pop(context);
-                      _showSnack('Uploading audio...');
-                      final url = await CloudinaryService.uploadAudio(file, 'luma/music');
-                      if (url != null) {
-                        if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                        await _postMessage({'type': 'audio', 'media_type': 'audio', 'media_url': url, 'file_name': title, 'duration': a.duration});
-                      } else {
-                        _showSnack('Upload failed');
-                      }
-                    },
-                  );
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBottomTabBar(StateSetter setModalState) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1F2C34) : Colors.white,
-        borderRadius: BorderRadius.circular(32),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.18), blurRadius: 12, offset: const Offset(0, 3))],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _buildTabIcon(Icons.photo_library_outlined, 'Gallery', 0, setModalState),
-          _buildTabIcon(Icons.insert_drive_file_outlined, 'File', 1, setModalState),
-          _buildTabIcon(Icons.play_circle_outline, 'Music', 2, setModalState),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabIcon(IconData icon, String label, int index, StateSetter setModalState) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final base = isDark ? Colors.white70 : Colors.black87;
-    final isSelected = _selectedBottomTab == index;
-    return GestureDetector(
-      onTap: () => setModalState(() => _selectedBottomTab = index),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? _kAccent.withOpacity(0.12) : Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: isSelected ? _kAccent : base, size: 24),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? _kAccent : base,
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// COMMENTS (stored in chats/{channel}/messages/{post}/comments)
-// ═══════════════════════════════════════════════════════════════════════════
-class _CommentsScreen extends StatefulWidget {
-  final String channelId;
-  final String postId;
-  final String postPreview;
-  final String meId;
-  final bool isAdmin;
-  final bool isMember;
-
-  const _CommentsScreen({
-    required this.channelId,
-    required this.postId,
-    required this.postPreview,
-    required this.meId,
-    required this.isAdmin,
-    required this.isMember,
-  });
-
-  @override
-  State<_CommentsScreen> createState() => _CommentsScreenState();
-}
-
-class _CommentsScreenState extends State<_CommentsScreen> {
-  final _ctrl = TextEditingController();
-  final _scroll = ScrollController();
-  final Map<String, Map<String, dynamic>> _users = {};
-  final Set<String> _fetching = {};
-  bool _sending = false;
-
-  DocumentReference<Map<String, dynamic>> get _postRef => FirebaseFirestore.instance
-      .collection('chats')
-      .doc(widget.channelId)
-      .collection('messages')
-      .doc(widget.postId);
-  CollectionReference<Map<String, dynamic>> get _comments => _postRef.collection('comments');
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  Future<void> _fetchUser(String uid) async {
-    if (_users.containsKey(uid) || !_fetching.add(uid)) return;
-    try {
-      final d = await FirebaseFirestore.instance.collection('users').doc(uid).get();
-      if (d.exists && d.data() != null && mounted) setState(() => _users[uid] = d.data()!);
-    } catch (_) {}
-  }
-
-  Future<void> _send() async {
-    final text = _ctrl.text.trim();
-    if (text.isEmpty || _sending) return;
-    setState(() => _sending = true);
-    _ctrl.clear();
-    final id = const Uuid().v4();
-    try {
-      await _comments.doc(id).set({
-        'id': id,
-        'sender_id': widget.meId,
-        'text': text,
-        'created_at': FieldValue.serverTimestamp(),
-      });
-      await _postRef.update({'comments_count': FieldValue.increment(1)});
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not send comment: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  Future<void> _delete(String id) async {
-    try {
-      await _comments.doc(id).delete();
-      await _postRef.update({'comments_count': FieldValue.increment(-1)});
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete: $e')));
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Comments')),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-            decoration: BoxDecoration(
-              color: _kAccent.withOpacity(0.08),
-              border: const Border(left: BorderSide(color: _kAccent, width: 3)),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(widget.postPreview, maxLines: 3, overflow: TextOverflow.ellipsis),
-          ),
-          Expanded(
-            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: _comments.orderBy('created_at').snapshots(),
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  final denied = snap.error.toString().contains('permission-denied');
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        denied ? 'Firestore rules do not allow reading comments yet (permission-denied).' : 'Could not load comments: ${snap.error}',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  );
-                }
-                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-                final docs = snap.data!.docs;
-                if (docs.isEmpty) return const Center(child: Text('No comments yet'));
-                for (final d in docs) {
-                  final uid = d.data()['sender_id']?.toString();
-                  if (uid != null) _fetchUser(uid);
-                }
-                return ListView.builder(
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                  itemCount: docs.length,
-                  itemBuilder: (context, i) {
-                    final d = docs[i];
-                    final data = d.data();
-                    final uid = data['sender_id']?.toString();
-                    final u = uid != null ? _users[uid] : null;
-                    final name = (u?[_kUserNameField] ?? 'Member').toString();
-                    final avatar = u?[_kUserAvatarField]?.toString();
-                    final ts = data['created_at'];
-                    final time = ts is Timestamp ? DateFormat('d MMM, HH:mm').format(ts.toDate()) : '';
-                    final canDelete = uid == widget.meId || widget.isAdmin;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          CircleAvatar(
-                            radius: 17,
-                            backgroundColor: _colorForUid(uid).withOpacity(0.25),
-                            backgroundImage: (avatar != null && avatar.isNotEmpty) ? CachedNetworkImageProvider(avatar) : null,
-                            child: (avatar == null || avatar.isEmpty)
-                                ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: TextStyle(color: _colorForUid(uid), fontWeight: FontWeight.bold))
-                                : null,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Container(
-                              padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
-                              decoration: BoxDecoration(
-                                color: isDark ? const Color(0xFF1F2C34) : const Color(0xFFF1F3F5),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(children: [
-                                    Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: _colorForUid(uid)))),
-                                    const Spacer(),
-                                    Text(time, style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
-                                  ]),
-                                  const SizedBox(height: 2),
-                                  Text((data['text'] ?? '').toString(), style: const TextStyle(fontSize: 14.5)),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (canDelete)
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.delete_outline, size: 18, color: Colors.grey),
-                              onPressed: () => _delete(d.id),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          if (widget.isMember)
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-                child: Row(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final current = forAll ? _channelWallpaper : _wallpaper;
+          return SafeArea(
+            child: Container(
+              margin: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF1F2C34) : Colors.white,
-                          borderRadius: BorderRadius.circular(26),
-                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.10), blurRadius: 6, offset: const Offset(0, 2))],
+                    const Text('Wallpaper', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    if (_isAdmin) ...[
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        ChoiceChip(
+                          label: const Text('Only for me'),
+                          selected: !forAll,
+                          onSelected: (_) => setSheet(() => forAll = false),
                         ),
-                        child: TextField(
-                          controller: _ctrl,
-                          minLines: 1,
-                          maxLines: 4,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: InputDecoration(
-                            hintText: 'Comment',
-                            hintStyle: TextStyle(color: Colors.grey[500]),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            filled: false,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                          ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('All subscribers'),
+                          selected: forAll,
+                          onSelected: (_) => setSheet(() => forAll = true),
                         ),
+                      ]),
+                    ],
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 150,
+                      child: GridView.count(
+                        crossAxisCount: 6,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        physics: const NeverScrollableScrollPhysics(),
+                        children: _kWallpaperPresets
+                            .map((v) => _wallpaperSwatch(v, current, () {
+                                  Navigator.pop(ctx);
+                                  _applyWallpaper(v, everyone: forAll);
+                                }))
+                            .toList(),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: _send,
-                      child: Container(
-                        width: 48,
-                        height: 48,
-                        decoration: const BoxDecoration(color: _kAccent, shape: BoxShape.circle),
-                        child: _sending
-                            ? const Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.send, color: Colors.white, size: 22),
-                      ),
+                    const SizedBox(height: 8),
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.photo_library_outlined),
+                      title: Text(forAll ? 'Choose from gallery (for everyone)' : 'Choose from gallery'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _pickWallpaperFromGallery(everyone: forAll);
+                      },
                     ),
+                    if (!forAll && _personalWallpaper != null)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
+                        title: Text(_channelWallpaper != null ? 'Use channel wallpaper' : 'Remove wallpaper', style: const TextStyle(color: Colors.red)),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _applyWallpaper(null, everyone: false);
+                        },
+                      ),
+                    if (forAll && _channelWallpaper != null)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
+                        title: const Text('Remove channel wallpaper', style: TextStyle(color: Colors.red)),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _applyWallpaper(null, everyone: true);
+                        },
+                      ),
                   ],
                 ),
               ),
-            )
-          else
-            const SafeArea(
-              top: false,
-              child: Padding(padding: EdgeInsets.all(14), child: Text('Join the channel to comment', style: TextStyle(color: Colors.grey))),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-
-// ═══════════════════════════════════════════════════════════════════════════
-// IN-CHAT SEARCH (Messages / Media / Links / Files)
-// ═══════════════════════════════════════════════════════════════════════════
-class _ChatSearchScreen extends StatefulWidget {
-  final int initialTab;
-  final List<Map<String, dynamic>> Function() getMessages;
-  final Future<bool> Function() loadOlder;
-  final bool Function() hasMore;
-  final String Function(String? uid) nameOf;
-  final String? Function(String? uid) avatarOf;
-
-  const _ChatSearchScreen({
-    required this.initialTab,
-    required this.getMessages,
-    required this.loadOlder,
-    required this.hasMore,
-    required this.nameOf,
-    required this.avatarOf,
-  });
-
-  @override
-  State<_ChatSearchScreen> createState() => _ChatSearchScreenState();
-}
-
-class _ChatSearchScreenState extends State<_ChatSearchScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 4, vsync: this, initialIndex: widget.initialTab.clamp(0, 3));
-  final _ctrl = TextEditingController();
-  bool _loadingMore = false;
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  String get _q => _ctrl.text.trim().toLowerCase();
-
-  Future<void> _more() async {
-    if (_loadingMore) return;
-    setState(() => _loadingMore = true);
-    await widget.loadOlder();
-    if (mounted) setState(() => _loadingMore = false);
-  }
-
-  Widget _loadMoreTile() {
-    if (!widget.hasMore()) return const SizedBox(height: 24);
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Center(
-        child: _loadingMore
-            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-            : TextButton(onPressed: _more, child: const Text('Load older messages')),
+          );
+        },
       ),
     );
   }
 
-  Widget _hint(String t) => Center(child: Text(t, style: TextStyle(color: Colors.grey[500])));
-
-  Widget _avatar(String? uid, {double r = 18}) {
-    final a = widget.avatarOf(uid);
-    final name = widget.nameOf(uid);
-    return CircleAvatar(
-      radius: r,
-      backgroundColor: _colorForUid(uid).withOpacity(0.25),
-      backgroundImage: (a != null && a.isNotEmpty) ? CachedNetworkImageProvider(a) : null,
-      child: (a == null || a.isEmpty) ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: TextStyle(color: _colorForUid(uid))) : null,
-    );
-  }
-
-  Widget _messagesTab() {
-    final q = _q;
-    if (q.isEmpty) return _hint('Type to search messages');
-    final res = widget
-        .getMessages()
-        .where((m) => (m['type'] ?? 'text') == 'text' && _stripFormatting((m['text'] ?? '').toString()).toLowerCase().contains(q))
-        .toList();
-    return ListView(
-      children: [
-        if (res.isEmpty) Padding(padding: const EdgeInsets.all(24), child: _hint('No results in loaded messages')),
-        ...res.map((m) => ListTile(
-              leading: _avatar(m['sender_id']?.toString()),
-              title: Text(widget.nameOf(m['sender_id']?.toString()), style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text(_stripFormatting((m['text'] ?? '').toString()), maxLines: 2, overflow: TextOverflow.ellipsis),
-              trailing: Text(DateFormat('d MMM').format(_msgTime(m)), style: const TextStyle(fontSize: 12)),
-              onTap: () => Navigator.pop(context, m['id'].toString()),
-            )),
-        _loadMoreTile(),
-      ],
-    );
-  }
-
-  Widget _mediaTab() {
-    final items = widget.getMessages().where((m) {
-      final t = (m['type'] ?? '').toString();
-      return (t == 'image' || t == 'video' || t == 'gif') && m['media_url'] != null;
-    }).toList();
-    return CustomScrollView(
-      slivers: [
-        if (items.isEmpty)
-          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(32), child: _hint('No media in loaded messages')))
-        else
-          SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 2, mainAxisSpacing: 2),
-            delegate: SliverChildBuilderDelegate((context, i) {
-              final m = items[i];
-              final isVideo = m['type'] == 'video';
-              return GestureDetector(
-                onTap: () => Navigator.pop(context, m['id'].toString()),
-                child: isVideo
-                    ? Container(color: Colors.black87, child: const Center(child: Icon(Icons.play_circle_fill, color: Colors.white, size: 36)))
-                    : CachedNetworkImage(
-                        imageUrl: m['media_url'].toString(),
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => Container(color: Colors.black12, child: const Icon(Icons.broken_image)),
-                      ),
-              );
-            }, childCount: items.length),
+  // ═══════════════════════════════════════════════════════════════════════
+  // CHANNEL INFO (Telegram-style sheet)
+  // ═══════════════════════════════════════════════════════════════════════
+  void _showChannelInfo() {
+    final ids = (_channel?['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+    _fetchUsers(ids.take(60));
+    var tab = 0;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.92,
+        minChildSize: 0.5,
+        maxChildSize: 0.97,
+        expand: false,
+        builder: (ctx, scroll) => ValueListenableBuilder<int>(
+          valueListenable: _infoTick,
+          builder: (ctx, _, __) => StatefulBuilder(
+            builder: (ctx, setSheet) => _channelInfoBody(ctx, scroll, tab, (t) => setSheet(() => tab = t)),
           ),
-        SliverToBoxAdapter(child: _loadMoreTile()),
-      ],
-    );
-  }
-
-  Widget _linksTab() {
-    final q = _q;
-    final entries = <MapEntry<String, Map<String, dynamic>>>[];
-    for (final m in widget.getMessages()) {
-      if ((m['type'] ?? 'text') != 'text') continue;
-      final text = (m['text'] ?? '').toString();
-      for (final match in RegExp(r'https?://[^\s]+').allMatches(text)) {
-        var u = match.group(0)!;
-        while (u.isNotEmpty && '.,;:!?)'.contains(u[u.length - 1])) {
-          u = u.substring(0, u.length - 1);
-        }
-        if (u.isEmpty) continue;
-        if (q.isEmpty || u.toLowerCase().contains(q) || text.toLowerCase().contains(q)) entries.add(MapEntry(u, m));
-      }
-    }
-    return ListView(
-      children: [
-        if (entries.isEmpty) Padding(padding: const EdgeInsets.all(32), child: _hint('No links in loaded messages')),
-        ...entries.map((e) => ListTile(
-              leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.link, color: Colors.white)),
-              title: Text(e.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _kAccent)),
-              subtitle: Text('${widget.nameOf(e.value['sender_id']?.toString())} · ${DateFormat('d MMM').format(_msgTime(e.value))}'),
-              trailing: IconButton(icon: const Icon(Icons.open_in_new, size: 20), onPressed: () => _openUrl(e.key)),
-              onTap: () => Navigator.pop(context, e.value['id'].toString()),
-            )),
-        _loadMoreTile(),
-      ],
-    );
-  }
-
-  Widget _filesTab() {
-    final q = _q;
-    final items = widget.getMessages().where((m) {
-      final t = (m['type'] ?? '').toString();
-      if (!(t == 'file' || (t == 'audio' && m['file_name'] != null))) return false;
-      return q.isEmpty || (m['file_name'] ?? '').toString().toLowerCase().contains(q);
-    }).toList();
-    return ListView(
-      children: [
-        if (items.isEmpty) Padding(padding: const EdgeInsets.all(32), child: _hint('No files in loaded messages')),
-        ...items.map((m) => ListTile(
-              leading: CircleAvatar(
-                backgroundColor: _kAccent,
-                child: Icon(m['type'] == 'audio' ? Icons.music_note : Icons.insert_drive_file, color: Colors.white),
-              ),
-              title: Text((m['file_name'] ?? 'File').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${widget.nameOf(m['sender_id']?.toString())} · ${DateFormat('d MMM').format(_msgTime(m))}'),
-              onTap: () => Navigator.pop(context, m['id'].toString()),
-            )),
-        _loadMoreTile(),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: TextField(
-          controller: _ctrl,
-          autofocus: widget.initialTab == 0,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(hintText: 'Search', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false),
-        ),
-        actions: [
-          if (_ctrl.text.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.close),
-              onPressed: () {
-                _ctrl.clear();
-                setState(() {});
-              },
-            ),
-        ],
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [Tab(text: 'Messages'), Tab(text: 'Media'), Tab(text: 'Links'), Tab(text: 'Files')],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabs,
-        children: [_messagesTab(), _mediaTab(), _linksTab(), _filesTab()],
-      ),
-    );
-  }
-}
-
-
-// ═══════════════════════════════════════════════════════════════════════════
-// RICH TEXT (bold / italic / mono / spoiler / links / @mentions)
-// ═══════════════════════════════════════════════════════════════════════════
-class _RichMessageText extends StatefulWidget {
-  final String text;
-  final TextStyle style;
-  final List<String> mentionNames;
-  final Color mentionColor;
-  final Color linkColor;
-
-  const _RichMessageText({
-    required this.text,
-    required this.style,
-    required this.mentionNames,
-    required this.mentionColor,
-    required this.linkColor,
-  });
-
-  @override
-  State<_RichMessageText> createState() => _RichMessageTextState();
-}
-
-class _RichMessageTextState extends State<_RichMessageText> {
-  final List<TapGestureRecognizer> _recs = [];
-  final Set<int> _revealed = {};
-
-  @override
-  void dispose() {
-    for (final r in _recs) {
-      r.dispose();
-    }
-    super.dispose();
-  }
-
-  List<InlineSpan> _mentionSpans(String s, TextStyle base) {
-    if (widget.mentionNames.isEmpty || s.isEmpty) return [TextSpan(text: s, style: base)];
-    final names = [...widget.mentionNames]..sort((a, b) => b.length.compareTo(a.length));
-    final re = RegExp('@(${names.map(RegExp.escape).join('|')})(?=\\s|\$|[.,!?;:])');
-    final out = <InlineSpan>[];
-    var last = 0;
-    for (final m in re.allMatches(s)) {
-      if (m.start > last) out.add(TextSpan(text: s.substring(last, m.start), style: base));
-      out.add(TextSpan(text: m.group(0), style: base.copyWith(color: widget.mentionColor, fontWeight: FontWeight.w700)));
-      last = m.end;
-    }
-    if (last < s.length) out.add(TextSpan(text: s.substring(last), style: base));
-    return out;
-  }
-
-  List<InlineSpan> _parse(String text, TextStyle base) {
-    final spans = <InlineSpan>[];
-    final re = RegExp(r'\*\*(.+?)\*\*|__(.+?)__|`(.+?)`|\|\|(.+?)\|\||(https?://[^\s]+)', dotAll: true);
-    var last = 0;
-    var spoilerIdx = 0;
-    for (final m in re.allMatches(text)) {
-      if (m.start > last) spans.addAll(_mentionSpans(text.substring(last, m.start), base));
-      if (m.group(1) != null) {
-        spans.addAll(_mentionSpans(m.group(1)!, base.copyWith(fontWeight: FontWeight.w700)));
-      } else if (m.group(2) != null) {
-        spans.addAll(_mentionSpans(m.group(2)!, base.copyWith(fontStyle: FontStyle.italic)));
-      } else if (m.group(3) != null) {
-        spans.add(TextSpan(
-          text: m.group(3),
-          style: base.copyWith(fontFamily: 'monospace', backgroundColor: (base.color ?? Colors.black).withOpacity(0.12)),
-        ));
-      } else if (m.group(4) != null) {
-        final idx = spoilerIdx++;
-        final revealed = _revealed.contains(idx);
-        final rec = TapGestureRecognizer()..onTap = () => setState(() => _revealed.add(idx));
-        _recs.add(rec);
-        spans.add(TextSpan(
-          text: m.group(4),
-          style: revealed
-              ? base
-              : base.copyWith(color: Colors.transparent, backgroundColor: (base.color ?? Colors.black).withOpacity(0.5)),
-          recognizer: revealed ? null : rec,
-        ));
-      } else if (m.group(5) != null) {
-        var url = m.group(5)!;
-        var trail = '';
-        while (url.isNotEmpty && '.,;:!?)'.contains(url[url.length - 1])) {
-          trail = url[url.length - 1] + trail;
-          url = url.substring(0, url.length - 1);
-        }
-        final target = url;
-        final rec = TapGestureRecognizer()..onTap = () => _openUrl(target);
-        _recs.add(rec);
-        spans.add(TextSpan(
-          text: url,
-          style: base.copyWith(color: widget.linkColor, decoration: TextDecoration.underline),
-          recognizer: rec,
-        ));
-        if (trail.isNotEmpty) spans.add(TextSpan(text: trail, style: base));
-      }
-      last = m.end;
-    }
-    if (last < text.length) spans.addAll(_mentionSpans(text.substring(last), base));
-    return spans;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    for (final r in _recs) {
-      r.dispose();
-    }
-    _recs.clear();
-    return Text.rich(TextSpan(children: _parse(widget.text, widget.style)));
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// SWIPE TO REPLY
-// ═══════════════════════════════════════════════════════════════════════════
-class _SwipeToReply extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onReply;
-  final bool enabled;
-  const _SwipeToReply({required this.child, required this.onReply, required this.enabled});
-
-  @override
-  State<_SwipeToReply> createState() => _SwipeToReplyState();
-}
-
-class _SwipeToReplyState extends State<_SwipeToReply> with SingleTickerProviderStateMixin {
-  double _dx = 0;
-  bool _fired = false;
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
-  Animation<double>? _a;
-
-  @override
-  void initState() {
-    super.initState();
-    _c.addListener(() {
-      final a = _a;
-      if (a != null) setState(() => _dx = a.value);
-    });
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  void _update(DragUpdateDetails d) {
-    if (!widget.enabled) return;
-    setState(() => _dx = (_dx + d.delta.dx).clamp(-90.0, 0.0).toDouble());
-    if (!_fired && _dx <= -60) {
-      _fired = true;
-      HapticFeedback.lightImpact();
-    }
-  }
-
-  void _end(DragEndDetails d) {
-    if (_fired) widget.onReply();
-    _fired = false;
-    _a = Tween<double>(begin: _dx, end: 0).animate(CurvedAnimation(parent: _c, curve: Curves.easeOut));
-    _c.forward(from: 0);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.enabled) return widget.child;
-    final p = _c01(-_dx / 60);
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragUpdate: _update,
-      onHorizontalDragEnd: _end,
-      child: Stack(
-        alignment: Alignment.centerRight,
-        children: [
-          Positioned(
-            right: 10,
-            child: Opacity(
-              opacity: p,
-              child: Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(color: Colors.black.withOpacity(0.25), shape: BoxShape.circle),
-                child: const Icon(Icons.reply, size: 18, color: Colors.white),
-              ),
-            ),
-          ),
-          Transform.translate(offset: Offset(_dx, 0), child: widget.child),
-        ],
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// VIDEO BUBBLE (loads only when tapped)
-// ═══════════════════════════════════════════════════════════════════════════
-class _VideoBubble extends StatefulWidget {
-  final String url;
-  const _VideoBubble({super.key, required this.url});
-
-  @override
-  State<_VideoBubble> createState() => _VideoBubbleState();
-}
-
-class _VideoBubbleState extends State<_VideoBubble> {
-  VideoPlayerController? _c;
-  bool _loading = false;
-  bool _error = false;
-
-  void _tick() {
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _start() async {
-    final existing = _c;
-    if (existing != null) {
-      if (existing.value.isPlaying) {
-        existing.pause();
-      } else {
-        existing.play();
-      }
-      setState(() {});
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = false;
-    });
-    try {
-      final c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
-      await c.initialize();
-      if (!mounted) {
-        c.dispose();
-        return;
-      }
-      c.addListener(_tick);
-      await c.play();
-      setState(() {
-        _c = c;
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = true;
-        });
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _c?.removeListener(_tick);
-    _c?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = _c;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: GestureDetector(
-        onTap: _loading ? null : _start,
-        child: SizedBox(
-          width: 230,
-          child: (c != null && c.value.isInitialized)
-              ? AspectRatio(
-                  aspectRatio: c.value.aspectRatio == 0 ? 16 / 9 : c.value.aspectRatio,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      VideoPlayer(c),
-                      if (!c.value.isPlaying)
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                          child: const Icon(Icons.play_arrow, color: Colors.white, size: 32),
-                        ),
-                      Positioned(left: 0, right: 0, bottom: 0, child: VideoProgressIndicator(c, allowScrubbing: true, padding: const EdgeInsets.only(top: 6))),
-                    ],
-                  ),
-                )
-              : Container(
-                  height: 150,
-                  color: Colors.black,
-                  alignment: Alignment.center,
-                  child: _loading
-                      ? const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                      : _error
-                          ? const Column(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.error_outline, color: Colors.white70),
-                              SizedBox(height: 4),
-                              Text('Could not play. Tap to retry', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                            ])
-                          : Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
-                              child: const Icon(Icons.play_arrow, color: Colors.white, size: 34),
-                            ),
-                ),
         ),
       ),
     );
   }
-}
 
-// ═══════════════════════════════════════════════════════════════════════════
-// LINK PREVIEW (real Open Graph fetch, cached)
-// ═══════════════════════════════════════════════════════════════════════════
-class _LinkPreviewData {
-  final String url;
-  final String host;
-  final String? title;
-  final String? description;
-  final String? image;
-  const _LinkPreviewData({required this.url, required this.host, this.title, this.description, this.image});
-}
-
-final Map<String, Future<_LinkPreviewData>> _linkPreviewCache = {};
-
-String _unescapeHtml(String s) => s
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&#x27;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .trim();
-
-Future<_LinkPreviewData> _loadLinkPreview(String url) {
-  return _linkPreviewCache.putIfAbsent(url, () async {
-    final uri = Uri.tryParse(url);
-    final host = uri?.host ?? url;
-    try {
-      final res = await http.get(uri!, headers: {'User-Agent': 'Mozilla/5.0 (compatible; LumaChatBot/1.0)'}).timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) return _LinkPreviewData(url: url, host: host);
-      final body = res.body.length > 200000 ? res.body.substring(0, 200000) : res.body;
-
-      String? meta(String prop) {
-        final r1 = RegExp('''<meta[^>]+(?:property|name)=["']$prop["'][^>]*content=["']([^"']*)["']''', caseSensitive: false).firstMatch(body);
-        if (r1 != null) return r1.group(1);
-        final r2 = RegExp('''<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']$prop["']''', caseSensitive: false).firstMatch(body);
-        return r2?.group(1);
-      }
-
-      var title = meta('og:title') ?? meta('twitter:title');
-      title ??= RegExp(r'<title[^>]*>([^<]*)</title>', caseSensitive: false).firstMatch(body)?.group(1);
-      final desc = meta('og:description') ?? meta('description') ?? meta('twitter:description');
-      var image = meta('og:image') ?? meta('twitter:image');
-      if (image != null && image.isNotEmpty) {
-        image = uri.resolve(_unescapeHtml(image)).toString();
-      }
-      return _LinkPreviewData(
-        url: url,
-        host: host,
-        title: (title == null || title.trim().isEmpty) ? null : _unescapeHtml(title),
-        description: (desc == null || desc.trim().isEmpty) ? null : _unescapeHtml(desc),
-        image: (image == null || image.isEmpty) ? null : image,
-      );
-    } catch (_) {
-      return _LinkPreviewData(url: url, host: host);
-    }
-  });
-}
-
-class _LinkPreviewCard extends StatefulWidget {
-  final String url;
-  const _LinkPreviewCard({required this.url});
-
-  @override
-  State<_LinkPreviewCard> createState() => _LinkPreviewCardState();
-}
-
-class _LinkPreviewCardState extends State<_LinkPreviewCard> {
-  late Future<_LinkPreviewData> _f;
-
-  @override
-  void initState() {
-    super.initState();
-    _f = _loadLinkPreview(widget.url);
-  }
-
-  @override
-  void didUpdateWidget(covariant _LinkPreviewCard old) {
-    super.didUpdateWidget(old);
-    if (old.url != widget.url) _f = _loadLinkPreview(widget.url);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<_LinkPreviewData>(
-      future: _f,
-      builder: (context, snap) {
-        final d = snap.data;
-        if (d == null || (d.title == null && d.description == null && d.image == null)) return const SizedBox.shrink();
-        return GestureDetector(
-          onTap: () => _openUrl(d.url),
-          child: Container(
-            width: 230,
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-            decoration: BoxDecoration(
-              color: _kAccent.withOpacity(0.08),
-              border: const Border(left: BorderSide(color: _kAccent, width: 3)),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(d.host, style: const TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
-                if (d.title != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(d.title!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                  ),
-                if (d.description != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(d.description!, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
-                  ),
-                if (d.image != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: CachedNetworkImage(
-                        imageUrl: d.image!,
-                        width: 214,
-                        height: 110,
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// WAVEFORM PAINTER
-// ═══════════════════════════════════════════════════════════════════════════
-class _WavePainter extends CustomPainter {
-  final List<double>? bars;
-  final double progress;
-  final Color active;
-  final Color inactive;
-
-  _WavePainter({required this.bars, required this.progress, required this.active, required this.inactive});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final b = bars;
-    final pr = _c01(progress);
-    if (b == null || b.isEmpty) {
-      final track = Paint()
-        ..color = inactive
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round;
-      final done = Paint()
-        ..color = active
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round;
-      final y = size.height / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), track);
-      canvas.drawLine(Offset(0, y), Offset(size.width * pr, y), done);
-      canvas.drawCircle(Offset(size.width * pr, y), 5, Paint()..color = active);
-      return;
-    }
-    final n = b.length;
-    const gap = 2.0;
-    final w = math.max(1.0, (size.width - gap * (n - 1)) / n);
-    for (var i = 0; i < n; i++) {
-      final h = math.max(3.0, _c01(b[i]) * size.height);
-      final x = i * (w + gap);
-      final played = (i + 0.5) / n <= pr;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(x, (size.height - h) / 2, w, h), Radius.circular(w / 2)),
-        Paint()..color = played ? active : inactive,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _WavePainter o) =>
-      o.progress != progress || o.bars != bars || o.active != active || o.inactive != inactive;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// FORWARD PICKER
-// ═══════════════════════════════════════════════════════════════════════════
-class _ForwardPicker extends StatefulWidget {
-  final Future<List<_ChatChoice>> Function() loader;
-  const _ForwardPicker({required this.loader});
-
-  @override
-  State<_ForwardPicker> createState() => _ForwardPickerState();
-}
-
-class _ForwardPickerState extends State<_ForwardPicker> {
-  late final Future<List<_ChatChoice>> _f = widget.loader();
-  final Set<String> _sel = {};
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  Widget _infoCard(bool isDark, List<Widget> children, {EdgeInsets? padding}) {
     return Container(
-      height: MediaQuery.of(context).size.height * 0.7,
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      padding: padding ?? const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF17212B) : Colors.white,
+        color: isDark ? const Color(0xFF1F2C34) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    );
+  }
+
+  Widget _infoAction(IconData icon, String label, VoidCallback onTap, bool isDark, {Color? color}) {
+    final c = color ?? _kAccent;
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1F2C34) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, color: c, size: 24),
+            const SizedBox(height: 4),
+            Text(label, style: TextStyle(fontSize: 12, color: c, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _statBox(String value, String label, bool isDark) {
+    return Expanded(
+      child: Column(children: [
+        Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _kAccent)),
+        const SizedBox(height: 2),
+        Text(label, style: TextStyle(fontSize: 11.5, color: Colors.grey[500])),
+      ]),
+    );
+  }
+
+  Widget _personRow(String uid, String role) {
+    final avatar = _avatarOfUser(uid);
+    final name = uid == _me ? 'You' : _nameOfUser(uid);
+    return ListTile(
+      dense: true,
+      leading: CircleAvatar(
+        radius: 20,
+        backgroundColor: _colorForUid(uid).withOpacity(0.25),
+        backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
+        child: avatar == null ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: TextStyle(color: _colorForUid(uid), fontWeight: FontWeight.bold)) : null,
+      ),
+      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+      trailing: role == 'subscriber'
+          ? null
+          : Text(role == 'owner' ? 'Owner' : 'Admin', style: const TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w600)),
+    );
+  }
+
+  Widget _channelInfoBody(BuildContext ctx, ScrollController scroll, int tab, ValueChanged<int> setTab) {
+    final theme = Theme.of(ctx);
+    final isDark = theme.brightness == Brightness.dark;
+    final avatar = _avatar;
+    final verified = _channel?['is_verified'] == true;
+    final desc = _description;
+    final data = _channel?['participants_data'];
+    final participants = (_channel?['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+    String roleOf(String uid) => (data is Map && data[uid] is Map ? (data[uid]['role'] ?? 'subscriber') : 'subscriber').toString();
+    final admins = participants.where((u) => roleOf(u) == 'owner' || roleOf(u) == 'admin').toList()
+      ..sort((a, b) => roleOf(a) == 'owner' ? -1 : (roleOf(b) == 'owner' ? 1 : 0));
+    final subs = participants.where((u) => roleOf(u) == 'subscriber').toList();
+
+    final msgs = _visible.where((m) => m['type'] != 'system').toList();
+    final media = msgs.where((m) => (m['type'] == 'image' || m['type'] == 'video') && m['media_url'] != null).toList();
+    final files = msgs.where((m) => m['type'] == 'file' || (m['type'] == 'audio' && m['file_name'] != null)).toList();
+    final links = msgs.where((m) => m['type'] == 'text' && _firstUrl((m['text'] ?? '').toString()) != null).toList();
+    final voices = msgs.where((m) => m['type'] == 'audio' && m['file_name'] == null).toList();
+    final totalViews = msgs.fold<int>(0, (a, m) => a + ((m['views'] as num?)?.toInt() ?? 0));
+
+    void jump(Map<String, dynamic> m) {
+      Navigator.pop(ctx);
+      _jumpToMessage(m['id'].toString());
+    }
+
+    Widget sharedContent() {
+      if (tab == 0) {
+        if (media.isEmpty) return Padding(padding: const EdgeInsets.all(24), child: Center(child: Text('No media yet', style: TextStyle(color: Colors.grey[500]))));
+        final shown = media.take(30).toList();
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(2),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 2, mainAxisSpacing: 2),
+          itemCount: shown.length,
+          itemBuilder: (_, i) {
+            final m = shown[i];
+            return GestureDetector(
+              onTap: () => jump(m),
+              child: m['type'] == 'video'
+                  ? Container(color: Colors.black87, child: const Center(child: Icon(Icons.play_circle_fill, color: Colors.white, size: 32)))
+                  : CachedNetworkImage(imageUrl: m['media_url'].toString(), fit: BoxFit.cover, errorWidget: (_, __, ___) => Container(color: Colors.black12)),
+            );
+          },
+        );
+      }
+      final list = tab == 1 ? files : (tab == 2 ? links : voices);
+      if (list.isEmpty) {
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Center(child: Text(tab == 1 ? 'No files yet' : (tab == 2 ? 'No links yet' : 'No voice messages yet'), style: TextStyle(color: Colors.grey[500]))),
+        );
+      }
+      return Column(
+        children: list.take(30).map((m) {
+          if (tab == 1) {
+            return ListTile(
+              dense: true,
+              leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.insert_drive_file, color: Colors.white, size: 20)),
+              title: Text((m['file_name'] ?? 'File').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(DateFormat('d MMM y').format(_msgTime(m))),
+              onTap: () => jump(m),
+            );
+          }
+          if (tab == 2) {
+            return ListTile(
+              dense: true,
+              leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.link, color: Colors.white, size: 20)),
+              title: Text(_firstUrl((m['text'] ?? '').toString()) ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _kAccent)),
+              subtitle: Text(DateFormat('d MMM y').format(_msgTime(m))),
+              onTap: () => jump(m),
+            );
+          }
+          return ListTile(
+            dense: true,
+            leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.mic, color: Colors.white, size: 20)),
+            title: Text('Voice message  ${_fmtDur((m['duration'] as num?)?.toInt() ?? 0)}'),
+            subtitle: Text(DateFormat('d MMM y').format(_msgTime(m))),
+            onTap: () => jump(m),
+          );
+        }).toList(),
+      );
+    }
+
+    Widget tabChip(String label, int count, int i) {
+      final sel = tab == i;
+      return GestureDetector(
+        onTap: () => setTab(i),
+        child: Container(
+          margin: const EdgeInsets.only(right: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: sel ? _kAccent : _kAccent.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Text('$label $count', style: TextStyle(color: sel ? Colors.white : _kAccent, fontWeight: FontWeight.w600, fontSize: 13)),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0E1621) : const Color(0xFFF1F3F5),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      child: FutureBuilder<List<_ChatChoice>>(
-        future: _f,
-        builder: (context, snap) {
-          final list = snap.data ?? [];
-          return Column(
-            children: [
-              Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 8),
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: ListView(
+          controller: scroll,
+          padding: const EdgeInsets.only(bottom: 30),
+          children: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 14),
                 height: 4,
                 width: 40,
                 decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2)),
               ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Align(alignment: Alignment.centerLeft, child: Text('Forward to…', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+            ),
+            Center(
+              child: CircleAvatar(
+                radius: 48,
+                backgroundColor: _kAccent.withOpacity(0.15),
+                backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
+                child: avatar == null ? const Icon(Icons.campaign, color: _kAccent, size: 44) : null,
               ),
-              Expanded(
-                child: snap.connectionState == ConnectionState.waiting
-                    ? const Center(child: CircularProgressIndicator())
-                    : snap.hasError
-                        ? const Center(child: Text('Could not load your chats'))
-                        : list.isEmpty
-                            ? const Center(child: Text('No chats found'))
-                            : ListView.builder(
-                                itemCount: list.length,
-                                itemBuilder: (context, i) {
-                                  final c = list[i];
-                                  final on = _sel.contains(c.id);
-                                  return ListTile(
-                                    leading: CircleAvatar(
-                                      backgroundImage: (c.avatar != null && c.avatar!.isNotEmpty) ? CachedNetworkImageProvider(c.avatar!) : null,
-                                      child: (c.avatar == null || c.avatar!.isEmpty) ? Text(c.title.isNotEmpty ? c.title[0].toUpperCase() : '?') : null,
-                                    ),
-                                    title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                    trailing: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked, color: on ? _kAccent : Colors.grey),
-                                    onTap: () => setState(() => on ? _sel.remove(c.id) : _sel.add(c.id)),
-                                  );
-                                },
-                              ),
-              ),
-              SafeArea(
-                top: false,
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Flexible(
+                  child: Text(_name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                ),
+                if (verified) const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.verified, color: _kAccent, size: 20)),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            Center(child: Text('channel · $_subscriberCount subscriber${_subscriberCount == 1 ? '' : 's'}', style: TextStyle(color: Colors.grey[500], fontSize: 13.5))),
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(children: [
+                if (_isMember)
+                  _infoAction(_isMuted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined, _isMuted ? 'Unmute' : 'Mute', _toggleMute, isDark)
+                else
+                  _infoAction(Icons.add, 'Join', _joinChannel, isDark),
+                _infoAction(Icons.search, 'Search', () {
+                  Navigator.pop(ctx);
+                  _openSearch();
+                }, isDark),
+                _infoAction(Icons.share_outlined, 'Share', () {
+                  Clipboard.setData(ClipboardData(text: _channelLink));
+                  _showSnack('Channel link copied');
+                }, isDark),
+                if (_isMember && !_isOwner)
+                  _infoAction(Icons.exit_to_app, 'Leave', () {
+                    Navigator.pop(ctx);
+                    _leaveChannel();
+                  }, isDark, color: Colors.red)
+                else
+                  _infoAction(Icons.wallpaper, 'Wallpaper', () {
+                    Navigator.pop(ctx);
+                    _showWallpaperSheet();
+                  }, isDark),
+              ]),
+            ),
+            const SizedBox(height: 6),
+            _infoCard(isDark, [
+              if (desc.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(desc, style: const TextStyle(fontSize: 15, height: 1.3)),
+                    const SizedBox(height: 2),
+                    const Text('Description', style: TextStyle(color: _kAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              InkWell(
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: _channelLink));
+                  _showSnack('Channel link copied');
+                },
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: _kAccent, foregroundColor: Colors.white, shape: const StadiumBorder()),
-                      onPressed: _sel.isEmpty ? null : () => Navigator.pop(context, list.where((c) => _sel.contains(c.id)).toList()),
-                      child: Text(_sel.isEmpty ? 'Select chats' : 'Forward (${_sel.length})'),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(_channelLink, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, color: _kAccent)),
+                        const SizedBox(height: 2),
+                        const Text('Link', style: TextStyle(color: _kAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      ]),
                     ),
+                    Icon(Icons.copy, size: 18, color: Colors.grey[500]),
+                  ]),
+                ),
+              ),
+              if (_isMember)
+                SwitchListTile(
+                  dense: true,
+                  value: !_isMuted,
+                  activeColor: _kAccent,
+                  title: const Text('Notifications'),
+                  secondary: const Icon(Icons.notifications_none),
+                  onChanged: (_) => _toggleMute(),
+                ),
+            ]),
+            if (_isAdmin)
+              _infoCard(isDark, [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Row(children: [
+                    _statBox('$_subscriberCount', 'Subscribers', isDark),
+                    _statBox('${msgs.length}', 'Posts loaded', isDark),
+                    _statBox(_formatViews(totalViews), 'Views', isDark),
+                  ]),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.edit_outlined, color: _kAccent),
+                  title: const Text('Edit channel'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showEditChannel();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.image_outlined, color: _kAccent),
+                  title: const Text('Wallpaper for all subscribers'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showWallpaperSheet(everyone: true);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.schedule, color: _kAccent),
+                  title: Text('Scheduled posts${_scheduled.isEmpty ? '' : ' (${_scheduled.length})'}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showScheduledList();
+                  },
+                ),
+              ]),
+            _infoCard(isDark, [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    tabChip('Media', media.length, 0),
+                    tabChip('Files', files.length, 1),
+                    tabChip('Links', links.length, 2),
+                    tabChip('Voice', voices.length, 3),
+                  ]),
+                ),
+              ),
+              sharedContent(),
+            ]),
+            if (admins.isNotEmpty)
+              _infoCard(isDark, [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 8, 16, 2),
+                  child: Text('Administrators', style: TextStyle(color: _kAccent, fontSize: 13, fontWeight: FontWeight.w700)),
+                ),
+                for (final u in admins) _personRow(u, roleOf(u)),
+              ]),
+            if (_isAdmin && subs.isNotEmpty)
+              _infoCard(isDark, [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                  child: Text('Subscribers (${subs.length})', style: const TextStyle(color: _kAccent, fontSize: 13, fontWeight: FontWeight.w700)),
+                ),
+                for (final u in subs.take(50)) _personRow(u, 'subscriber'),
+                if (subs.length > 50)
+                  Padding(padding: const EdgeInsets.all(12), child: Text('+ ${subs.length - 50} more', style: TextStyle(color: Colors.grey[500]))),
+              ]),
+            if (_isMember && !_isOwner)
+              _infoCard(isDark, [
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.exit_to_app, color: Colors.red),
+                  title: const Text('Leave channel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _leaveChannel();
+                  },
+                ),
+              ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // EDIT CHANNEL
+  // ═══════════════════════════════════════════════════════════════════════
+  void _showEditChannel() {
+    if (!_isAdmin) return;
+    final nameC = TextEditingController(text: _name);
+    final descC = TextEditingController(text: _description);
+    var sig = _signaturesEnabled;
+    var com = _commentsEnabled;
+    var rea = _reactionsEnabled;
+    String? newAvatar;
+    var busy = false;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final avatar = newAvatar ?? _avatar;
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.9),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF17212B) : Colors.white,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SafeArea(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(child: Container(height: 4, width: 40, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2)))),
+                      const SizedBox(height: 14),
+                      const Text('Edit channel', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: GestureDetector(
+                          onTap: busy
+                              ? null
+                              : () async {
+                                  final a = await _pickAsset('Channel photo');
+                                  if (a == null || !ctx.mounted) return;
+                                  setSheet(() => busy = true);
+                                  final f = await _assetToJpeg(a, w: 800, h: 800);
+                                  final url = f == null ? null : await CloudinaryService.uploadImage(f, 'luma/channel_avatars');
+                                  if (!ctx.mounted) return;
+                                  setSheet(() {
+                                    busy = false;
+                                    if (url != null) newAvatar = url;
+                                  });
+                                  if (url == null) _showSnack('Upload failed');
+                                },
+                          child: Stack(children: [
+                            CircleAvatar(
+                              radius: 44,
+                              backgroundColor: _kAccent.withOpacity(0.15),
+                              backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
+                              child: avatar == null ? const Icon(Icons.campaign, color: _kAccent, size: 40) : null,
+                            ),
+                            Positioned(
+                              right: 0,
+                              bottom: 0,
+                              child: Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: const BoxDecoration(color: _kAccent, shape: BoxShape.circle),
+                                child: busy
+                                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                    : const Icon(Icons.camera_alt, color: Colors.white, size: 14),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: nameC,
+                        maxLength: 64,
+                        decoration: const InputDecoration(labelText: 'Channel name', border: OutlineInputBorder()),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: descC,
+                        maxLength: 255,
+                        minLines: 2,
+                        maxLines: 5,
+                        decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: sig,
+                        activeColor: _kAccent,
+                        title: const Text('Sign messages'),
+                        subtitle: const Text('Show the admin name on each post'),
+                        onChanged: (v) => setSheet(() => sig = v),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: com,
+                        activeColor: _kAccent,
+                        title: const Text('Comments'),
+                        subtitle: const Text('Let subscribers comment under posts'),
+                        onChanged: (v) => setSheet(() => com = v),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: rea,
+                        activeColor: _kAccent,
+                        title: const Text('Reactions'),
+                        subtitle: const Text('Let subscribers react to posts'),
+                        onChanged: (v) => setSheet(() => rea = v),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: _kAccent, foregroundColor: Colors.white, shape: const StadiumBorder()),
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  final n = nameC.text.trim();
+                                  if (n.isEmpty) {
+                                    _showSnack('Channel name cannot be empty');
+                                    return;
+                                  }
+                                  try {
+                                    await _chatRef.update({
+                                      'name': n,
+                                      'description': descC.text.trim(),
+                                      if (newAvatar != null) 'avatar_url': newAvatar,
+                                      'settings.signatures_enabled': sig,
+                                      'settings.comments_enabled': com,
+                                      'settings.reactions_enabled': rea,
+                                    });
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _showSnack('Channel updated');
+                                  } catch (e) {
+                                    _showSnack('Could not save: $e');
+                                  }
+                                },
+                          child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
+            ),
           );
         },
       ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// IMAGE VIEWER
-// ═══════════════════════════════════════════════════════════════════════════
-class _ImageViewerScreen extends StatelessWidget {
-  final String imagePath;
-  const _ImageViewerScreen({required this.imagePath});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          leading: IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.open_in_new, color: Colors.white),
-              tooltip: 'Open with…',
-              onPressed: () => OpenFilex.open(imagePath),
-            ),
-          ],
-        ),
-        body: Center(child: InteractiveViewer(maxScale: 5, child: Image.file(File(imagePath)))),
-      );
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// ATTACHMENT SHEET WIDGETS
-// ═══════════════════════════════════════════════════════════════════════════
-class _CameraPreviewTile extends StatefulWidget {
-  final VoidCallback onTap;
-  const _CameraPreviewTile({required this.onTap});
-
-  @override
-  State<_CameraPreviewTile> createState() => _CameraPreviewTileState();
-}
-
-class _CameraPreviewTileState extends State<_CameraPreviewTile> {
-  CameraController? _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _initCamera();
-  }
-
-  Future<void> _initCamera() async {
-    try {
-      final cams = await availableCameras();
-      if (cams.isEmpty) return;
-      final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-      final c = CameraController(back, ResolutionPreset.low, enableAudio: false);
-      await c.initialize();
-      if (!mounted) {
-        c.dispose();
-        return;
-      }
-      setState(() => _controller = c);
-    } catch (_) {}
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = _controller;
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Container(color: Colors.black87),
-          if (c != null && c.value.isInitialized && c.value.previewSize != null)
-            ClipRect(
-              child: FittedBox(
-                fit: BoxFit.cover,
-                child: SizedBox(width: c.value.previewSize!.height, height: c.value.previewSize!.width, child: CameraPreview(c)),
-              ),
-            ),
-          const Center(child: Icon(Icons.camera_alt, color: Colors.white, size: 28)),
-        ],
-      ),
-    );
-  }
-}
-
-class _AssetThumb extends StatefulWidget {
-  final AssetEntity entity;
-  final int selectedIndex;
-  final VoidCallback onTap;
-  const _AssetThumb({super.key, required this.entity, required this.selectedIndex, required this.onTap});
-
-  @override
-  State<_AssetThumb> createState() => _AssetThumbState();
-}
-
-class _AssetThumbState extends State<_AssetThumb> {
-  late final Future<Uint8List?> _thumb = widget.entity.thumbnailDataWithSize(const ThumbnailSize(300, 300));
-
-  @override
-  Widget build(BuildContext context) {
-    final selected = widget.selectedIndex >= 0;
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          FutureBuilder<Uint8List?>(
-            future: _thumb,
-            builder: (context, snap) {
-              if (snap.data == null) return Container(color: Colors.grey.withOpacity(0.25));
-              return Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true);
-            },
-          ),
-          if (selected) Container(color: Colors.black26),
-          if (widget.entity.type == AssetType.video)
-            Positioned(
-              left: 6,
-              bottom: 6,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_fmtDur(widget.entity.duration), style: const TextStyle(color: Colors.white, fontSize: 11)),
-              ),
-            ),
-          Positioned(
-            top: 6,
-            right: 6,
-            child: Container(
-              width: 24,
-              height: 24,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected ? _kAccent : Colors.black26,
-                border: Border.all(color: Colors.white, width: 2),
-              ),
-              child: selected
-                  ? Text('${widget.selectedIndex + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))
-                  : null,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LocationTab extends StatefulWidget {
-  final void Function(Position) onSendCurrent;
-  final void Function(Position, Duration) onShareLive;
-  const _LocationTab({required this.onSendCurrent, required this.onShareLive});
-
-  @override
-  State<_LocationTab> createState() => _LocationTabState();
-}
-
-class _LocationTabState extends State<_LocationTab> {
-  Position? _pos;
-  String? _error;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _locate();
-  }
-
-  Future<void> _locate() async {
-    setState(() {
-      _loading = true;
-      _error = null;
+    ).whenComplete(() {
+      Future.delayed(const Duration(milliseconds: 600), () {
+        nameC.dispose();
+        descC.dispose();
+      });
     });
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) throw 'Turn on location services';
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) throw 'Location permission denied';
-      final p = await Geolocator.getCurrentPosition().timeout(const Duration(seconds: 15));
-      if (!mounted) return;
-      setState(() {
-        _pos = p;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e is TimeoutException ? 'Could not get your location. Try again.' : e.toString();
-        _loading = false;
-      });
-    }
   }
-
-  Future<void> _chooseDuration() async {
-    final d = await showDialog<Duration>(
-      context: context,
-      builder: (_) => SimpleDialog(
-        title: const Text('Share live location for...'),
-        children: [
-          SimpleDialogOption(onPressed: () => Navigator.pop(context, const Duration(minutes: 15)), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('15 minutes'))),
-          SimpleDialogOption(onPressed: () => Navigator.pop(context, const Duration(hours: 1)), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('1 hour'))),
-          SimpleDialogOption(onPressed: () => Navigator.pop(context, const Duration(hours: 8)), child: const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('8 hours'))),
-        ],
-      ),
-    );
-    if (d != null && _pos != null) widget.onShareLive(_pos!, d);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = _pos;
-    return Column(
-      children: [
-        Expanded(
-          child: Container(
-            width: double.infinity,
-            color: Colors.grey.withOpacity(0.15),
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.location_off, size: 48, color: Colors.grey),
-                          Padding(padding: const EdgeInsets.all(12), child: Text(_error!, textAlign: TextAlign.center)),
-                          TextButton(onPressed: _locate, child: const Text('Retry')),
-                          TextButton(onPressed: () async => await Geolocator.openAppSettings(), child: const Text('Open settings')),
-                        ]),
-                      )
-                    : FlutterMap(
-                        options: MapOptions(initialCenter: LatLng(p!.latitude, p.longitude), initialZoom: 16),
-                        children: [
-                          TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-                          CircleLayer(circles: [
-                            CircleMarker(
-                              point: LatLng(p.latitude, p.longitude),
-                              radius: math.max(p.accuracy, 3),
-                              useRadiusInMeter: true,
-                              color: Colors.blue.withOpacity(0.12),
-                              borderColor: Colors.blue.withOpacity(0.4),
-                              borderStrokeWidth: 1,
-                            ),
-                          ]),
-                          MarkerLayer(markers: [Marker(point: LatLng(p.latitude, p.longitude), width: 40, height: 40, child: const Icon(Icons.location_on, color: Colors.red, size: 40))]),
-                          const SimpleAttributionWidget(source: Text('OpenStreetMap contributors')),
-                        ],
-                      ),
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 110),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                enabled: p != null,
-                leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.location_on, color: Colors.white)),
-                title: const Text('Send My Current Location', style: TextStyle(color: _kAccent, fontWeight: FontWeight.bold)),
-                subtitle: Text(p == null ? 'Locating...' : 'Accurate to ${p.accuracy.round()} meters'),
-                onTap: p == null ? null : () => widget.onSendCurrent(p),
-              ),
-              ListTile(
-                enabled: p != null,
-                leading: const CircleAvatar(backgroundColor: Colors.green, child: Icon(Icons.location_searching, color: Colors.white)),
-                title: const Text('Share My Live Location for...', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                subtitle: const Text('Updated in real time as you move'),
-                onTap: p == null ? null : _chooseDuration,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LocationViewerScreen extends StatefulWidget {
-  final String chatId;
-  final String msgId;
-  final double lat;
-  final double lng;
-  final bool live;
-  const _LocationViewerScreen({required this.chatId, required this.msgId, required this.lat, required this.lng, required this.live});
-
-  @override
-  State<_LocationViewerScreen> createState() => _LocationViewerScreenState();
-}
-
-class _LocationViewerScreenState extends State<_LocationViewerScreen> {
-  final MapController _map = MapController();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.live ? 'Live location' : 'Location')),
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance.collection('chats').doc(widget.chatId).collection('messages').doc(widget.msgId).snapshots(),
-        builder: (context, snap) {
-          final data = snap.data?.data();
-          final lat = (data?['latitude'] as num?)?.toDouble() ?? widget.lat;
-          final lng = (data?['longitude'] as num?)?.toDouble() ?? widget.lng;
-          final pos = LatLng(lat, lng);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            try {
-              _map.move(pos, 16);
-            } catch (_) {}
-          });
-          return FlutterMap(
-            mapController: _map,
-            options: MapOptions(initialCenter: pos, initialZoom: 16),
-            children: [
-              TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-              MarkerLayer(markers: [Marker(point: pos, width: 40, height: 40, child: const Icon(Icons.location_on, color: Colors.red, size: 40))]),
-              const SimpleAttributionWidget(source: Text('OpenStreetMap contributors')),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// GIPHY PANEL (stickers + GIFs)
-// ═══════════════════════════════════════════════════════════════════════════
-class _GiphyItem {
-  final String preview;
-  final String full;
-  _GiphyItem(this.preview, this.full);
-}
-
-class _GiphyPanel extends StatefulWidget {
-  final bool isSticker;
-  final String apiKey;
-  final void Function(String url) onSelected;
-  const _GiphyPanel({super.key, required this.isSticker, required this.apiKey, required this.onSelected});
-
-  @override
-  State<_GiphyPanel> createState() => _GiphyPanelState();
-}
-
-class _GiphyPanelState extends State<_GiphyPanel> {
-  final _ctrl = TextEditingController();
-  Timer? _debounce;
-  List<_GiphyItem> _items = [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    if (widget.apiKey.isEmpty) {
-      setState(() {
-        _loading = false;
-        _error = 'GIPHY API key is missing';
-      });
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final kind = widget.isSticker ? 'stickers' : 'gifs';
-      final q = _ctrl.text.trim();
-      final uri = q.isEmpty
-          ? Uri.https('api.giphy.com', '/v1/$kind/trending', {'api_key': widget.apiKey, 'limit': '36'})
-          : Uri.https('api.giphy.com', '/v1/$kind/search', {'api_key': widget.apiKey, 'q': q, 'limit': '36'});
-      final res = await http.get(uri).timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) throw Exception('GIPHY error ${res.statusCode}');
-      final list = (jsonDecode(res.body)['data'] as List?) ?? [];
-      final items = <_GiphyItem>[];
-      for (final g in list) {
-        final images = g['images'] as Map<String, dynamic>?;
-        if (images == null) continue;
-        final preview = images['fixed_width']?['url'] ?? images['fixed_height']?['url'];
-        final full = images['fixed_height']?['url'] ?? images['original']?['url'];
-        if (preview != null && full != null) items.add(_GiphyItem(preview.toString(), full.toString()));
-      }
-      if (!mounted) return;
-      setState(() {
-        _items = items;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Could not load ${widget.isSticker ? 'stickers' : 'GIFs'}';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final label = widget.isSticker ? 'Stickers' : 'GIFs';
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-          child: TextField(
-            controller: _ctrl,
-            onChanged: (_) {
-              _debounce?.cancel();
-              _debounce = Timer(const Duration(milliseconds: 450), _load);
-            },
-            decoration: InputDecoration(
-              hintText: 'Search $label',
-              prefixIcon: const Icon(Icons.search),
-              isDense: true,
-              filled: true,
-              fillColor: Colors.grey.withOpacity(0.15),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Row(children: [
-            Text(_ctrl.text.trim().isEmpty ? 'Trending $label' : 'Results',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface.withOpacity(0.6))),
-            const Spacer(),
-            Text('Powered by GIPHY', style: TextStyle(fontSize: 10, color: theme.colorScheme.onSurface.withOpacity(0.4))),
-          ]),
-        ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text(_error!), TextButton(onPressed: _load, child: const Text('Retry'))]))
-                  : _items.isEmpty
-                      ? Center(child: Text('Nothing found', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 6, mainAxisSpacing: 6),
-                          itemCount: _items.length,
-                          itemBuilder: (context, i) {
-                            final it = _items[i];
-                            return GestureDetector(
-                              onTap: () => widget.onSelected(it.full),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: CachedNetworkImage(
-                                  imageUrl: it.preview,
-                                  fit: widget.isSticker ? BoxFit.contain : BoxFit.cover,
-                                  placeholder: (_, __) => Container(color: Colors.grey.withOpacity(0.2)),
-                                  errorWidget: (_, __, ___) => Container(color: Colors.grey.withOpacity(0.2), child: const Icon(Icons.broken_image, color: Colors.grey)),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-        ),
-      ],
-    );
-  }
-}
-
