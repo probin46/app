@@ -98,8 +98,8 @@ List<Color> _bgFor(Map<String, dynamic> item) {
   if (raw is List && raw.length >= 2) {
     return [Color(raw[0] as int), Color(raw[1] as int)];
   }
-  final i = ((item['gradient_index'] ?? 0) as num).toInt()
-      .clamp(0, _kStatusGradients.length - 1);
+  final idx = ((item['gradient_index'] ?? 0) as num).toInt();
+  final i = math.min(math.max(idx, 0), _kStatusGradients.length - 1);
   return _kStatusGradients[i];
 }
 
@@ -365,19 +365,19 @@ class _StatusScreenState extends State<StatusScreen> {
     }
     try {
       final mineRaw = List<Map<String, dynamic>>.from(
-          await StatusService.getMyStatuses(uid))
+              await StatusService.getMyStatuses(uid))
           .where((s) => !_isExpired(s))
           .toList();
       final othersRaw = List<Map<String, dynamic>>.from(
-          await StatusService.getContactStatuses(uid))
+              await StatusService.getContactStatuses(uid))
           .where((s) =>
               !_isExpired(s) && s['user_id'] != uid && _visibleTo(s, uid))
           .toList();
       final profile = (await FirebaseFirestore.instance
-              .collection('users')
-              .doc(uid)
-              .get())
-          .data() ??
+                  .collection('users')
+                  .doc(uid)
+                  .get())
+              .data() ??
           {};
 
       final mineGroups = _buildGroups(mineRaw,
@@ -397,7 +397,8 @@ class _StatusScreenState extends State<StatusScreen> {
         _viewed = viewed;
         _loading = false;
       });
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[STATUS] load failed: $e');
       if (mounted) setState(() => _loading = false);
       _snack('Could not load statuses');
     }
@@ -409,34 +410,35 @@ class _StatusScreenState extends State<StatusScreen> {
 
   Future<void> _publish(_Draft d) async {
     final uid = _currentUid(context);
-    if (uid == null) return;
+    if (uid == null) {
+      _snack('You are not signed in');
+      return;
+    }
     setState(() => _busy = true);
     try {
       String? url;
+      String? publicId;
       if (d.file != null) {
-        url = await StatusService.uploadStatusMedia(d.file!, uid, d.type);
-        if (url == null) throw Exception('upload failed');
+        final up = await StatusService.uploadStatusMedia(d.file!, uid, d.type);
+        if (up == null) throw StateError('Media upload failed');
+        url = up['url'];
+        publicId = up['public_id'];
       }
-      await FirebaseFirestore.instance.collection('statuses').add({
-        'user_id': uid,
-        'type': d.type,
-        'media_url': url,
-        'caption': d.caption,
-        'bg_colors': d.bgColors,
-        'font_style': d.fontStyle,
-        'gradient_index': 0,
-        'created_at': FieldValue.serverTimestamp(),
-        'expires_at':
-            Timestamp.fromDate(DateTime.now().add(const Duration(hours: 24))),
-        'view_count': 0,
-        'likes': <String>[],
-        'viewed_by': <String>[],
-        'audience': d.audience.mode.key,
-        'audience_ids': d.audience.ids,
-      });
+      await StatusService.createStatus(
+        userId: uid,
+        type: d.type,
+        mediaUrl: url,
+        cloudinaryPublicId: publicId,
+        caption: d.caption,
+        bgColors: d.bgColors,
+        fontStyle: d.fontStyle,
+        audience: d.audience.mode.key,
+        audienceIds: d.audience.ids,
+      );
       await _loadAll();
-    } catch (_) {
-      _snack("Couldn't post your status. Try again.");
+    } catch (e) {
+      debugPrint('[STATUS] publish failed: $e');
+      _snack("Couldn't post: ${e.toString().split('\n').first}");
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -444,8 +446,7 @@ class _StatusScreenState extends State<StatusScreen> {
 
   void _snack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(msg)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   // ── Navigation ────────────────────────────────────────────────────────────
@@ -531,8 +532,7 @@ class _StatusScreenState extends State<StatusScreen> {
             ),
             const SizedBox(height: 8),
             Text(label,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w500)),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
           ],
         ),
       ),
@@ -639,8 +639,7 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final empty =
-        _mine == null && _recent.isEmpty && _viewed.isEmpty;
+    final empty = _mine == null && _recent.isEmpty && _viewed.isEmpty;
 
     return Stack(
       children: [
@@ -769,8 +768,8 @@ class _StatusScreenState extends State<StatusScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('My status',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w600, fontSize: 15)),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600, fontSize: 15)),
                   const SizedBox(height: 2),
                   Text(subtitle,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -846,8 +845,7 @@ class _StatusScreenState extends State<StatusScreen> {
                   Text(_timeAgo(_dt(last['created_at'])),
                       style: TextStyle(
                           fontSize: 12.5,
-                          color: theme.colorScheme.onSurface
-                              .withOpacity(0.5))),
+                          color: theme.colorScheme.onSurface.withOpacity(0.5))),
                 ],
               ),
             ),
@@ -937,7 +935,7 @@ class _StatusScreenState extends State<StatusScreen> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// SEGMENTED RING (WhatsApp-style, one arc per update)
+// SEGMENTED RING
 // ════════════════════════════════════════════════════════════════════════════
 
 class _SegmentRingPainter extends CustomPainter {
@@ -1103,7 +1101,8 @@ class _GalleryTileState extends State<_GalleryTile> {
             future: _thumb,
             builder: (_, s) => s.data == null
                 ? const ColoredBox(color: Colors.white10)
-                : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
+                : Image.memory(s.data!,
+                    fit: BoxFit.cover, gaplessPlayback: true),
           ),
           if (isVideo)
             Positioned(
@@ -1130,7 +1129,7 @@ class _GalleryTileState extends State<_GalleryTile> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// MEDIA EDITOR (fullscreen modal)
+// MEDIA EDITOR (fullscreen)
 // ════════════════════════════════════════════════════════════════════════════
 
 enum _EditTool { none, text, draw, filter }
@@ -1270,7 +1269,7 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
   Future<void> _onTapDown(TapDownDetails d) async {
     if (_tool != _EditTool.text) return;
     final t = await _askText();
-    if (t == null || t.trim().isEmpty) return;
+    if (t == null || t.trim().isEmpty || !mounted) return;
     setState(() => _texts.add(
         _TextOverlay(t.trim(), d.localPosition - const Offset(40, 12), _ink)));
   }
@@ -1318,12 +1317,13 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
         _texts.isNotEmpty ||
         _strokes.isNotEmpty;
     if (!edited) return widget.file;
+
     final boundary = _canvasKey.currentContext!.findRenderObject()!
         as RenderRepaintBoundary;
     final image = await boundary.toImage(pixelRatio: 2.5);
-    final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!
-        .buffer
-        .asUint8List();
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = data!.buffer.asUint8List();
+
     final dir = await Directory.systemTemp.createTemp('status_');
     return File('${dir.path}/edit_${DateTime.now().millisecondsSinceEpoch}.png')
         .writeAsBytes(bytes);
@@ -1369,8 +1369,7 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
             child: Column(
               children: [
                 _topBar(),
-                Expanded(
-                    child: widget.isVideo ? _videoView() : _canvas()),
+                Expanded(child: widget.isVideo ? _videoView() : _canvas()),
                 if (!widget.isVideo) _toolPanel(),
                 _bottomBar(),
               ],
@@ -1421,7 +1420,8 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
       height: double.infinity,
     );
     if (matrix != null) {
-      photo = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: photo);
+      photo = ColorFiltered(
+          colorFilter: ColorFilter.matrix(matrix), child: photo);
     }
     return RepaintBoundary(
       key: _canvasKey,
@@ -1456,8 +1456,7 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
                               }
                             }
                           : null,
-                      onLongPress: () =>
-                          setState(() => _texts.remove(t)),
+                      onLongPress: () => setState(() => _texts.remove(t)),
                       child: Text(
                         t.text,
                         style: TextStyle(
@@ -1482,7 +1481,8 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
   Widget _videoView() {
     final vc = _vc;
     if (vc == null || !vc.value.isInitialized) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white));
+      return const Center(
+          child: CircularProgressIndicator(color: Colors.white));
     }
     return GestureDetector(
       onTap: () => vc.value.isPlaying ? vc.pause() : vc.play(),
@@ -1622,7 +1622,7 @@ class _MediaEditorPageState extends State<_MediaEditorPage> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// TEXT COMPOSER (fullscreen modal)
+// TEXT COMPOSER (fullscreen)
 // ════════════════════════════════════════════════════════════════════════════
 
 class _TextComposerPage extends StatefulWidget {
@@ -1694,8 +1694,8 @@ class _TextComposerPageState extends State<_TextComposerPage> {
                   ),
                   const Spacer(),
                   TextButton(
-                    onPressed: () =>
-                        setState(() => _font = (_font + 1) % _kFontNames.length),
+                    onPressed: () => setState(
+                        () => _font = (_font + 1) % _kFontNames.length),
                     child: Text('Aa',
                         style: _textStyleFor(_font, 22)
                             .copyWith(shadows: const [])),
@@ -1869,7 +1869,7 @@ class _ContactPickerSheetState extends State<_ContactPickerSheet> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// PRIVACY SHEET (opened from ⋮ — status only)
+// PRIVACY SHEET (opened from ⋮, status only)
 // ════════════════════════════════════════════════════════════════════════════
 
 class _PrivacySheet extends StatefulWidget {
@@ -1982,7 +1982,7 @@ class _PrivacySheetState extends State<_PrivacySheet> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// STATUS VIEWER (stories-style, swipe between people)
+// STATUS VIEWER (swipe between people, tap to skip, hold to pause)
 // ════════════════════════════════════════════════════════════════════════════
 
 class _StatusViewer extends StatefulWidget {
@@ -2207,7 +2207,8 @@ class _StatusViewerState extends State<_StatusViewer>
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            child:
+                const Text('Delete', style: TextStyle(color: Colors.redAccent)),
           ),
         ],
       ),
@@ -2374,8 +2375,8 @@ class _StatusViewerState extends State<_StatusViewer>
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: AnimatedBuilder(
                   animation: _progress,
-                  builder: (_, __) => _bar(
-                      i < _si ? 1 : (i == _si ? _progress.value : 0)),
+                  builder: (_, __) =>
+                      _bar(i < _si ? 1 : (i == _si ? _progress.value : 0)),
                 ),
               ),
             ),
@@ -2549,9 +2550,7 @@ class _ViewersSheet extends StatelessWidget {
                             style: const TextStyle(color: Colors.white),
                           ),
                           subtitle: Text(
-                            when is Timestamp
-                                ? _timeAgo(when.toDate())
-                                : '',
+                            when is Timestamp ? _timeAgo(when.toDate()) : '',
                             style: const TextStyle(color: Colors.white54),
                           ),
                         );
