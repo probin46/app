@@ -1,26 +1,49 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
 import '../../services/cloudinary_service.dart';
 
 class StatusService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
-  static const _statuses = 'statuses';
+  static const String _statuses = 'statuses';
   static const Duration _lifetime = Duration(hours: 24);
 
-  // ── Media upload (Cloudinary, same provider as cleanup) ──────────────────
+  // Fill these from cloudinary_service.dart.
+  // The upload preset must be UNSIGNED.
+  static const String _cloudName = 'YOUR_CLOUD_NAME';
+  static const String _uploadPreset = 'YOUR_UNSIGNED_PRESET';
 
-  /// Returns {url, public_id} or null.
+  // ── Media upload (Cloudinary REST, returns the public_id cleanup needs) ───
+
+  /// Returns {'url': ..., 'public_id': ...} or null on failure.
   static Future<Map<String, String>?> uploadStatusMedia(
       File file, String userId, String type) async {
     try {
-      final res = await CloudinaryService.uploadFile(
-        file,
-        folder: 'statuses/$userId',
-        resourceType: type == 'video' ? 'video' : 'image',
-      );
-      final url = res['secure_url'] as String?;
-      final publicId = res['public_id'] as String?;
+      final resourceType = type == 'video' ? 'video' : 'image';
+      final uri = Uri.parse(
+          'https://api.cloudinary.com/v1_1/$_cloudName/$resourceType/upload');
+
+      final request = http.MultipartRequest('POST', uri)
+        ..fields['upload_preset'] = _uploadPreset
+        ..fields['folder'] = 'statuses/$userId'
+        ..files.add(await http.MultipartFile.fromPath('file', file.path));
+
+      final streamed = await request.send();
+      final raw = await streamed.stream.bytesToString();
+      final body = jsonDecode(raw) as Map<String, dynamic>;
+
+      if (streamed.statusCode != 200) {
+        debugPrint('[STATUS] cloudinary ${streamed.statusCode}: $body');
+        return null;
+      }
+
+      final url = body['secure_url'] as String?;
+      final publicId = body['public_id'] as String?;
       if (url == null || publicId == null) return null;
       return {'url': url, 'public_id': publicId};
     } catch (e) {
@@ -29,10 +52,10 @@ class StatusService {
     }
   }
 
-  // ── Create ───────────────────────────────────────────────────────────────
+  // ── Create ────────────────────────────────────────────────────────────────
 
-  /// Single write path for all status types. Throws on failure so the UI
-  /// can show the real reason.
+  /// Single write path for every status type. Throws on failure so the
+  /// caller can show the real reason.
   static Future<String> createStatus({
     required String userId,
     required String type, // image | video | text
@@ -65,9 +88,9 @@ class StatusService {
     return ref.id;
   }
 
-  // ── Read ─────────────────────────────────────────────────────────────────
+  // ── Read ──────────────────────────────────────────────────────────────────
 
-  /// Statuses from the user's contacts that this user is allowed to see.
+  /// Active statuses from the user's contacts that this user may see.
   static Future<List<Map<String, dynamic>>> getContactStatuses(
       String userId) async {
     final contacts = await _db
@@ -81,9 +104,9 @@ class StatusService {
     final now = Timestamp.fromDate(DateTime.now());
     final raw = <Map<String, dynamic>>[];
 
-    // Firestore whereIn accepts at most 30 values (10 on older SDKs).
+    // whereIn accepts at most 10 values on older SDKs.
     for (var i = 0; i < ids.length; i += 10) {
-      final batch = ids.sublist(i, (i + 10).clamp(0, ids.length));
+      final batch = ids.sublist(i, _end(i, ids.length));
       final snap = await _db
           .collection(_statuses)
           .where('user_id', whereIn: batch)
@@ -96,7 +119,7 @@ class StatusService {
     return _attachOwners(visible, userId);
   }
 
-  /// My own active statuses.
+  /// My own active statuses, newest first.
   static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
     final now = Timestamp.fromDate(DateTime.now());
     final snap = await _db
@@ -104,8 +127,10 @@ class StatusService {
         .where('user_id', isEqualTo: userId)
         .where('expires_at', isGreaterThan: now)
         .get();
-    return snap.docs.map((d) => {'id': d.id, ...d.data()}).toList()
-      ..sort(_newestFirst);
+    final list =
+        snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}).toList();
+    list.sort(_newestFirst);
+    return list;
   }
 
   static bool _canView(Map<String, dynamic> s, String viewerId) {
@@ -116,17 +141,19 @@ class StatusService {
       case 'only':
         return ids.contains(viewerId);
       default:
-        return true; // 'contacts' — already limited by the contacts query
+        // 'contacts' is already limited by the contacts query.
+        return true;
     }
   }
 
-  /// One batched user lookup instead of one read per status.
+  /// Attaches owner username and avatar using batched user lookups.
   static Future<List<Map<String, dynamic>>> _attachOwners(
       List<Map<String, dynamic>> list, String viewerId) async {
     final ownerIds = list.map((s) => s['user_id'] as String).toSet().toList();
     final owners = <String, Map<String, dynamic>>{};
+
     for (var i = 0; i < ownerIds.length; i += 10) {
-      final batch = ownerIds.sublist(i, (i + 10).clamp(0, ownerIds.length));
+      final batch = ownerIds.sublist(i, _end(i, ownerIds.length));
       final snap = await _db
           .collection('users')
           .where(FieldPath.documentId, whereIn: batch)
@@ -137,17 +164,18 @@ class StatusService {
     }
 
     final out = list.map((s) {
-      final o = owners[s['user_id']] ?? const {};
-      return {
+      final o = owners[s['user_id']] ?? const <String, dynamic>{};
+      return <String, dynamic>{
         ...s,
         'is_mine': s['user_id'] == viewerId,
-        'likes': s['likes'] ?? [],
+        'likes': s['likes'] ?? <String>[],
         'users': {
           'username': o['username'] ?? 'Unknown',
           'avatar_url': o['avatar_url'],
         },
       };
     }).toList();
+
     out.sort(_newestFirst);
     return out;
   }
@@ -162,22 +190,21 @@ class StatusService {
     return bt.compareTo(at);
   }
 
-  // ── Views, likes, replies ────────────────────────────────────────────────
+  static int _end(int start, int length) => math.min(start + 10, length);
 
-  /// Marks viewed once. Stores the viewer in `viewed_by` so the UI can
-  /// show seen rings, and keeps the `views` subcollection for the viewer list.
+  // ── Views, likes, replies ─────────────────────────────────────────────────
+
+  /// Records a view once. Writes the viewer to `views/{uid}` for the viewer
+  /// list and to `viewed_by` so the UI can draw seen rings.
   static Future<void> markAsViewed(String statusId, String userId) async {
     try {
-      final viewRef = _db
-          .collection(_statuses)
-          .doc(statusId)
-          .collection('views')
-          .doc(userId);
+      final statusRef = _db.collection(_statuses).doc(statusId);
+      final viewRef = statusRef.collection('views').doc(userId);
       if ((await viewRef.get()).exists) return;
 
       final batch = _db.batch();
       batch.set(viewRef, {'viewed_at': Timestamp.now()});
-      batch.update(_db.collection(_statuses).doc(statusId), {
+      batch.update(statusRef, {
         'view_count': FieldValue.increment(1),
         'viewed_by': FieldValue.arrayUnion([userId]),
       });
@@ -192,8 +219,12 @@ class StatusService {
     await _db.runTransaction((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return;
-      final likes = List<String>.from(snap.data()?['likes'] ?? []);
-      likes.contains(userId) ? likes.remove(userId) : likes.add(userId);
+      final likes = List<String>.from(snap.data()?['likes'] ?? const []);
+      if (likes.contains(userId)) {
+        likes.remove(userId);
+      } else {
+        likes.add(userId);
+      }
       tx.update(ref, {'likes': likes});
     });
   }
@@ -210,7 +241,7 @@ class StatusService {
     final ids = snap.docs.map((d) => d.id).toList();
     final users = <String, Map<String, dynamic>>{};
     for (var i = 0; i < ids.length; i += 10) {
-      final batch = ids.sublist(i, (i + 10).clamp(0, ids.length));
+      final batch = ids.sublist(i, _end(i, ids.length));
       final u = await _db
           .collection('users')
           .where(FieldPath.documentId, whereIn: batch)
@@ -221,8 +252,8 @@ class StatusService {
     }
 
     return snap.docs.map((d) {
-      final u = users[d.id] ?? const {};
-      return {
+      final u = users[d.id] ?? const <String, dynamic>{};
+      return <String, dynamic>{
         'user_id': d.id,
         'username': u['username'] ?? 'Unknown',
         'avatar_url': u['avatar_url'],
@@ -231,8 +262,8 @@ class StatusService {
     }).toList();
   }
 
-  /// Sends a reply as a direct message. Adjust the collection and fields
-  /// to match what your chat screens read.
+  /// Sends a reply as a direct message. Match the collection and fields to
+  /// what your chat screens read.
   static Future<bool> replyToStatus(
       String statusId, String userId, String text) async {
     try {
@@ -253,7 +284,7 @@ class StatusService {
     }
   }
 
-  // ── Contacts ─────────────────────────────────────────────────────────────
+  // ── Contacts ──────────────────────────────────────────────────────────────
 
   static Future<bool> isContact(String currentUserId, String contactUserId) async {
     final doc = await _db
@@ -280,9 +311,10 @@ class StatusService {
     }
   }
 
-  // ── Cleanup ──────────────────────────────────────────────────────────────
+  // ── Cleanup ───────────────────────────────────────────────────────────────
 
   /// Deletes expired statuses and their Cloudinary media.
+  /// Run this from a Cloud Function if CloudinaryService needs the API secret.
   static Future<void> deleteExpiredStatuses() async {
     try {
       final snap = await _db
