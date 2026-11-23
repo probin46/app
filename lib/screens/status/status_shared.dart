@@ -14,7 +14,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 // ════════════════════════════════════════════════════════════════════════════
 
 const kAccent = Color(0xFF3390EC);
-const kGiphyKey = 'YOUR_GIPHY_API_KEY'; // same key Luma Chat uses
+const kGiphyKey = '7tXB3cisPGymcszQX85JFOY6kp3Gz47T';
 
 const kStatusGradients = <List<Color>>[
   [Color(0xFF3390EC), Color(0xFF2B7CD3)],
@@ -265,8 +265,8 @@ enum LayerKind { text, emoji, sticker, gif }
 
 /// A movable item on top of media. Position is normalized (0..1) so the same
 /// layer renders identically in the editor and the viewer.
-class Layer {
-  Layer({
+class StatusLayer {
+  StatusLayer({
     required this.kind,
     this.x = 0.5,
     this.y = 0.5,
@@ -303,7 +303,7 @@ class Layer {
         'url': url,
       };
 
-  factory Layer.fromJson(Map<String, dynamic> m) => Layer(
+  factory StatusLayer.fromJson(Map<String, dynamic> m) => StatusLayer(
         kind: LayerKind.values.firstWhere((e) => e.name == m['kind'],
             orElse: () => LayerKind.text),
         x: ((m['x'] ?? 0.5) as num).toDouble(),
@@ -588,9 +588,6 @@ class _GifSheetState extends State<GifSheet> {
       _error = null;
     });
     try {
-      if (kGiphyKey.startsWith('YOUR_')) {
-        throw StateError('Set kGiphyKey in status_shared.dart');
-      }
       final q = query.trim();
       final uri = q.isEmpty
           ? Uri.https('api.giphy.com', '/v1/gifs/trending',
@@ -784,7 +781,7 @@ class LayerView extends StatefulWidget {
     this.onTap,
     this.onDelete,
   });
-  final Layer layer;
+  final StatusLayer layer;
   final Size? box;
   final bool selected;
   final VoidCallback? onChanged; // non-null = editable
@@ -799,7 +796,7 @@ class _LayerViewState extends State<LayerView> {
   double _baseScale = 1;
   double _baseRot = 0;
 
-  Widget _content(Layer l) {
+  Widget _content(StatusLayer l) {
     switch (l.kind) {
       case LayerKind.text:
         return Container(
