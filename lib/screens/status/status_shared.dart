@@ -1,1112 +1,888 @@
+import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
+import 'dart:math' as math;
 
-import 'package:audioplayers/audioplayers.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:video_player/video_player.dart';
+import 'package:http/http.dart' as http;
+import 'package:provider/provider.dart';
 
-import 'status_shared.dart';
+import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 // ════════════════════════════════════════════════════════════════════════════
-// TOOL DEFINITIONS
+// CONSTANTS
 // ════════════════════════════════════════════════════════════════════════════
 
-enum EditTool { none, text, draw, crop, filter, adjust }
+const kAccent = Color(0xFF3390EC);
+const kGiphyKey = '7tXB3cisPGymcszQX85JFOY6kp3Gz47T';
 
-class ToolDef {
-  ToolDef(this.label, this.icon, this.mode, this.onTap);
-  final String label;
-  final IconData icon;
-  final EditTool? mode;
-  final VoidCallback onTap;
+const kStatusGradients = <List<Color>>[
+  [Color(0xFF3390EC), Color(0xFF2B7CD3)],
+  [Color(0xFFE0954A), Color(0xFFC97A2F)],
+  [Color(0xFF8B7BB8), Color(0xFF6E5FA0)],
+  [Color(0xFF4FAE4F), Color(0xFF3D8B3D)],
+  [Color(0xFFE53935), Color(0xFFC62828)],
+];
+
+const kTextBgs = <List<Color>>[
+  ...kStatusGradients,
+  [Color(0xFF00897B), Color(0xFF00695C)],
+  [Color(0xFFF06292), Color(0xFFAD1457)],
+  [Color(0xFFFFB300), Color(0xFFF57C00)],
+];
+
+const kFontNames = ['Classic', 'Bold', 'Serif', 'Mono'];
+
+const kInks = <Color>[
+  Colors.white,
+  Colors.black,
+  Color(0xFFE53935),
+  Color(0xFFFFB300),
+  Color(0xFF4FAE4F),
+  Color(0xFF3390EC),
+  Color(0xFFE040FB),
+];
+
+const kEmojis = [
+  '😀', '😂', '😍', '😎', '🥳', '😢', '😡', '🙏', '👍', '🔥', '❤️', '✨',
+  '🎉', '💯', '🌟', '🌈', '☀️', '🌙', '🍕', '☕', '🎵', '📍', '🚀', '🌸',
+  '🐶', '🐱', '🦋', '🍀', '💪', '👀', '🤩', '😜', '🥰', '😴', '🤔', '🙌',
+  '💖', '🏆', '🎂', '🍾', '✅', '🙈',
+];
+
+const kStickers = <IconData>[
+  Icons.star,
+  Icons.favorite,
+  Icons.bolt,
+  Icons.location_on,
+  Icons.thumb_up_alt,
+  Icons.emoji_nature,
+  Icons.local_fire_department,
+  Icons.celebration,
+  Icons.wb_sunny,
+  Icons.music_note,
+  Icons.pets,
+  Icons.cake,
+];
+
+final kFilters = <(String, List<double>?)>[
+  ('Original', null),
+  ('Warm', [1.1, 0, 0, 0, 10, 0, 1, 0, 0, 0, 0, 0, 0.9, 0, -10, 0, 0, 0, 1, 0]),
+  ('Cool', [0.9, 0, 0, 0, -5, 0, 1, 0, 0, 0, 0, 0, 1.15, 0, 12, 0, 0, 0, 1, 0]),
+  ('B&W', [0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0, 0, 0, 1, 0]),
+  ('Fade', [0.9, 0, 0, 0, 25, 0, 0.9, 0, 0, 25, 0, 0, 0.9, 0, 25, 0, 0, 0, 1, 0]),
+  ('Vivid', [1.25, -0.1, -0.1, 0, 0, -0.1, 1.25, -0.1, 0, 0, -0.1, -0.1, 1.25, 0, 0, 0, 0, 0, 1, 0]),
+];
+
+const sheetShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+);
+
+// ════════════════════════════════════════════════════════════════════════════
+// HELPERS
+// ════════════════════════════════════════════════════════════════════════════
+
+double clampD(double v, double lo, double hi) => math.min(math.max(v, lo), hi);
+
+Color sheetBg(BuildContext c) => Theme.of(c).brightness == Brightness.dark
+    ? const Color(0xFF1F1F1F)
+    : Colors.white;
+
+Widget grabHandle(BuildContext c) => Center(
+      child: Container(
+        width: 36,
+        height: 4,
+        margin: const EdgeInsets.only(top: 8, bottom: 8),
+        decoration: BoxDecoration(
+          color: Theme.of(c).dividerColor,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    );
+
+String? currentUid(BuildContext context) {
+  final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+  return auth.user?.uid ?? auth.mockUserId;
 }
 
+DateTime dt(dynamic v) => v is Timestamp ? v.toDate() : DateTime.now();
+
+String timeAgo(DateTime t) {
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'Just now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  return '${d.inDays}d ago';
+}
+
+String fmtDuration(Duration d) =>
+    '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
+bool isExpired(Map<String, dynamic> m) {
+  final e = m['expires_at'];
+  if (e is Timestamp) return e.toDate().isBefore(DateTime.now());
+  final c = m['created_at'];
+  return c is Timestamp &&
+      DateTime.now().difference(c.toDate()) > const Duration(hours: 24);
+}
+
+bool visibleTo(Map<String, dynamic> s, String uid) {
+  final ids = List<String>.from(s['audience_ids'] ?? const []);
+  switch (s['audience']) {
+    case 'exclude':
+      return !ids.contains(uid);
+    case 'only':
+      return ids.contains(uid);
+    default:
+      return true;
+  }
+}
+
+List<Color> bgFor(Map<String, dynamic> item) {
+  final raw = item['bg_colors'];
+  if (raw is List && raw.length >= 2) {
+    return [Color(raw[0] as int), Color(raw[1] as int)];
+  }
+  final idx = ((item['gradient_index'] ?? 0) as num).toInt();
+  return kStatusGradients[
+      math.min(math.max(idx, 0), kStatusGradients.length - 1)];
+}
+
+TextStyle textStyleFor(int font, double size) {
+  final base = TextStyle(
+    color: Colors.white,
+    fontSize: size,
+    height: 1.25,
+    shadows: const [Shadow(blurRadius: 8, color: Colors.black26)],
+  );
+  switch (font) {
+    case 1:
+      return base.copyWith(fontWeight: FontWeight.w800);
+    case 2:
+      return base.copyWith(fontFamily: 'serif', fontStyle: FontStyle.italic);
+    case 3:
+      return base.copyWith(fontFamily: 'monospace', fontWeight: FontWeight.w600);
+    default:
+      return base.copyWith(fontWeight: FontWeight.w600);
+  }
+}
+
+double sizeFor(int len) => len < 60 ? 34 : (len < 140 ? 26 : 20);
+
+Widget avatarOf(String? url, String name, double radius) => CircleAvatar(
+      radius: radius,
+      backgroundColor: kAccent.withOpacity(0.2),
+      backgroundImage: url != null ? NetworkImage(url) : null,
+      child: url == null
+          ? Text(
+              name.isNotEmpty ? name[0].toUpperCase() : '?',
+              style: TextStyle(
+                color: kAccent,
+                fontWeight: FontWeight.w600,
+                fontSize: radius * 0.8,
+              ),
+            )
+          : null,
+    );
+
 // ════════════════════════════════════════════════════════════════════════════
-// MEDIA EDITOR
+// MODELS
 // ════════════════════════════════════════════════════════════════════════════
 
-class MediaEditorPage extends StatefulWidget {
-  const MediaEditorPage({
-    super.key,
-    required this.file,
-    required this.isVideo,
-    required this.uid,
-    required this.initialAudience,
+enum AudienceMode { contacts, exclude, only }
+
+extension AudienceModeX on AudienceMode {
+  String get key => name;
+
+  String get label => switch (this) {
+        AudienceMode.contacts => 'My contacts',
+        AudienceMode.exclude => 'My contacts except…',
+        AudienceMode.only => 'Only share with…',
+      };
+
+  IconData get icon => switch (this) {
+        AudienceMode.contacts => Icons.people_outline,
+        AudienceMode.exclude => Icons.person_off_outlined,
+        AudienceMode.only => Icons.person_outline,
+      };
+
+  static AudienceMode fromKey(String? k) => AudienceMode.values
+      .firstWhere((e) => e.name == k, orElse: () => AudienceMode.contacts);
+}
+
+class Audience {
+  const Audience(this.mode, [this.ids = const []]);
+  final AudienceMode mode;
+  final List<String> ids;
+}
+
+class Contact {
+  const Contact({required this.uid, required this.username, this.avatar});
+  final String uid;
+  final String username;
+  final String? avatar;
+}
+
+class StatusGroup {
+  StatusGroup({
+    required this.userId,
+    required this.username,
+    required this.avatar,
+    required this.isMine,
+    required this.items,
+  });
+  final String userId;
+  final String username;
+  final String? avatar;
+  final bool isMine;
+  final List<Map<String, dynamic>> items; // oldest → newest
+}
+
+class Draft {
+  const Draft({
+    required this.type,
+    required this.audience,
+    this.file,
+    this.caption = '',
+    this.bgColors,
+    this.fontStyle = 0,
+    this.overlays,
+    this.music,
+    this.musicTitle,
+  });
+  final String type; // image | video | text
+  final Audience audience;
+  final File? file;
+  final String caption;
+  final List<int>? bgColors;
+  final int fontStyle;
+  final List<Map<String, dynamic>>? overlays;
+  final File? music;
+  final String? musicTitle;
+}
+
+enum LayerKind { text, emoji, sticker, gif }
+
+/// A movable item on top of media. Position is normalized (0..1) so the same
+/// layer renders identically in the editor and the viewer.
+class StatusLayer {
+  StatusLayer({
+    required this.kind,
+    this.x = 0.5,
+    this.y = 0.5,
+    this.scale = 1,
+    this.rotation = 0,
+    this.text = '',
+    this.color = Colors.white,
+    this.bg = false,
+    this.stickerIndex = 0,
+    this.url,
   });
 
-  final File file;
-  final bool isVideo;
-  final String uid;
-  final Audience initialAudience;
+  final LayerKind kind;
+  double x;
+  double y;
+  double scale;
+  double rotation;
+  String text;
+  Color color;
+  bool bg;
+  int stickerIndex;
+  String? url;
 
-  @override
-  State<MediaEditorPage> createState() => _MediaEditorPageState();
+  Map<String, dynamic> toJson() => {
+        'kind': kind.name,
+        'x': x,
+        'y': y,
+        'scale': scale,
+        'rotation': rotation,
+        'text': text,
+        'color': color.value,
+        'bg': bg,
+        'sticker': stickerIndex,
+        'url': url,
+      };
+
+  factory StatusLayer.fromJson(Map<String, dynamic> m) => StatusLayer(
+        kind: LayerKind.values.firstWhere((e) => e.name == m['kind'],
+            orElse: () => LayerKind.text),
+        x: ((m['x'] ?? 0.5) as num).toDouble(),
+        y: ((m['y'] ?? 0.5) as num).toDouble(),
+        scale: ((m['scale'] ?? 1) as num).toDouble(),
+        rotation: ((m['rotation'] ?? 0) as num).toDouble(),
+        text: (m['text'] ?? '').toString(),
+        color: Color((m['color'] ?? 0xFFFFFFFF) as int),
+        bg: m['bg'] == true,
+        stickerIndex: ((m['sticker'] ?? 0) as num).toInt(),
+        url: m['url'] as String?,
+      );
 }
 
-class _MediaEditorPageState extends State<MediaEditorPage> {
-  final _canvasKey = GlobalKey();
-  final _captionCtrl = TextEditingController();
-  final _layers = <StatusLayer>[];
-  final _strokes = <Stroke>[];
-  Stroke? _activeStroke;
-  StatusLayer? _selected;
-  EditTool _tool = EditTool.none;
-  Color _ink = Colors.white;
-  double _brush = 5;
+class Stroke {
+  Stroke(this.color, this.width) : points = [];
+  final Color color;
+  final double width;
+  final List<Offset> points;
+}
 
-  int _filter = 0;
-  double _brightness = 0;
-  double _contrast = 1;
-  double _saturation = 1;
-  double _blur = 0;
-  bool _flip = false;
-  int _turns = 0;
+// ════════════════════════════════════════════════════════════════════════════
+// GROUPING & CONTACTS
+// ════════════════════════════════════════════════════════════════════════════
 
-  Rect _crop = const Rect.fromLTWH(0, 0, 1, 1);
-  double? _cropAspect;
-  String _cropHandle = 'move';
-  Size _board = const Size(1, 1);
+List<StatusGroup> buildGroups(List<Map<String, dynamic>> list,
+    {required bool isMine, String? avatar}) {
+  final byUser = <String, List<Map<String, dynamic>>>{};
+  for (final s in list) {
+    byUser.putIfAbsent(s['user_id'] as String, () => []).add(s);
+  }
+  final groups = <StatusGroup>[];
+  byUser.forEach((userId, items) {
+    items.sort((a, b) => dt(a['created_at']).compareTo(dt(b['created_at'])));
+    final owner = (items.last['users'] as Map?) ?? const {};
+    groups.add(StatusGroup(
+      userId: userId,
+      username: isMine ? 'You' : (owner['username'] ?? 'Unknown').toString(),
+      avatar: isMine ? avatar : owner['avatar_url'] as String?,
+      isMine: isMine,
+      items: items,
+    ));
+  });
+  groups.sort((a, b) =>
+      dt(b.items.last['created_at']).compareTo(dt(a.items.last['created_at'])));
+  return groups;
+}
 
-  late Audience _audience = widget.initialAudience;
-  VideoPlayerController? _vc;
-  File? _music;
-  String? _musicName;
-  final AudioPlayer _preview = AudioPlayer();
-  bool _previewing = false;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.isVideo) {
-      _vc = VideoPlayerController.file(widget.file)
-        ..initialize().then((_) {
-          if (!mounted) return;
-          _vc!.setLooping(true);
-          _vc!.play();
-          setState(() {});
-        });
+/// Saved contacts are stored as IDs, so names and avatars come from users/{id}.
+Future<List<Contact>> loadContacts(String uid) async {
+  final db = FirebaseFirestore.instance;
+  final snap =
+      await db.collection('users').doc(uid).collection('contacts').get();
+  final ids = snap.docs.map((d) => d.id).toList();
+  final out = <Contact>[];
+  for (var i = 0; i < ids.length; i += 10) {
+    final batch = ids.sublist(i, math.min(i + 10, ids.length));
+    final users = await db
+        .collection('users')
+        .where(FieldPath.documentId, whereIn: batch)
+        .get();
+    for (final d in users.docs) {
+      final m = d.data();
+      out.add(Contact(
+        uid: d.id,
+        username: (m['username'] ?? 'Unknown').toString(),
+        avatar: m['avatar_url'] as String?,
+      ));
     }
   }
+  out.sort(
+      (a, b) => a.username.toLowerCase().compareTo(b.username.toLowerCase()));
+  return out;
+}
 
-  @override
-  void dispose() {
-    _vc?.dispose();
-    _captionCtrl.dispose();
-    _preview.dispose();
-    super.dispose();
-  }
-
-  // ── Tool state ────────────────────────────────────────────────────────────
-
-  void _setTool(EditTool t) {
-    setState(() {
-      _tool = _tool == t ? EditTool.none : t;
-      _selected = null;
-    });
-  }
-
-  void _setAspect(double? a) {
-    setState(() {
-      _cropAspect = a;
-      if (a == null) {
-        _crop = const Rect.fromLTWH(0, 0, 1, 1);
-        return;
-      }
-      // Largest centered rect with aspect a, in normalized space.
-      var w = 1.0;
-      var h = w * _board.width / (a * _board.height);
-      if (h > 1) {
-        h = 1;
-        w = h * a * _board.height / _board.width;
-      }
-      _crop = Rect.fromLTWH((1 - w) / 2, (1 - h) / 2, w, h);
-    });
-  }
-
-  void _addLayer(StatusLayer l) {
-    setState(() {
-      _layers.add(l);
-      _selected = l;
-    });
-  }
-
-  void _undo() {
-    setState(() {
-      if (_strokes.isNotEmpty) {
-        _strokes.removeLast();
-      } else if (_layers.isNotEmpty) {
-        final removed = _layers.removeLast();
-        if (_selected == removed) _selected = null;
-      }
-    });
-  }
-
-  // ── Pickers ───────────────────────────────────────────────────────────────
-
-  Future<void> _addEmoji() async {
-    final e = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: sheetBg(context),
-      shape: sheetShape,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: 300,
-          child: Column(
-            children: [
-              grabHandle(ctx),
-              Expanded(
-                child: GridView.count(
-                  crossAxisCount: 8,
-                  padding: const EdgeInsets.all(12),
-                  children: [
-                    for (final e in kEmojis)
-                      InkWell(
-                        onTap: () => Navigator.pop(ctx, e),
-                        child: Center(
-                          child: Text(e, style: const TextStyle(fontSize: 26)),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (e != null) {
-      _addLayer(StatusLayer(kind: LayerKind.emoji, text: e));
-    }
-  }
-
-  Future<void> _addSticker() async {
-    final i = await showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: sheetBg(context),
-      shape: sheetShape,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: 260,
-          child: Column(
-            children: [
-              grabHandle(ctx),
-              Expanded(
-                child: GridView.count(
-                  crossAxisCount: 6,
-                  padding: const EdgeInsets.all(12),
-                  children: [
-                    for (var i = 0; i < kStickers.length; i++)
-                      InkWell(
-                        onTap: () => Navigator.pop(ctx, i),
-                        child: Icon(kStickers[i], color: _ink, size: 36),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (i != null) {
-      _addLayer(
-          StatusLayer(kind: LayerKind.sticker, stickerIndex: i, color: _ink));
-    }
-  }
-
-  Future<void> _addGif() async {
-    final url = await showModalBottomSheet<String>(
+Future<List<String>?> pickContacts(BuildContext context, String uid,
+        String title, List<String> selected) =>
+    showModalBottomSheet<List<String>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: sheetBg(context),
       shape: sheetShape,
-      builder: (_) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.75,
-        child: const GifSheet(),
-      ),
+      builder: (_) =>
+          ContactPickerSheet(uid: uid, title: title, selected: selected),
     );
-    if (url != null) {
-      _addLayer(StatusLayer(kind: LayerKind.gif, url: url));
-    }
-  }
 
-  Future<void> _pickMusic() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.audio);
-    if (res == null || res.files.isEmpty) return;
-    final path = res.files.first.path;
-    if (path == null) return;
-    await _preview.stop();
-    setState(() {
-      _music = File(path);
-      _musicName = res.files.first.name;
-      _previewing = false;
-    });
-  }
-
-  Future<void> _togglePreview() async {
-    final m = _music;
-    if (m == null) return;
-    try {
-      if (_previewing) {
-        await _preview.pause();
-      } else {
-        await _preview.play(DeviceFileSource(m.path));
-      }
-      setState(() => _previewing = !_previewing);
-    } catch (_) {}
-  }
-
-  Future<void> _removeMusic() async {
-    await _preview.stop();
-    setState(() {
-      _music = null;
-      _musicName = null;
-      _previewing = false;
-    });
-  }
-
-  // ── Text ──────────────────────────────────────────────────────────────────
-
-  Future<String?> _askText({String initial = ''}) async {
-    final c = TextEditingController(text: initial);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: 'Type something'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+Future<Audience?> chooseAudience(
+    BuildContext context, String uid, Audience current) {
+  return showModalBottomSheet<Audience>(
+    context: context,
+    backgroundColor: sheetBg(context),
+    shape: sheetShape,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          grabHandle(ctx),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            child: Text('Who can see this?',
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700)),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, c.text),
-            child: const Text('Add'),
-          ),
+          for (final m in AudienceMode.values)
+            ListTile(
+              leading: Icon(m.icon, color: kAccent),
+              title: Text(m.label),
+              trailing: current.mode == m
+                  ? const Icon(Icons.check_circle, color: kAccent)
+                  : null,
+              onTap: () async {
+                if (m == AudienceMode.contacts) {
+                  Navigator.pop(ctx, Audience(m));
+                  return;
+                }
+                final ids = await pickContacts(ctx, uid, m.label,
+                    current.mode == m ? current.ids : const []);
+                if (ids != null && ctx.mounted) {
+                  Navigator.pop(ctx, Audience(m, ids));
+                }
+              },
+            ),
+          const SizedBox(height: 8),
         ],
       ),
-    );
-    c.dispose();
-    return result;
-  }
+    ),
+  );
+}
 
-  Future<void> _editText(StatusLayer l) async {
-    final v = await _askText(initial: l.text);
-    if (v == null || v.trim().isEmpty || !mounted) return;
-    setState(() => l.text = v.trim());
-  }
+class ContactPickerSheet extends StatefulWidget {
+  const ContactPickerSheet({
+    super.key,
+    required this.uid,
+    required this.title,
+    required this.selected,
+  });
+  final String uid;
+  final String title;
+  final List<String> selected;
 
-  // ── Board gestures ────────────────────────────────────────────────────────
+  @override
+  State<ContactPickerSheet> createState() => _ContactPickerSheetState();
+}
 
-  Future<void> _onBoardTap(TapUpDetails d) async {
-    if (_tool == EditTool.text) {
-      final t = await _askText();
-      if (t == null || t.trim().isEmpty || !mounted) return;
-      _addLayer(StatusLayer(
-        kind: LayerKind.text,
-        text: t.trim(),
-        color: _ink,
-        x: clampD(d.localPosition.dx / _board.width, 0, 1),
-        y: clampD(d.localPosition.dy / _board.height, 0, 1),
-      ));
-    } else if (_tool == EditTool.none) {
-      setState(() => _selected = null);
-    }
-  }
+class _ContactPickerSheetState extends State<ContactPickerSheet> {
+  late Future<List<Contact>> _future = loadContacts(widget.uid);
+  late final Set<String> _sel = {...widget.selected};
 
-  void _onLayerTap(StatusLayer l) {
-    if (_tool == EditTool.text && l.kind == LayerKind.text) {
-      _editText(l);
-      return;
-    }
-    setState(() => _selected = l);
-  }
-
-  void _onPanStart(DragStartDetails d) {
-    if (_tool != EditTool.draw || widget.isVideo) return;
-    setState(() {
-      _activeStroke = Stroke(_ink, _brush)..points.add(d.localPosition);
-      _strokes.add(_activeStroke!);
-    });
-  }
-
-  void _onPanUpdate(DragUpdateDetails d) {
-    final s = _activeStroke;
-    if (s == null) return;
-    setState(() => s.points.add(d.localPosition));
-  }
-
-  void _onPanEnd(DragEndDetails _) {
-    _activeStroke = null;
-  }
-
-  // ── Crop ──────────────────────────────────────────────────────────────────
-
-  String _cropHit(Offset p) {
-    final r = Rect.fromLTRB(
-      _crop.left * _board.width,
-      _crop.top * _board.height,
-      _crop.right * _board.width,
-      _crop.bottom * _board.height,
-    );
-    bool near(Offset o) => (p - o).distance < 36;
-    if (near(r.topLeft)) return 'tl';
-    if (near(r.topRight)) return 'tr';
-    if (near(r.bottomLeft)) return 'bl';
-    if (near(r.bottomRight)) return 'br';
-    return 'move';
-  }
-
-  void _onCropPan(DragUpdateDetails d) {
-    final dx = d.delta.dx / _board.width;
-    final dy = d.delta.dy / _board.height;
-    var l = _crop.left, t = _crop.top, r = _crop.right, b = _crop.bottom;
-    const minSize = 0.08;
-
-    switch (_cropHandle) {
-      case 'move':
-        final w = r - l;
-        final h = b - t;
-        l = clampD(l + dx, 0, 1 - w);
-        t = clampD(t + dy, 0, 1 - h);
-        r = l + w;
-        b = t + h;
-        break;
-      case 'tl':
-        l = clampD(l + dx, 0, r - minSize);
-        t = clampD(t + dy, 0, b - minSize);
-        break;
-      case 'tr':
-        r = clampD(r + dx, l + minSize, 1);
-        t = clampD(t + dy, 0, b - minSize);
-        break;
-      case 'bl':
-        l = clampD(l + dx, 0, r - minSize);
-        b = clampD(b + dy, t + minSize, 1);
-        break;
-      case 'br':
-        r = clampD(r + dx, l + minSize, 1);
-        b = clampD(b + dy, t + minSize, 1);
-        break;
-    }
-
-    if (_cropAspect != null && _cropHandle != 'move') {
-      final hN = ((r - l) * _board.width / _cropAspect!) / _board.height;
-      if (_cropHandle.startsWith('t')) {
-        t = clampD(b - hN, 0, b - minSize);
-      } else {
-        b = clampD(t + hN, t + minSize, 1);
-      }
-    }
-    setState(() => _crop = Rect.fromLTRB(l, t, r, b));
-  }
-
-  Widget _cropOverlay() => Positioned.fill(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onPanStart: (d) => _cropHandle = _cropHit(d.localPosition),
-          onPanUpdate: _onCropPan,
-          child: CustomPaint(painter: CropPainter(_crop)),
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.7,
+        child: Column(
+          children: [
+            grabHandle(context),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(widget.title,
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, _sel.toList()),
+                    child: Text('Done (${_sel.length})'),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: FutureBuilder<List<Contact>>(
+                future: _future,
+                builder: (ctx, snap) {
+                  if (snap.connectionState != ConnectionState.done) {
+                    return const Center(
+                        child: CircularProgressIndicator(color: kAccent));
+                  }
+                  if (snap.hasError) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text("Couldn't load contacts.\n${snap.error}",
+                                textAlign: TextAlign.center),
+                            const SizedBox(height: 8),
+                            TextButton(
+                              onPressed: () => setState(
+                                  () => _future = loadContacts(widget.uid)),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  final list = snap.data ?? const <Contact>[];
+                  if (list.isEmpty) {
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No saved contacts yet.\nSave people from Chats first.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: list.length,
+                    itemBuilder: (_, i) {
+                      final c = list[i];
+                      return CheckboxListTile(
+                        value: _sel.contains(c.uid),
+                        activeColor: kAccent,
+                        controlAffinity: ListTileControlAffinity.trailing,
+                        secondary: avatarOf(c.avatar, c.username, 20),
+                        title: Text(c.username),
+                        onChanged: (v) => setState(() {
+                          if (v == true) {
+                            _sel.add(c.uid);
+                          } else {
+                            _sel.remove(c.uid);
+                          }
+                        }),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
         ),
-      );
-
-  // ── Photo pipeline ────────────────────────────────────────────────────────
-
-  List<double> get _satMatrix {
-    final s = _saturation;
-    const lr = 0.2126, lg = 0.7152, lb = 0.0722;
-    return [
-      lr + (1 - lr) * s, lg - lg * s, lb - lb * s, 0, 0,
-      lr - lr * s, lg + (1 - lg) * s, lb - lb * s, 0, 0,
-      lr - lr * s, lg - lg * s, lb + (1 - lb) * s, 0, 0,
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  List<double> get _contrastMatrix {
-    final c = _contrast;
-    final off = 128 * (1 - c) + _brightness;
-    return [
-      c, 0, 0, 0, off,
-      0, c, 0, 0, off,
-      0, 0, c, 0, off,
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  Widget _photo() {
-    if (widget.isVideo) return VideoPlayer(_vc!);
-    Widget p = Image.file(
-      widget.file,
-      fit: BoxFit.contain,
-      width: double.infinity,
-      height: double.infinity,
-    );
-    if (_blur > 0) {
-      p = ImageFiltered(
-        imageFilter: ui.ImageFilter.blur(sigmaX: _blur, sigmaY: _blur),
-        child: p,
-      );
-    }
-    p = ColorFiltered(
-        colorFilter: ColorFilter.matrix(_contrastMatrix), child: p);
-    p = ColorFiltered(colorFilter: ColorFilter.matrix(_satMatrix), child: p);
-    final fm = kFilters[_filter].$2;
-    if (fm != null) {
-      p = ColorFiltered(colorFilter: ColorFilter.matrix(fm), child: p);
-    }
-    if (_flip) {
-      p = Transform(
-        alignment: Alignment.center,
-        transform: Matrix4.diagonal3Values(-1, 1, 1),
-        child: p,
-      );
-    }
-    return p;
-  }
-
-  // ── Board ─────────────────────────────────────────────────────────────────
-
-  Widget _boardFor(Widget media) => LayoutBuilder(builder: (ctx, c) {
-        _board = c.biggest;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: _onBoardTap,
-          onPanStart: _onPanStart,
-          onPanUpdate: _onPanUpdate,
-          onPanEnd: _onPanEnd,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              media,
-              if (!widget.isVideo)
-                CustomPaint(painter: StrokePainter(_strokes)),
-              for (final l in _layers)
-                LayerView(
-                  layer: l,
-                  box: _board,
-                  selected: identical(l, _selected),
-                  onChanged: () => setState(() {}),
-                  onTap: () => _onLayerTap(l),
-                  onDelete: () => setState(() {
-                    _layers.remove(l);
-                    if (_selected == l) _selected = null;
-                  }),
-                ),
-              if (_tool == EditTool.crop && !widget.isVideo) _cropOverlay(),
-            ],
-          ),
-        );
-      });
-
-  Widget _stage() {
-    if (widget.isVideo) {
-      final vc = _vc;
-      if (vc == null || !vc.value.isInitialized) {
-        return const Center(
-            child: CircularProgressIndicator(color: Colors.white));
-      }
-      return Center(
-        child: AspectRatio(
-          aspectRatio: vc.value.aspectRatio,
-          child: _boardFor(_photo()),
-        ),
-      );
-    }
-    return RepaintBoundary(
-      key: _canvasKey,
-      child: ColoredBox(
-        color: Colors.black,
-        child: RotatedBox(quarterTurns: _turns, child: _boardFor(_photo())),
       ),
     );
   }
+}
 
-  // ── Panels ────────────────────────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════════════════
+// GIF SHEET (GIPHY)
+// ════════════════════════════════════════════════════════════════════════════
 
-  Widget _panel() {
-    if (_selected != null &&
-        (_tool == EditTool.none || _tool == EditTool.text)) {
-      return _selectedBar();
-    }
-    switch (_tool) {
-      case EditTool.draw:
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          _colorRow(_ink, (c) => setState(() => _ink = c)),
-          Row(children: [
-            const SizedBox(
-                width: 76,
-                child: Text('Size',
-                    style: TextStyle(color: Colors.white70, fontSize: 12))),
-            Expanded(
-              child: Slider(
-                value: _brush,
-                min: 2,
-                max: 16,
-                onChanged: (v) => setState(() => _brush = v),
-              ),
-            ),
-          ]),
-        ]);
-      case EditTool.filter:
-        return SizedBox(
-          height: 44,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            itemCount: kFilters.length,
-            itemBuilder: (_, i) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: ChoiceChip(
-                label: Text(kFilters[i].$1),
-                selected: _filter == i,
-                onSelected: (_) => setState(() => _filter = i),
-              ),
-            ),
-          ),
-        );
-      case EditTool.adjust:
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          _slider('Bright', _brightness, -80, 80,
-              (v) => setState(() => _brightness = v)),
-          _slider('Contrast', _contrast, 0.5, 1.5,
-              (v) => setState(() => _contrast = v)),
-          _slider('Saturate', _saturation, 0, 2,
-              (v) => setState(() => _saturation = v)),
-          _slider('Blur', _blur, 0, 6, (v) => setState(() => _blur = v)),
-        ]);
-      case EditTool.crop:
-        const aspects = <(String, double?)>[
-          ('Free', null),
-          ('1:1', 1.0),
-          ('4:5', 0.8),
-          ('16:9', 1.7778),
-          ('9:16', 0.5625),
-        ];
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Row(children: [
-            for (final a in aspects)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(a.$1),
-                  selected: _cropAspect == a.$2,
-                  onSelected: (_) => _setAspect(a.$2),
-                ),
-              ),
-            TextButton(
-              onPressed: () => setState(() => _tool = EditTool.none),
-              child: const Text('Done'),
-            ),
-          ]),
-        );
-      case EditTool.text:
-        return const Padding(
-          padding: EdgeInsets.all(6),
-          child: Text('Tap the picture to add text. Tap a text to edit it.',
-              style: TextStyle(color: Colors.white54, fontSize: 12)),
-        );
-      case EditTool.none:
-        return const SizedBox.shrink();
+String? gifUrl(Map<String, dynamic> item, String key) =>
+    ((item['images'] as Map?)?[key] as Map?)?['url'] as String?;
+
+class GifSheet extends StatefulWidget {
+  const GifSheet({super.key});
+
+  @override
+  State<GifSheet> createState() => _GifSheetState();
+}
+
+class _GifSheetState extends State<GifSheet> {
+  final _q = TextEditingController();
+  List<Map<String, dynamic>> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch('');
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetch(String query) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final q = query.trim();
+      final uri = q.isEmpty
+          ? Uri.https('api.giphy.com', '/v1/gifs/trending',
+              {'api_key': kGiphyKey, 'limit': '30', 'rating': 'pg'})
+          : Uri.https('api.giphy.com', '/v1/gifs/search',
+              {'api_key': kGiphyKey, 'q': q, 'limit': '30', 'rating': 'pg'});
+      final res = await http.get(uri);
+      if (res.statusCode != 200) throw Exception('GIPHY ${res.statusCode}');
+      final data = ((jsonDecode(res.body) as Map)['data'] as List)
+          .cast<Map<String, dynamic>>();
+      if (!mounted) return;
+      setState(() {
+        _items = data;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
     }
   }
 
-  Widget _slider(String label, double v, double lo, double hi,
-          ValueChanged<double> onChanged) =>
-      Row(children: [
-        SizedBox(
-          width: 76,
-          child: Text(label,
-              style: const TextStyle(color: Colors.white70, fontSize: 12)),
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        grabHandle(context),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          child: TextField(
+            controller: _q,
+            textInputAction: TextInputAction.search,
+            onSubmitted: _fetch,
+            decoration: InputDecoration(
+              hintText: 'Search GIFs',
+              prefixIcon: const Icon(Icons.search),
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+            ),
+          ),
         ),
         Expanded(
-          child: Slider(value: v, min: lo, max: hi, onChanged: onChanged),
-        ),
-      ]);
-
-  Widget _colorRow(Color current, ValueChanged<Color> onPick) => SizedBox(
-        height: 40,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          children: [
-            for (final c in kInks)
-              GestureDetector(
-                onTap: () => onPick(c),
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  margin:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: c,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: current == c ? Colors.white : Colors.white24,
-                      width: 2,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kAccent))
+              : _error != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text("Couldn't load GIFs\n$_error",
+                            textAlign: TextAlign.center),
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.all(8),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 6,
+                      ),
+                      itemCount: _items.length,
+                      itemBuilder: (_, i) {
+                        final preview =
+                            gifUrl(_items[i], 'fixed_height_small');
+                        final full = gifUrl(_items[i], 'fixed_height');
+                        return GestureDetector(
+                          onTap: full == null
+                              ? null
+                              : () => Navigator.pop(context, full),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.network(preview ?? '',
+                                fit: BoxFit.cover),
+                          ),
+                        );
+                      },
                     ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
-
-  Widget _selectedBar() {
-    final l = _selected!;
-    final canColor = l.kind == LayerKind.text || l.kind == LayerKind.sticker;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (canColor) _colorRow(l.color, (c) => setState(() => l.color = c)),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            if (l.kind == LayerKind.text)
-              IconButton(
-                tooltip: 'Background',
-                icon: Icon(
-                  l.bg ? Icons.format_color_fill : Icons.format_color_reset,
-                  color: Colors.white,
-                ),
-                onPressed: () => setState(() => l.bg = !l.bg),
-              ),
-            if (l.kind == LayerKind.text)
-              IconButton(
-                tooltip: 'Edit text',
-                icon: const Icon(Icons.edit, color: Colors.white),
-                onPressed: () => _editText(l),
-              ),
-            IconButton(
-              tooltip: 'Delete',
-              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-              onPressed: () => setState(() {
-                _layers.remove(l);
-                _selected = null;
-              }),
-            ),
-          ],
         ),
       ],
     );
   }
+}
 
-  // ── Tool bar ──────────────────────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════════════════
+// PAINTERS
+// ════════════════════════════════════════════════════════════════════════════
 
-  Widget _toolBar() {
-    final tools = <ToolDef>[
-      if (!widget.isVideo)
-        ToolDef(
-            'Crop', Icons.crop, EditTool.crop, () => _setTool(EditTool.crop)),
-      ToolDef('Text', Icons.text_fields, EditTool.text,
-          () => _setTool(EditTool.text)),
-      ToolDef('Emoji', Icons.emoji_emotions_outlined, null, _addEmoji),
-      ToolDef('Sticker', Icons.star_outline, null, _addSticker),
-      ToolDef('GIF', Icons.animation, null, _addGif),
-      if (!widget.isVideo)
-        ToolDef(
-            'Draw', Icons.brush, EditTool.draw, () => _setTool(EditTool.draw)),
-      if (!widget.isVideo)
-        ToolDef('Filter', Icons.auto_awesome, EditTool.filter,
-            () => _setTool(EditTool.filter)),
-      if (!widget.isVideo)
-        ToolDef('Adjust', Icons.tune, EditTool.adjust,
-            () => _setTool(EditTool.adjust)),
-      if (!widget.isVideo)
-        ToolDef('Flip', Icons.flip, null, () => setState(() => _flip = !_flip)),
-      if (!widget.isVideo)
-        ToolDef('Rotate', Icons.rotate_right, null,
-            () => setState(() => _turns = (_turns + 1) % 4)),
-      ToolDef('Music', Icons.music_note, null, _pickMusic),
-    ];
-    return SizedBox(
-      height: 64,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        children: [for (final t in tools) _toolChip(t)],
-      ),
-    );
-  }
+class SegmentRingPainter extends CustomPainter {
+  SegmentRingPainter(this.count, this.seen, this.color);
+  final int count;
+  final bool seen;
+  final Color color;
 
-  Widget _toolChip(ToolDef t) {
-    final active = t.mode != null && _tool == t.mode;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: t.onTap,
-      child: SizedBox(
-        width: 62,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(t.icon, color: active ? kAccent : Colors.white, size: 24),
-            const SizedBox(height: 4),
-            Text(
-              t.label,
-              style: TextStyle(
-                color: active ? kAccent : Colors.white70,
-                fontSize: 11,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _musicRow() => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-        child: Row(
-          children: [
-            const Icon(Icons.music_note, color: Colors.white70, size: 18),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                _musicName ?? '',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70),
-              ),
-            ),
-            IconButton(
-              icon: Icon(_previewing ? Icons.pause : Icons.play_arrow,
-                  color: Colors.white),
-              onPressed: _togglePreview,
-            ),
-            IconButton(
-              icon: const Icon(Icons.close, color: Colors.white54),
-              onPressed: _removeMusic,
-            ),
-          ],
-        ),
-      );
-
-  // ── Export ────────────────────────────────────────────────────────────────
-
-  Future<File> _bake() async {
-    setState(() {
-      _tool = EditTool.none;
-      _selected = null;
-    });
-    await WidgetsBinding.instance.endOfFrame;
-
-    final boundary = _canvasKey.currentContext!.findRenderObject()!
-        as RenderRepaintBoundary;
-    final img = await boundary.toImage(pixelRatio: 2.5);
-    ui.Image out = img;
-
-    final full = _crop.left == 0 &&
-        _crop.top == 0 &&
-        _crop.right == 1 &&
-        _crop.bottom == 1;
-    if (!full) {
-      final src = Rect.fromLTWH(
-        _crop.left * img.width,
-        _crop.top * img.height,
-        _crop.width * img.width,
-        _crop.height * img.height,
-      );
-      final rec = ui.PictureRecorder();
-      Canvas(rec).drawImageRect(
-          img, src, Rect.fromLTWH(0, 0, src.width, src.height), Paint());
-      out = await rec
-          .endRecording()
-          .toImage(src.width.round(), src.height.round());
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = math.max(count, 1);
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round
+      ..color = seen ? Colors.grey.withOpacity(0.6) : color;
+    final rect = (Offset.zero & size).deflate(1.5);
+    const gap = 0.08;
+    final step = 2 * math.pi / n;
+    for (var i = 0; i < n; i++) {
+      canvas.drawArc(
+          rect, -math.pi / 2 + i * step + gap / 2, step - gap, false, p);
     }
-
-    final data = await out.toByteData(format: ui.ImageByteFormat.png);
-    final dir = await Directory.systemTemp.createTemp('status_');
-    return File('${dir.path}/edit_${DateTime.now().millisecondsSinceEpoch}.png')
-        .writeAsBytes(data!.buffer.asUint8List());
   }
 
-  Future<void> _send() async {
-    setState(() => _busy = true);
-    try {
-      final List<Map<String, dynamic>> overlays = widget.isVideo
-          ? _layers.map((l) => l.toJson()).toList()
-          : <Map<String, dynamic>>[];
-      final file = widget.isVideo ? widget.file : await _bake();
-      if (!mounted) return;
-      Navigator.pop(
-        context,
-        Draft(
-          type: widget.isVideo ? 'video' : 'image',
-          file: file,
-          caption: _captionCtrl.text.trim(),
-          audience: _audience,
-          overlays: overlays,
-          music: _music,
-          musicTitle: _musicName,
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() => _busy = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text("Couldn't prepare this media: $e")));
+  @override
+  bool shouldRepaint(SegmentRingPainter o) =>
+      o.count != count || o.seen != seen || o.color != color;
+}
+
+class StrokePainter extends CustomPainter {
+  StrokePainter(this.strokes);
+  final List<Stroke> strokes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in strokes) {
+      if (s.points.isEmpty) continue;
+      if (s.points.length == 1) {
+        canvas.drawCircle(s.points.first, s.width / 2, Paint()..color = s.color);
+        continue;
       }
+      final p = Paint()
+        ..color = s.color
+        ..strokeWidth = s.width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      final path = Path()..moveTo(s.points.first.dx, s.points.first.dy);
+      for (final o in s.points.skip(1)) {
+        path.lineTo(o.dx, o.dy);
+      }
+      canvas.drawPath(path, p);
     }
   }
 
-  Future<void> _pickAudience() async {
-    final a = await chooseAudience(context, widget.uid, _audience);
-    if (a != null && mounted) setState(() => _audience = a);
-  }
+  @override
+  bool shouldRepaint(StrokePainter old) => true;
+}
 
-  // ── Build ─────────────────────────────────────────────────────────────────
+class CropPainter extends CustomPainter {
+  CropPainter(this.r);
+  final Rect r; // normalized 0..1
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          SafeArea(
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.undo, color: Colors.white),
-                      onPressed: _undo,
-                    ),
-                  ],
-                ),
-                Expanded(child: _stage()),
-                _panel(),
-                _toolBar(),
-                if (_music != null) _musicRow(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _captionCtrl,
-                          maxLength: 200,
-                          style: const TextStyle(color: Colors.white),
-                          cursorColor: Colors.white,
-                          decoration: InputDecoration(
-                            hintText: 'Add a caption…',
-                            hintStyle: const TextStyle(color: Colors.white54),
-                            counterText: '',
-                            filled: true,
-                            fillColor: Colors.white12,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 10),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(24),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: _audience.mode.label,
-                        icon: Icon(_audience.mode.icon, color: Colors.white),
-                        onPressed: _pickAudience,
-                      ),
-                      CircleAvatar(
-                        backgroundColor: kAccent,
-                        child: IconButton(
-                          icon: const Icon(Icons.send,
-                              color: Colors.white, size: 20),
-                          onPressed: _send,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_busy)
-            const Positioned.fill(
-              child: ColoredBox(
-                color: Colors.black54,
-                child: Center(
-                  child: CircularProgressIndicator(color: Colors.white),
-                ),
-              ),
-            ),
-        ],
-      ),
+  void paint(Canvas canvas, Size s) {
+    final px = Rect.fromLTRB(r.left * s.width, r.top * s.height,
+        r.right * s.width, r.bottom * s.height);
+    final outside = Path.combine(
+      PathOperation.difference,
+      Path()..addRect(Offset.zero & s),
+      Path()..addRect(px),
     );
+    canvas.drawPath(outside, Paint()..color = Colors.black54);
+    canvas.drawRect(
+      px,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    for (final p in [px.topLeft, px.topRight, px.bottomLeft, px.bottomRight]) {
+      canvas.drawCircle(p, 7, Paint()..color = Colors.white);
+    }
   }
+
+  @override
+  bool shouldRepaint(CropPainter o) => o.r != r;
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// TEXT COMPOSER
+// LAYER VIEW (shared by editor and viewer)
 // ════════════════════════════════════════════════════════════════════════════
 
-class TextComposerPage extends StatefulWidget {
-  const TextComposerPage({
+class LayerView extends StatefulWidget {
+  const LayerView({
     super.key,
-    required this.uid,
-    required this.initialAudience,
+    required this.layer,
+    this.box,
+    this.selected = false,
+    this.onChanged,
+    this.onTap,
+    this.onDelete,
   });
-
-  final String uid;
-  final Audience initialAudience;
+  final StatusLayer layer;
+  final Size? box;
+  final bool selected;
+  final VoidCallback? onChanged; // non-null = editable
+  final VoidCallback? onTap;
+  final VoidCallback? onDelete;
 
   @override
-  State<TextComposerPage> createState() => _TextComposerPageState();
+  State<LayerView> createState() => _LayerViewState();
 }
 
-class _TextComposerPageState extends State<TextComposerPage> {
-  final _ctrl = TextEditingController();
-  int _bg = 0;
-  int _font = 0;
-  late Audience _audience = widget.initialAudience;
+class _LayerViewState extends State<LayerView> {
+  double _baseScale = 1;
+  double _baseRot = 0;
 
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickAudience() async {
-    final a = await chooseAudience(context, widget.uid, _audience);
-    if (a != null && mounted) setState(() => _audience = a);
-  }
-
-  void _send() {
-    final text = _ctrl.text.trim();
-    if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Write something first')));
-      return;
+  Widget _content(StatusLayer l) {
+    switch (l.kind) {
+      case LayerKind.text:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: l.bg ? Colors.black54 : null,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            l.text,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: l.color,
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              shadows: l.bg
+                  ? null
+                  : const [Shadow(blurRadius: 6, color: Colors.black54)],
+            ),
+          ),
+        );
+      case LayerKind.emoji:
+        return Text(l.text, style: const TextStyle(fontSize: 56));
+      case LayerKind.sticker:
+        return Icon(
+          kStickers[math.min(l.stickerIndex, kStickers.length - 1)],
+          size: 110,
+          color: l.color,
+        );
+      case LayerKind.gif:
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.network(
+            l.url ?? '',
+            width: 180,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) =>
+                const Icon(Icons.broken_image, color: Colors.white54, size: 60),
+          ),
+        );
     }
-    Navigator.pop(
-      context,
-      Draft(
-        type: 'text',
-        caption: text,
-        bgColors: kTextBgs[_bg].map((c) => c.value).toList(),
-        fontStyle: _font,
-        audience: _audience,
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final text = _ctrl.text;
-    return Scaffold(
-      body: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
+    final l = widget.layer;
+    final editable = widget.onChanged != null;
+
+    Widget child = _content(l);
+    if (editable && widget.selected) {
+      child = DecoratedBox(
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: kTextBgs[_bg],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          border: Border.all(color: Colors.white54),
+          borderRadius: BorderRadius.circular(8),
         ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () =>
-                        setState(() => _font = (_font + 1) % kFontNames.length),
-                    child: Text('Aa', style: textStyleFor(_font, 22)),
-                  ),
-                  IconButton(
-                    tooltip: _audience.mode.label,
-                    icon: Icon(_audience.mode.icon, color: Colors.white),
-                    onPressed: _pickAudience,
-                  ),
-                ],
-              ),
-              Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: TextField(
-                      controller: _ctrl,
-                      autofocus: true,
-                      maxLines: null,
-                      maxLength: 280,
-                      textAlign: TextAlign.center,
-                      cursorColor: Colors.white,
-                      style: textStyleFor(_font, sizeFor(text.length)),
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        border: InputBorder.none,
-                        counterText: '',
-                        hintText: 'Type a status',
-                        hintStyle: TextStyle(color: Colors.white60),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(
-                height: 46,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: kTextBgs.length,
-                  itemBuilder: (_, i) => GestureDetector(
-                    onTap: () => setState(() => _bg = i),
-                    child: Container(
-                      width: 34,
-                      height: 34,
-                      margin:
-                          const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(colors: kTextBgs[i]),
-                        border: Border.all(
-                          color: _bg == i ? Colors.white : Colors.transparent,
-                          width: 2.5,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: Row(
-                  children: [
-                    Text(kFontNames[_font],
-                        style: const TextStyle(color: Colors.white70)),
-                    const Spacer(),
-                    FloatingActionButton(
-                      heroTag: 'text_send',
-                      backgroundColor: Colors.white,
-                      onPressed: _send,
-                      child: const Icon(Icons.send, color: Colors.black87),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+        child: child,
+      );
+    }
+    child = Transform.rotate(
+      angle: l.rotation,
+      child: Transform.scale(scale: l.scale, child: child),
+    );
+
+    if (editable) {
+      child = GestureDetector(
+        onTap: widget.onTap,
+        onLongPress: widget.onDelete,
+        onScaleStart: (_) {
+          _baseScale = l.scale;
+          _baseRot = l.rotation;
+        },
+        onScaleUpdate: (d) {
+          final b = widget.box ?? const Size(1, 1);
+          l.x = clampD(l.x + d.focalPointDelta.dx / b.width, 0, 1);
+          l.y = clampD(l.y + d.focalPointDelta.dy / b.height, 0, 1);
+          l.scale = clampD(_baseScale * d.scale, 0.3, 5);
+          l.rotation = _baseRot + d.rotation;
+          widget.onChanged!();
+        },
+        child: child,
+      );
+    }
+
+    return Align(
+      alignment: Alignment(l.x * 2 - 1, l.y * 2 - 1),
+      child: child,
     );
   }
 }
