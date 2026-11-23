@@ -8,54 +8,85 @@ import 'package:http/http.dart' as http;
 
 import '../../services/cloudinary_service.dart';
 
+class StatusUploadException implements Exception {
+  StatusUploadException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class _UploadFailure implements Exception {
+  _UploadFailure(this.message);
+  final String message;
+}
+
 class StatusService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
   static const String _statuses = 'statuses';
   static const Duration _lifetime = Duration(hours: 24);
 
-  // Fill these from cloudinary_service.dart.
-  // The upload preset must be UNSIGNED.
-  static const String _cloudName = 'YOUR_CLOUD_NAME';
-  static const String _uploadPreset = 'YOUR_UNSIGNED_PRESET';
+  // Copy these from cloudinary_service.dart. The preset must be UNSIGNED.
+  static const String _cloudName = 'cgh0kgpb';
+  static const String _uploadPreset = 'lumachat';
 
-  // ── Media upload (Cloudinary REST, returns the public_id cleanup needs) ───
+  // ── Upload (image, video or audio) ────────────────────────────────────────
 
-  /// Returns {'url': ..., 'public_id': ...} or null on failure.
-  static Future<Map<String, String>?> uploadStatusMedia(
+  /// type: 'image' | 'video' | 'audio'. Audio goes to Cloudinary's video
+  /// resource type. Throws [StatusUploadException] with Cloudinary's message.
+  static Future<Map<String, String>> uploadStatusMedia(
       File file, String userId, String type) async {
-    try {
-      final resourceType = type == 'video' ? 'video' : 'image';
-      final uri = Uri.parse(
-          'https://api.cloudinary.com/v1_1/$_cloudName/$resourceType/upload');
+    if (_cloudName.startsWith('YOUR_') || _uploadPreset.startsWith('YOUR_')) {
+      throw StatusUploadException(
+          'Set _cloudName and _uploadPreset in status_service.dart');
+    }
+    final resourceType = type == 'image' ? 'image' : 'video';
 
-      final request = http.MultipartRequest('POST', uri)
-        ..fields['upload_preset'] = _uploadPreset
-        ..fields['folder'] = 'statuses/$userId'
-        ..files.add(await http.MultipartFile.fromPath('file', file.path));
+    Future<Map<String, String>> send(bool withFolder) async {
+      final req = http.MultipartRequest(
+        'POST',
+        Uri.parse(
+            'https://api.cloudinary.com/v1_1/$_cloudName/$resourceType/upload'),
+      )..fields['upload_preset'] = _uploadPreset;
+      if (withFolder) req.fields['folder'] = 'statuses/$userId';
+      req.files.add(await http.MultipartFile.fromPath('file', file.path));
 
-      final streamed = await request.send();
-      final raw = await streamed.stream.bytesToString();
-      final body = jsonDecode(raw) as Map<String, dynamic>;
+      final streamed = await req.send();
+      final body = jsonDecode(await streamed.stream.bytesToString())
+          as Map<String, dynamic>;
 
       if (streamed.statusCode != 200) {
-        debugPrint('[STATUS] cloudinary ${streamed.statusCode}: $body');
-        return null;
+        final msg = ((body['error'] as Map?)?['message'] ??
+                'HTTP ${streamed.statusCode}')
+            .toString();
+        throw _UploadFailure(msg);
       }
-
       final url = body['secure_url'] as String?;
-      final publicId = body['public_id'] as String?;
-      if (url == null || publicId == null) return null;
-      return {'url': url, 'public_id': publicId};
+      final pid = body['public_id'] as String?;
+      if (url == null || pid == null) {
+        throw _UploadFailure('Cloudinary returned no URL');
+      }
+      return {'url': url, 'public_id': pid};
+    }
+
+    try {
+      try {
+        return await send(true);
+      } on _UploadFailure catch (e) {
+        // Some unsigned presets reject the folder parameter. Retry without it.
+        if (e.message.toLowerCase().contains('folder')) {
+          return await send(false);
+        }
+        rethrow;
+      }
+    } on _UploadFailure catch (e) {
+      throw StatusUploadException('Upload failed: ${e.message}');
     } catch (e) {
-      debugPrint('[STATUS] upload failed: $e');
-      return null;
+      throw StatusUploadException('Upload failed: $e');
     }
   }
 
   // ── Create ────────────────────────────────────────────────────────────────
 
-  /// Single write path for every status type. Throws on failure so the
-  /// caller can show the real reason.
   static Future<String> createStatus({
     required String userId,
     required String type, // image | video | text
@@ -64,6 +95,10 @@ class StatusService {
     String caption = '',
     List<int>? bgColors,
     int fontStyle = 0,
+    List<Map<String, dynamic>> overlays = const [],
+    String? musicUrl,
+    String? musicTitle,
+    String? musicPublicId,
     required String audience, // contacts | exclude | only
     List<String> audienceIds = const [],
   }) async {
@@ -77,6 +112,10 @@ class StatusService {
       'bg_colors': bgColors,
       'font_style': fontStyle,
       'gradient_index': 0,
+      'overlays': overlays,
+      'music_url': musicUrl,
+      'music_title': musicTitle,
+      'music_public_id': musicPublicId,
       'created_at': Timestamp.fromDate(now),
       'expires_at': Timestamp.fromDate(now.add(_lifetime)),
       'view_count': 0,
@@ -90,7 +129,6 @@ class StatusService {
 
   // ── Read ──────────────────────────────────────────────────────────────────
 
-  /// Active statuses from the user's contacts that this user may see.
   static Future<List<Map<String, dynamic>>> getContactStatuses(
       String userId) async {
     final contacts = await _db
@@ -103,8 +141,6 @@ class StatusService {
 
     final now = Timestamp.fromDate(DateTime.now());
     final raw = <Map<String, dynamic>>[];
-
-    // whereIn accepts at most 10 values on older SDKs.
     for (var i = 0; i < ids.length; i += 10) {
       final batch = ids.sublist(i, _end(i, ids.length));
       final snap = await _db
@@ -112,14 +148,13 @@ class StatusService {
           .where('user_id', whereIn: batch)
           .where('expires_at', isGreaterThan: now)
           .get();
-      raw.addAll(snap.docs.map((d) => {'id': d.id, ...d.data()}));
+      raw.addAll(snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}));
     }
 
     final visible = raw.where((s) => _canView(s, userId)).toList();
     return _attachOwners(visible, userId);
   }
 
-  /// My own active statuses, newest first.
   static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
     final now = Timestamp.fromDate(DateTime.now());
     final snap = await _db
@@ -127,8 +162,9 @@ class StatusService {
         .where('user_id', isEqualTo: userId)
         .where('expires_at', isGreaterThan: now)
         .get();
-    final list =
-        snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}).toList();
+    final list = snap.docs
+        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+        .toList();
     list.sort(_newestFirst);
     return list;
   }
@@ -141,17 +177,14 @@ class StatusService {
       case 'only':
         return ids.contains(viewerId);
       default:
-        // 'contacts' is already limited by the contacts query.
         return true;
     }
   }
 
-  /// Attaches owner username and avatar using batched user lookups.
   static Future<List<Map<String, dynamic>>> _attachOwners(
       List<Map<String, dynamic>> list, String viewerId) async {
     final ownerIds = list.map((s) => s['user_id'] as String).toSet().toList();
     final owners = <String, Map<String, dynamic>>{};
-
     for (var i = 0; i < ownerIds.length; i += 10) {
       final batch = ownerIds.sublist(i, _end(i, ownerIds.length));
       final snap = await _db
@@ -194,8 +227,6 @@ class StatusService {
 
   // ── Views, likes, replies ─────────────────────────────────────────────────
 
-  /// Records a view once. Writes the viewer to `views/{uid}` for the viewer
-  /// list and to `viewed_by` so the UI can draw seen rings.
   static Future<void> markAsViewed(String statusId, String userId) async {
     try {
       final statusRef = _db.collection(_statuses).doc(statusId);
@@ -262,8 +293,6 @@ class StatusService {
     }).toList();
   }
 
-  /// Sends a reply as a direct message. Match the collection and fields to
-  /// what your chat screens read.
   static Future<bool> replyToStatus(
       String statusId, String userId, String text) async {
     try {
@@ -313,8 +342,6 @@ class StatusService {
 
   // ── Cleanup ───────────────────────────────────────────────────────────────
 
-  /// Deletes expired statuses and their Cloudinary media.
-  /// Run this from a Cloud Function if CloudinaryService needs the API secret.
   static Future<void> deleteExpiredStatuses() async {
     try {
       final snap = await _db
@@ -327,10 +354,14 @@ class StatusService {
         final data = doc.data();
         final publicId = data['cloudinary_public_id'] as String?;
         final mediaUrl = data['media_url'] as String?;
+        final musicId = data['music_public_id'] as String?;
         if (publicId != null && publicId.isNotEmpty) {
           await CloudinaryService.deleteByPublicId(publicId);
         } else if (mediaUrl != null && mediaUrl.isNotEmpty) {
           await CloudinaryService.deleteFile(mediaUrl);
+        }
+        if (musicId != null && musicId.isNotEmpty) {
+          await CloudinaryService.deleteByPublicId(musicId);
         }
         await doc.reference.delete();
       }
