@@ -12,10 +12,11 @@ import 'status_shared.dart';
 // HELPERS
 // ════════════════════════════════════════════════════════════════════════════
 
-List<Layer> layersOf(Map<String, dynamic> item) {
+List<StatusLayer> layersOf(Map<String, dynamic> item) {
   final raw = (item['overlays'] as List?) ?? const [];
   return [
-    for (final m in raw) Layer.fromJson(Map<String, dynamic>.from(m as Map)),
+    for (final m in raw)
+      StatusLayer.fromJson(Map<String, dynamic>.from(m as Map)),
   ];
 }
 
@@ -378,25 +379,19 @@ class _StatusViewerState extends State<StatusViewer>
   }
 
   Widget _imageBody(Map<String, dynamic> item) {
-    final layers = layersOf(item);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Image.network(
-          item['media_url'] as String? ?? '',
-          fit: BoxFit.contain,
-          width: double.infinity,
-          height: double.infinity,
-          loadingBuilder: (c, child, p) => p == null
-              ? child
-              : const Center(
-                  child: CircularProgressIndicator(color: Colors.white)),
-          errorBuilder: (_, __, ___) => const Center(
-            child: Icon(Icons.broken_image, color: Colors.white30, size: 64),
-          ),
-        ),
-        // Images are baked in the editor, so overlays are already in the file.
-      ],
+    // Images are baked in the editor, so overlays are already in the file.
+    return Image.network(
+      item['media_url'] as String? ?? '',
+      fit: BoxFit.contain,
+      width: double.infinity,
+      height: double.infinity,
+      loadingBuilder: (c, child, p) => p == null
+          ? child
+          : const Center(
+              child: CircularProgressIndicator(color: Colors.white)),
+      errorBuilder: (_, __, ___) => const Center(
+        child: Icon(Icons.broken_image, color: Colors.white30, size: 64),
+      ),
     );
   }
 
