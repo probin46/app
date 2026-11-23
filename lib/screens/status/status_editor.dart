@@ -1,12 +1,10 @@
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import 'status_shared.dart';
@@ -50,10 +48,10 @@ class MediaEditorPage extends StatefulWidget {
 class _MediaEditorPageState extends State<MediaEditorPage> {
   final _canvasKey = GlobalKey();
   final _captionCtrl = TextEditingController();
-  final _layers = <Layer>[];
+  final _layers = <StatusLayer>[];
   final _strokes = <Stroke>[];
   Stroke? _activeStroke;
-  Layer? _selected;
+  StatusLayer? _selected;
   EditTool _tool = EditTool.none;
   Color _ink = Colors.white;
   double _brush = 5;
@@ -128,7 +126,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
     });
   }
 
-  void _addLayer(Layer l) {
+  void _addLayer(StatusLayer l) {
     setState(() {
       _layers.add(l);
       _selected = l;
@@ -179,7 +177,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
         ),
       ),
     );
-    if (e != null) _addLayer(Layer(kind: LayerKind.emoji, text: e));
+    if (e != null) _addLayer(StatusLayer(kind: LayerKind.emoji, text: e));
   }
 
   Future<void> _addSticker() async {
@@ -212,7 +210,8 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
       ),
     );
     if (i != null) {
-      _addLayer(Layer(kind: LayerKind.sticker, stickerIndex: i, color: _ink));
+      _addLayer(
+          StatusLayer(kind: LayerKind.sticker, stickerIndex: i, color: _ink));
     }
   }
 
@@ -227,7 +226,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
         child: const GifSheet(),
       ),
     );
-    if (url != null) _addLayer(Layer(kind: LayerKind.gif, url: url));
+    if (url != null) _addLayer(StatusLayer(kind: LayerKind.gif, url: url));
   }
 
   Future<void> _pickMusic() async {
@@ -294,7 +293,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
     return result;
   }
 
-  Future<void> _editText(Layer l) async {
+  Future<void> _editText(StatusLayer l) async {
     final v = await _askText(initial: l.text);
     if (v == null || v.trim().isEmpty || !mounted) return;
     setState(() => l.text = v.trim());
@@ -306,7 +305,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
     if (_tool == EditTool.text) {
       final t = await _askText();
       if (t == null || t.trim().isEmpty || !mounted) return;
-      _addLayer(Layer(
+      _addLayer(StatusLayer(
         kind: LayerKind.text,
         text: t.trim(),
         color: _ink,
@@ -318,7 +317,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
     }
   }
 
-  void _onLayerTap(Layer l) {
+  void _onLayerTap(StatusLayer l) {
     if (_tool == EditTool.text && l.kind == LayerKind.text) {
       _editText(l);
       return;
@@ -452,7 +451,8 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
         child: p,
       );
     }
-    p = ColorFiltered(colorFilter: ColorFilter.matrix(_contrastMatrix), child: p);
+    p = ColorFiltered(
+        colorFilter: ColorFilter.matrix(_contrastMatrix), child: p);
     p = ColorFiltered(colorFilter: ColorFilter.matrix(_satMatrix), child: p);
     final fm = kFilters[_filter].$2;
     if (fm != null) {
@@ -701,14 +701,16 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
   Widget _toolBar() {
     final tools = <ToolDef>[
       if (!widget.isVideo)
-        ToolDef('Crop', Icons.crop, EditTool.crop, () => _setTool(EditTool.crop)),
+        ToolDef(
+            'Crop', Icons.crop, EditTool.crop, () => _setTool(EditTool.crop)),
       ToolDef('Text', Icons.text_fields, EditTool.text,
           () => _setTool(EditTool.text)),
       ToolDef('Emoji', Icons.emoji_emotions_outlined, null, _addEmoji),
       ToolDef('Sticker', Icons.star_outline, null, _addSticker),
       ToolDef('GIF', Icons.animation, null, _addGif),
       if (!widget.isVideo)
-        ToolDef('Draw', Icons.brush, EditTool.draw, () => _setTool(EditTool.draw)),
+        ToolDef(
+            'Draw', Icons.brush, EditTool.draw, () => _setTool(EditTool.draw)),
       if (!widget.isVideo)
         ToolDef('Filter', Icons.auto_awesome, EditTool.filter,
             () => _setTool(EditTool.filter)),
@@ -825,7 +827,7 @@ class _MediaEditorPageState extends State<MediaEditorPage> {
   Future<void> _send() async {
     setState(() => _busy = true);
     try {
-      final overlays = widget.isVideo
+      final List<Map<String, dynamic>> overlays = widget.isVideo
           ? _layers.map((l) => l.toJson()).toList()
           : <Map<String, dynamic>>[];
       final file = widget.isVideo ? widget.file : await _bake();
