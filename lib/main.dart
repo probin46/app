@@ -72,10 +72,9 @@ import 'services/luma_notifications.dart'; // NEW: grouped notifications + quick
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-/// Flip to true ONLY after the existing notification services have been merged
-/// with LumaNotifications (both talk to flutter_local_notifications and would
-/// otherwise steal each other's tap/action callbacks, e.g. call Accept/Decline).
-const bool kEnableLumaNotifications = false;
+/// Grouped chat notifications with inline Reply. PushNotificationService owns the
+/// plugin setup and hands chat messages to LumaNotifications.
+const bool kEnableLumaNotifications = true;
 
 // ═════════════════════════════════════════════════════════════════════════════
 // BACKGROUND FCM HANDLER
@@ -178,14 +177,6 @@ void main() async {
       await pushService.initialize();
     } catch (e) {
       debugPrint('⚠️ PushNotificationService failed (non-fatal): $e');
-    }
-
-    if (kEnableLumaNotifications) {
-      try {
-        await LumaNotifications.instance.init();
-      } catch (e) {
-        debugPrint('⚠️ LumaNotifications failed (non-fatal): $e');
-      }
     }
 
     try {
@@ -617,6 +608,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
       if (kEnableLumaNotifications) {
         try {
           LumaNotifications.instance.onOpenChat = _openChatFromNotification;
+          LumaNotifications.instance.resetBadge();
           // Registers this phone for push every time a user is signed in
           _notifAuthSub = FirebaseAuth.instance.authStateChanges().listen((user) {
             if (user != null) LumaNotifications.instance.onLogin(user.uid);
@@ -684,6 +676,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
   void _handleResume() async {
     try {
       await OnlineStatusService.setOnline();
+      if (kEnableLumaNotifications) LumaNotifications.instance.resetBadge();
       final authProvider = Provider.of<LumaAuthProvider>(context, listen: false);
       authProvider.refreshSession();
       final settingsProvider = Provider.of<SettingsProvider>(context, listen: false);
