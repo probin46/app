@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'call_notification_service.dart';
 import 'call_signaling_service.dart';
+import 'luma_notifications.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -30,6 +31,11 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     );
 
     await callService.showIncomingCallNotification(signal);
+    return;
+  }
+
+  if (data['kind'] == 'message') {
+    await LumaNotifications.instance.showFromData(data);
   }
 }
 
@@ -51,9 +57,11 @@ class PushNotificationService {
 
   Future<void> initialize() async {
     await _requestPermission();
+    // Call service first, so OUR plugin initialisation below is the last one
+    // and its callbacks (call actions + chat Reply) are the ones that stay active.
+    await CallNotificationService().initialize();
     await _setupLocalNotifications();
     await _getAndSaveToken();
-    await CallNotificationService().initialize();
 
     _fcm.onTokenRefresh.listen(_saveTokenToFirestore);
 
@@ -77,17 +85,24 @@ class PushNotificationService {
 
   Future<void> _setupLocalNotifications() async {
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const iosSettings = DarwinInitializationSettings(
+    final iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
       requestSoundPermission: false,
+      notificationCategories: LumaNotifications.iosCategories, // Reply + Mark as read on iOS
     );
 
-    const initSettings = InitializationSettings(android: androidSettings, iOS: iosSettings);
+    final initSettings = InitializationSettings(android: androidSettings, iOS: iosSettings);
 
     await _localNotifications.initialize(
       initSettings,
       onDidReceiveNotificationResponse: (response) {
+        // Chat message notifications (tap, Reply, Mark as read) → LumaNotifications
+        if (LumaNotifications.isLuma(response)) {
+          LumaNotifications.instance.handleResponse(response, background: false);
+          return;
+        }
+        // Everything else keeps working exactly as before
         if (response.notificationResponseType == NotificationResponseType.selectedNotificationAction) {
           CallNotificationService().handleNotificationResponse(response);
           return;
@@ -95,7 +110,11 @@ class PushNotificationService {
         final payload = response.payload;
         if (payload != null) _handlePayload(payload);
       },
+      // Reply / Mark as read pressed while the app is closed
+      onDidReceiveBackgroundNotificationResponse: lumaNotificationTapBackground,
     );
+
+    await LumaNotifications.instance.attach();
   }
 
   Future<void> _getAndSaveToken() async {
@@ -143,6 +162,14 @@ class PushNotificationService {
       return;
     }
 
+    // Chat / group / channel message → grouped notification (hidden for the open chat)
+    if (data['kind'] == 'message') {
+      final chatId = (data['chatId'] ?? '').toString();
+      if (LumaNotifications.instance.activeChatId != chatId) _incrementUnreadCount(chatId);
+      LumaNotifications.instance.showFromData(Map<String, dynamic>.from(data));
+      return;
+    }
+
     _showLocalNotification(
       title: notification?.title ?? 'New Message',
       body: notification?.body ?? '',
@@ -157,6 +184,12 @@ class PushNotificationService {
     final type = data['type'] as String?;
 
     if (type == 'call') return;
+
+    if (data['kind'] == 'message') {
+      LumaNotifications.instance.openFromData(Map<String, dynamic>.from(data));
+      onNotificationTap?.call();
+      return;
+    }
 
     final chatId = data['chatId'];
     if (chatId != null && onChatOpen != null) {
