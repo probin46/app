@@ -68,8 +68,14 @@ import 'services/call_notification_service.dart';
 import 'services/online_status_service.dart';
 import 'services/call_service.dart';
 import 'services/call_signaling_service.dart';
+import 'services/luma_notifications.dart'; // NEW: grouped notifications + quick reply
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+/// Flip to true ONLY after the existing notification services have been merged
+/// with LumaNotifications (both talk to flutter_local_notifications and would
+/// otherwise steal each other's tap/action callbacks, e.g. call Accept/Decline).
+const bool kEnableLumaNotifications = false;
 
 // ═════════════════════════════════════════════════════════════════════════════
 // BACKGROUND FCM HANDLER
@@ -104,6 +110,16 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     } catch (e) {
       debugPrint('Background FCM handler error: $e');
     }
+    return;
+  }
+
+  // Chat / group / channel messages → grouped notification with Reply
+  if (kEnableLumaNotifications && data['kind'] == 'message') {
+    try {
+      await LumaNotifications.instance.showFromData(data);
+    } catch (e) {
+      debugPrint('Message notification error: $e');
+    }
   }
 }
 
@@ -125,6 +141,17 @@ void main() async {
       await Firebase.initializeApp();
     } catch (e) {
       debugPrint('⚠️ Firebase init failed: $e');
+    }
+
+    // 🟢 OFFLINE: keep every chat/message you have opened on the phone,
+    // so the app opens and reads without internet (like WhatsApp/Telegram).
+    try {
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+      );
+    } catch (e) {
+      debugPrint('⚠️ Firestore offline cache setup failed (non-fatal): $e');
     }
 
     try {
@@ -151,6 +178,14 @@ void main() async {
       await pushService.initialize();
     } catch (e) {
       debugPrint('⚠️ PushNotificationService failed (non-fatal): $e');
+    }
+
+    if (kEnableLumaNotifications) {
+      try {
+        await LumaNotifications.instance.init();
+      } catch (e) {
+        debugPrint('⚠️ LumaNotifications failed (non-fatal): $e');
+      }
     }
 
     try {
@@ -283,7 +318,7 @@ class ErrorApp extends StatelessWidget {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// AUTH ROUTER (Includes Offline Sync Logic)
+// AUTH ROUTER (offline-first: the login check runs WHILE the splash shows)
 // ═════════════════════════════════════════════════════════════════════════════
 class AuthRouter extends StatefulWidget {
   const AuthRouter({super.key});
@@ -294,114 +329,126 @@ class AuthRouter extends StatefulWidget {
 
 class _AuthRouterState extends State<AuthRouter> {
   Widget? _targetScreen;
-  bool _isChecking = true;
-  bool _showSplash = true;
+  bool _splashDone = false;
+  bool _launchHandled = false;
 
   @override
   void initState() {
     super.initState();
-    Future.delayed(const Duration(milliseconds: 2500), () {
-      if (mounted) {
-        setState(() => _showSplash = false);
-        _checkAuthState();
-      }
+    // Splash shows for a short, fixed time; the login check runs in parallel
+    // so a slow or missing network never delays opening the app.
+    Future.delayed(const Duration(milliseconds: 2000), () {
+      if (!mounted) return;
+      setState(() => _splashDone = true);
+      _maybeHandleLaunch();
+    });
+    _resolve();
+  }
+
+  Future<void> _resolve() async {
+    Widget target;
+    try {
+      target = await _pickTarget();
+    } catch (e) {
+      debugPrint('AuthRouter error: $e');
+      target = const PhoneEntryScreen();
+    }
+    if (!mounted) return;
+    setState(() => _targetScreen = target);
+    _maybeHandleLaunch();
+  }
+
+  /// A tapped notification that launched the app is opened once the splash is
+  /// gone and the user is signed in.
+  void _maybeHandleLaunch() {
+    if (_launchHandled || !_splashDone || _targetScreen is! MainAppScreen) return;
+    _launchHandled = true;
+    if (!kEnableLumaNotifications) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      LumaNotifications.instance.handleInitialLaunch();
     });
   }
 
-  Future<void> _checkAuthState() async {
+  Future<Widget> _pickTarget() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // ═══════════════════════════════════════════════════════════════
-    // 1. ALREADY SIGNED IN → go to main app (or setup profile)
-    // ═══════════════════════════════════════════════════════════════
+    // 1. Signed in with Firebase (works offline, Firebase keeps the session on the phone)
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser != null) {
-      
-      // 🟢 SEAMLESS OFFLINE SYNC: Load ChatProvider from cache instantly
       if (mounted) {
         final chatProvider = Provider.of<ChatProvider>(context, listen: false);
         chatProvider.setMockUser(currentUser.uid);
       }
-
-      bool complete = false;
-      try {
-        final userDoc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(currentUser.uid)
-            .get()
-            .timeout(const Duration(seconds: 4));
-
-        final data = userDoc.data();
-        final hasUsername = (data?['username'] as String?)?.trim().isNotEmpty ?? false;
-        final hasDisplayName = (data?['display_name'] as String?)?.trim().isNotEmpty ?? false;
-        complete = userDoc.exists && hasUsername && hasDisplayName;
-      } catch (_) {
-        // Offline fallback
-        final cachedUsername = prefs.getString('mock_username');
-        final cachedName = prefs.getString('mock_display_name');
-        complete = (cachedUsername?.isNotEmpty ?? false) && (cachedName?.isNotEmpty ?? false);
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _targetScreen = complete ? const MainAppScreen() : const SetupProfileScreen();
-        _isChecking = false;
-      });
-      return;
+      final complete = await _isProfileComplete(prefs, currentUser.uid);
+      return complete ? const MainAppScreen() : const SetupProfileScreen();
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    // 2. Cached mock user (offline login)
-    // ═══════════════════════════════════════════════════════════════
+    // 2. Cached user (offline login)
     final cachedUserId = prefs.getString('mock_user_id');
     if (cachedUserId != null && cachedUserId.isNotEmpty) {
-      
       if (mounted) {
         final chatProvider = Provider.of<ChatProvider>(context, listen: false);
         chatProvider.setMockUser(cachedUserId);
       }
-
       final cachedUsername = prefs.getString('mock_username');
       final cachedName = prefs.getString('mock_display_name');
       final hasProfile = (cachedUsername?.isNotEmpty ?? false) && (cachedName?.isNotEmpty ?? false);
-
-      if (!mounted) return;
-      setState(() {
-        _targetScreen = hasProfile ? const MainAppScreen() : const SetupProfileScreen();
-        _isChecking = false;
-      });
-      return;
+      return hasProfile ? const MainAppScreen() : const SetupProfileScreen();
     }
 
-    // ═══════════════════════════════════════════════════════════════
     // 3. Pending signup flow
-    // ═══════════════════════════════════════════════════════════════
     final pendingPhone = prefs.getString('pending_phone');
     final pendingEmail = prefs.getString('pending_email');
+    if (pendingPhone == null) return const PhoneEntryScreen();
+    if (pendingEmail == null) return const EmailEntryScreen();
+    return const PhoneEntryScreen();
+  }
 
-    if (pendingPhone == null) {
-      if (!mounted) return;
-      setState(() { _targetScreen = const PhoneEntryScreen(); _isChecking = false; });
-      return;
-    }
+  bool _profileOk(Map<String, dynamic>? d) =>
+      ((d?['username'] as String?)?.trim().isNotEmpty ?? false) &&
+      ((d?['display_name'] as String?)?.trim().isNotEmpty ?? false);
 
-    if (pendingEmail == null) {
-      if (!mounted) return;
-      setState(() { _targetScreen = const EmailEntryScreen(); _isChecking = false; });
-      return;
-    }
+  Future<void> _cacheProfile(SharedPreferences prefs, String uid, Map<String, dynamic> d) async {
+    await prefs.setBool('profile_complete_$uid', true);
+    await prefs.setString('mock_username', (d['username'] ?? '').toString());
+    await prefs.setString('mock_display_name', (d['display_name'] ?? '').toString());
+  }
 
-    if (!mounted) return;
-    setState(() { _targetScreen = const PhoneEntryScreen(); _isChecking = false; });
+  /// Order: saved flag (instant) → Firestore phone cache → server (4s) → old fallback.
+  Future<bool> _isProfileComplete(SharedPreferences prefs, String uid) async {
+    final ref = FirebaseFirestore.instance.collection('users').doc(uid);
+
+    if (prefs.getBool('profile_complete_$uid') == true) return true;
+
+    try {
+      final cached = await ref.get(const GetOptions(source: Source.cache));
+      final d = cached.data();
+      if (cached.exists && _profileOk(d)) {
+        await _cacheProfile(prefs, uid, d!);
+        return true;
+      }
+    } catch (_) {}
+
+    try {
+      final snap = await ref.get().timeout(const Duration(seconds: 4));
+      final d = snap.data();
+      final ok = snap.exists && _profileOk(d);
+      if (ok) await _cacheProfile(prefs, uid, d!);
+      return ok;
+    } catch (_) {}
+
+    final cachedUsername = prefs.getString('mock_username');
+    final cachedName = prefs.getString('mock_display_name');
+    return (cachedUsername?.isNotEmpty ?? false) && (cachedName?.isNotEmpty ?? false);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    if (_showSplash) return const SplashScreen();
+    if (!_splashDone) return const SplashScreen();
 
-    if (_isChecking) {
+    if (_targetScreen == null) {
       return Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
         body: Center(child: CircularProgressIndicator(color: theme.colorScheme.primary)),
@@ -474,6 +521,59 @@ class _CallListenerState extends State<CallListener> {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
+// TELLS LumaNotifications WHICH CHAT IS OPEN (so no banner shows for it)
+// Works for screens opened with pushNamed('/chat' | '/group_chat' | '/channel')
+// ═════════════════════════════════════════════════════════════════════════════
+class _ChatRouteObserver extends NavigatorObserver {
+  static const _chatRoutes = {'/chat', '/group_chat', '/channel'};
+
+  String? _idOf(Route<dynamic>? route) {
+    final s = route?.settings;
+    if (s == null || !_chatRoutes.contains(s.name)) return null;
+    final a = s.arguments;
+    if (a is Map) return (a['chatId'] ?? a['channelId'])?.toString();
+    return null;
+  }
+
+  void _enter(String id) {
+    if (!kEnableLumaNotifications) return;
+    LumaNotifications.instance.activeChatId = id;
+    LumaNotifications.instance.clearChat(id);
+  }
+
+  void _leaveTo(String? previousId) {
+    if (!kEnableLumaNotifications) return;
+    LumaNotifications.instance.activeChatId = previousId;
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    final id = _idOf(route);
+    if (id != null) _enter(id);
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_idOf(route) != null) _leaveTo(_idOf(previousRoute));
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_idOf(route) != null) _leaveTo(_idOf(previousRoute));
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final id = _idOf(newRoute);
+    if (id != null) {
+      _enter(id);
+    } else if (_idOf(oldRoute) != null) {
+      _leaveTo(null);
+    }
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
 // APP ROOT
 // ═════════════════════════════════════════════════════════════════════════════
 class LumaChatApp extends StatefulWidget {
@@ -484,6 +584,8 @@ class LumaChatApp extends StatefulWidget {
 }
 
 class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
+  StreamSubscription<User?>? _notifAuthSub;
+
   @override
   void initState() {
     super.initState();
@@ -511,12 +613,48 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
       } catch (e) {
         debugPrint('Push onChatOpen error: $e');
       }
+
+      if (kEnableLumaNotifications) {
+        try {
+          LumaNotifications.instance.onOpenChat = _openChatFromNotification;
+          // Registers this phone for push every time a user is signed in
+          _notifAuthSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+            if (user != null) LumaNotifications.instance.onLogin(user.uid);
+          });
+        } catch (e) {
+          debugPrint('LumaNotifications setup error: $e');
+        }
+      }
     });
+  }
+
+  /// Opens the right screen when a notification is tapped.
+  void _openChatFromNotification(Map<String, dynamic> d) {
+    final nav = navigatorKey.currentState;
+    if (nav == null) return;
+    final chatId = d['chatId']?.toString() ?? '';
+    if (chatId.isEmpty) return;
+
+    if (d['isChannel']?.toString() == 'true') {
+      nav.pushNamed('/channel', arguments: {
+        'channelId': chatId,
+        'channelName': d['chatTitle']?.toString() ?? 'Channel',
+      });
+    } else if (d['isGroup']?.toString() == 'true') {
+      nav.pushNamed('/group_chat', arguments: {
+        'chatId': chatId,
+        'chatName': d['chatTitle']?.toString() ?? 'Group',
+        'chatAvatar': d['chatAvatar'],
+      });
+    } else {
+      nav.pushNamed('/chat', arguments: {'chatId': chatId});
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _notifAuthSub?.cancel();
     try {
       CallSignalingService.dispose();
     } catch (_) {}
@@ -573,13 +711,13 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             title: 'Luma Chat',
             debugShowCheckedModeBanner: false,
             navigatorKey: navigatorKey,
+            navigatorObservers: [_ChatRouteObserver()],
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
             themeMode: themeProvider.themeMode,
             initialRoute: '/',
             builder: (context, child) {
-              // 🟢 OFFLINE LOGIC: Removed the OfflineBanner entirely. 
-              // The app now silently handles offline states in the background.
+              // The app silently handles offline states in the background (no banner).
               return _AppLockWrapper(child: child ?? const SizedBox.shrink());
             },
             routes: {
@@ -591,7 +729,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               '/passcode_setup': (_) => const PasscodeSetupScreen(),
               '/setup_profile': (_) => const SetupProfileScreen(),
               '/main': (_) => const MainAppScreen(),
-              
+
               // 🟢 CHAT ROUTES
               '/chat': (_) => const ChatScreen(),
               '/group_chat': (context) {
