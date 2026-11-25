@@ -1,7 +1,11 @@
-// Sends a push to every recipient whenever a message is created.
-const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+// Luma Chat push functions
+//  • onNewMessage        → push for every new (non-scheduled) message
+//  • onMessageUpdated    → push when a scheduled post is "Sent now"
+//  • sendDueScheduledPosts (every minute) → push when a scheduled post comes due
+const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 
 initializeApp();
@@ -24,14 +28,9 @@ function previewOf(m) {
   }
 }
 
-exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{msgId}', async (event) => {
-  const snap = event.data;
-  if (!snap) return;
-  const msg = snap.data();
-  const { chatId, msgId } = event.params;
-
-  // Skip system rows, deleted posts and scheduled posts (they are not live yet).
-  if (msg.type === 'system' || msg.deleted_for_everyone || msg.scheduled_at) return;
+async function sendMessagePush(chatId, msgId, msg, { ignoreSchedule = false } = {}) {
+  if (msg.type === 'system' || msg.deleted_for_everyone) return;
+  if (!ignoreSchedule && msg.scheduled_at) return;
 
   const chatSnap = await db.collection('chats').doc(chatId).get();
   if (!chatSnap.exists) return;
@@ -52,7 +51,7 @@ exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{msgId}', asyn
   const chatTitle = chat.name || chat.title || chat.group_name || '';
   const silent = msg.is_silent === true;
 
-  const data = {
+  const baseData = {
     kind: 'message',
     chatId,
     msgId,
@@ -74,12 +73,26 @@ exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{msgId}', asyn
 
   // Cap fan-out in this simple version; for huge channels move to FCM topics.
   for (const uid of recipients.slice(0, 500)) {
-    const userSnap = await db.collection('users').doc(uid).get();
+    const userRef = db.collection('users').doc(uid);
+    const userSnap = await userRef.get();
     if (userSnap.exists && userSnap.data().notifications_enabled === false) continue;
-    const devices = await db.collection('users').doc(uid).collection('devices').get();
+
+    // Running unread total for the app icon badge
+    await userRef.set({ badge_count: FieldValue.increment(1) }, { merge: true });
+    const badge = ((await userRef.get()).data() || {}).badge_count || 1;
+    const data = { ...baseData, badge: String(badge) };
+
+    const devices = await userRef.collection('devices').get();
+    const found = new Map(); // token -> platform
     for (const d of devices.docs) {
-      const { token, platform } = d.data();
-      if (!token) continue;
+      const x = d.data();
+      if (x.token) found.set(x.token, x.platform || 'android');
+    }
+    // Older installs only saved a single `fcmToken` on the user document
+    const legacy = userSnap.exists ? userSnap.data().fcmToken : null;
+    if (legacy && !found.has(legacy)) found.set(legacy, userSnap.data().platform || 'android');
+
+    for (const [token, platform] of found) {
       tokenOwners.push({ uid, token });
       if (platform === 'ios') {
         // iOS shows the alert itself, grouped by thread-id, with the Reply category.
@@ -97,6 +110,7 @@ exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{msgId}', asyn
                 'thread-id': chatId,
                 category: 'luma_message',
                 'mutable-content': 1,
+                badge,
                 ...(silent ? {} : { sound: 'default' }),
               },
             },
@@ -120,5 +134,56 @@ exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{msgId}', asyn
         }
       })
     );
+  }
+}
+
+// ─── New message ───
+exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{msgId}', async (event) => {
+  const snap = event.data;
+  if (!snap) return;
+  const msg = snap.data();
+  const { chatId, msgId } = event.params;
+
+  // Scheduled post: remember it, the scheduler below pushes it when it is due.
+  if (msg.scheduled_at && msg.scheduled_at.toMillis() > Date.now()) {
+    await db.collection('scheduled_pushes').doc(`${chatId}_${msgId}`).set({ chatId, msgId, due: msg.scheduled_at });
+    return;
+  }
+  await sendMessagePush(chatId, msgId, msg);
+});
+
+// ─── Scheduled post sent early with "Send now" ───
+exports.onMessageUpdated = onDocumentUpdated('chats/{chatId}/messages/{msgId}', async (event) => {
+  const before = event.data.before.data();
+  const after = event.data.after.data();
+  if (!before || !after) return;
+  if (before.scheduled_at && !after.scheduled_at && !after.deleted_for_everyone) {
+    const { chatId, msgId } = event.params;
+    await db.collection('scheduled_pushes').doc(`${chatId}_${msgId}`).delete().catch(() => {});
+    await sendMessagePush(chatId, msgId, after);
+  }
+});
+
+// ─── Scheduled posts that came due (checked every minute) ───
+exports.sendDueScheduledPosts = onSchedule('every 1 minutes', async () => {
+  const due = await db.collection('scheduled_pushes').where('due', '<=', Timestamp.now()).limit(100).get();
+  for (const d of due.docs) {
+    const { chatId, msgId } = d.data();
+    try {
+      const msgSnap = await db.collection('chats').doc(chatId).collection('messages').doc(msgId).get();
+      const msg = msgSnap.exists ? msgSnap.data() : null;
+      // Skip posts that were deleted, or already sent early with "Send now"
+      if (msg && !msg.deleted_for_everyone && msg.scheduled_at) {
+        await sendMessagePush(chatId, msgId, msg, { ignoreSchedule: true });
+        await db.collection('chats').doc(chatId).update({
+          last_message: previewOf(msg),
+          last_message_at: FieldValue.serverTimestamp(),
+          last_message_sender_id: msg.sender_id,
+        }).catch(() => {});
+      }
+    } catch (e) {
+      console.error('scheduled push failed', chatId, msgId, e);
+    }
+    await d.ref.delete();
   }
 });
