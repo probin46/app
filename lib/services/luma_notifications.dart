@@ -20,6 +20,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:app_badge_plus/app_badge_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,27 +86,18 @@ class LumaNotifications {
 
   /// Called when the user taps a notification. Push your chat screen here (see main.dart).
   void Function(Map<String, dynamic> data)? onOpenChat;
+  bool _launchReady = false;
+  Map<String, dynamic>? _pending;
 
-  // ─── Setup (call once in main(), after Firebase.initializeApp) ───
-  Future<void> init() async {
-    await ensurePlugin();
-    await FirebaseMessaging.instance.setForegroundNotificationPresentationOptions(
-      alert: false,
-      badge: true,
-      sound: false,
-    );
-    FirebaseMessaging.onMessage.listen((m) => showFromData(m.data));
-    FirebaseMessaging.onMessageOpenedApp.listen((m) => _open(m.data));
+  // ─── Setup ───
+  // In the main isolate PushNotificationService owns the flutter_local_notifications
+  // initialisation (so call Accept/Decline keep working) and calls attach() after it.
+  Future<void> attach() async {
+    await _createChannels();
+    _ready = true;
   }
 
-  Future<void> ensurePlugin() async {
-    if (_ready) return;
-    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-    final ios = DarwinInitializationSettings(
-      requestAlertPermission: false,
-      requestBadgePermission: false,
-      requestSoundPermission: false,
-      notificationCategories: [
+  static List<DarwinNotificationCategory> get iosCategories => [
         DarwinNotificationCategory(
           _kIosCategory,
           actions: [
@@ -113,13 +105,21 @@ class LumaNotifications {
             DarwinNotificationAction.plain('mark_read', 'Mark as read'),
           ],
         ),
-      ],
-    );
-    await _plugin.initialize(
-      InitializationSettings(android: android, iOS: ios),
-      onDidReceiveNotificationResponse: (r) => handleResponse(r, background: false),
-      onDidReceiveBackgroundNotificationResponse: lumaNotificationTapBackground,
-    );
+      ];
+
+  /// True when a tapped notification / action belongs to Luma chat messages
+  /// (so call notifications are never touched).
+  static bool isLuma(NotificationResponse r) {
+    if (r.actionId == 'reply' || r.actionId == 'mark_read') return true;
+    try {
+      final m = jsonDecode(r.payload ?? '{}');
+      return m is Map && m['luma'] == 1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _createChannels() async {
     final a = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     await a?.createNotificationChannel(const AndroidNotificationChannel(
       _kMsgChannel,
@@ -133,6 +133,24 @@ class LumaNotifications {
       description: 'Channel posts sent without sound',
       importance: Importance.low,
     ));
+  }
+
+  /// Only does real work in the BACKGROUND isolate (where PushNotificationService never ran).
+  Future<void> ensurePlugin() async {
+    if (_ready) return;
+    await _plugin.initialize(
+      InitializationSettings(
+        android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+          notificationCategories: iosCategories,
+        ),
+      ),
+      onDidReceiveBackgroundNotificationResponse: lumaNotificationTapBackground,
+    );
+    await _createChannels();
     _ready = true;
   }
 
@@ -174,6 +192,7 @@ class LumaNotifications {
       await FirebaseMessaging.instance.deleteToken();
     } catch (_) {}
     await _plugin.cancelAll();
+    await setBadge(0);
     final prefs = await SharedPreferences.getInstance();
     for (final k in prefs.getKeys().where((k) => k.startsWith('notif_')).toList()) {
       await prefs.remove(k);
@@ -187,6 +206,10 @@ class LumaNotifications {
     if (chatId.isEmpty || (data['kind'] ?? 'message') != 'message') return;
     if (activeChatId == chatId) return; // you're looking at this chat right now
     await ensurePlugin();
+
+    // App icon badge (the server sends the running unread total)
+    final badge = int.tryParse(data['badge']?.toString() ?? '');
+    if (badge != null) setBadge(badge);
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
@@ -290,6 +313,7 @@ class LumaNotifications {
       (lastIncoming['t'] ?? '').toString(),
       NotificationDetails(android: android, iOS: ios),
       payload: jsonEncode({
+        'luma': 1,
         'chatId': chatId,
         'isChannel': isChannel,
         'isGroup': isGroup,
@@ -335,6 +359,7 @@ class LumaNotifications {
           groupKey: _kGroupKey,
           setAsGroupSummary: true,
           groupAlertBehavior: GroupAlertBehavior.children,
+          number: total,
           onlyAlertOnce: true,
           autoCancel: true,
           color: _kAccent,
@@ -367,7 +392,7 @@ class LumaNotifications {
         await clearChat(chatId);
         break;
       default:
-        if (!background) _open(info); // plain tap
+        if (!background) openFromData(info); // plain tap
     }
   }
 
@@ -464,27 +489,61 @@ class LumaNotifications {
     await _updateSummary();
   }
 
-  /// Call once after the first screen is built (handles taps that launched the app).
+  /// Called by AuthRouter once the splash is gone and the user is signed in.
+  /// Opens a chat if the app was launched (or a tap arrived early) from a notification.
   Future<void> handleInitialLaunch() async {
+    _launchReady = true;
+    final p = _pending;
+    if (p != null) {
+      _pending = null;
+      onOpenChat?.call(p);
+      return;
+    }
     final m = await FirebaseMessaging.instance.getInitialMessage();
-    if (m != null) {
-      _open(m.data);
+    if (m != null && m.data['kind'] == 'message') {
+      openFromData(m.data);
       return;
     }
     final d = await _plugin.getNotificationAppLaunchDetails();
     final r = d?.notificationResponse;
-    if (d?.didNotificationLaunchApp == true && r?.payload != null && (r!.actionId == null || r.actionId!.isEmpty)) {
+    if (d?.didNotificationLaunchApp == true && r != null && (r.actionId == null || r.actionId!.isEmpty) && isLuma(r)) {
       try {
-        _open(jsonDecode(r.payload!) as Map<String, dynamic>);
+        openFromData(jsonDecode(r.payload!) as Map<String, dynamic>);
       } catch (_) {}
     }
   }
 
-  void _open(Map<String, dynamic> data) {
+  /// Opens the chat for a tapped notification (queues it until the app is ready).
+  void openFromData(Map<String, dynamic> data) {
     final chatId = data['chatId']?.toString();
     if (chatId == null || chatId.isEmpty) return;
     clearChat(chatId);
-    onOpenChat?.call(Map<String, dynamic>.from(data));
+    final cb = onOpenChat;
+    if (cb == null || !_launchReady) {
+      _pending = Map<String, dynamic>.from(data);
+      return;
+    }
+    cb(Map<String, dynamic>.from(data));
+  }
+
+  // ─── App icon badge ───
+  Future<void> setBadge(int count) async {
+    try {
+      if (await AppBadgePlus.isSupported()) await AppBadgePlus.updateBadge(count < 0 ? 0 : count);
+    } catch (_) {}
+  }
+
+  /// Call when the app opens or comes back to the foreground.
+  Future<void> resetBadge() async {
+    await setBadge(0);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? prefs.getString(_kUidKey);
+      if (uid != null) {
+        await FirebaseFirestore.instance.collection('users').doc(uid).set({'badge_count': 0}, SetOptions(merge: true));
+      }
+    } catch (_) {}
   }
 
   // ─── Helpers ───
