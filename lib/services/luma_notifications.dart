@@ -546,6 +546,19 @@ class LumaNotifications {
     } catch (_) {}
   }
 
+  /// Clears the unread badge of a chat on the server (called when you leave a chat).
+  Future<void> markChatSeen(String chatId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? prefs.getString(_kUidKey);
+      if (uid == null) return;
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId)
+          .update(<Object, Object?>{FieldPath(['unread_counts', uid]): 0});
+    } catch (_) {}
+  }
+
   // ─── Helpers ───
   int _idFor(String chatId) => (chatId.hashCode & 0x7fffffff) + 1; // never 0 (0 = summary)
 
