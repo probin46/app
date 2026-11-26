@@ -39,11 +39,21 @@ async function sendMessagePush(chatId, msgId, msg, { ignoreSchedule = false } = 
   const senderId = msg.sender_id;
   const muted = new Set(chat.muted_for || []);
   const recipients = (chat.participants || []).filter((id) => id !== senderId && !muted.has(id));
-  if (!recipients.length) return;
-
   // ⚠️ Adjust these two lines to match how your chats are stored.
   const isChannel = chat.type === 'channel' || chat.is_channel === true;
   const isGroup = !isChannel && (chat.type === 'group' || chat.is_group === true || (chat.participants || []).length > 2);
+
+  // Unread badges in the chat list: one counter per member on the chat itself
+  // (not for channels, they use each phone's own read pointer).
+  if (!isChannel) {
+    const counters = {};
+    for (const id of chat.participants || []) {
+      if (id !== senderId) counters[`unread_counts.${id}`] = FieldValue.increment(1);
+    }
+    if (Object.keys(counters).length) await chatSnap.ref.update(counters).catch(() => {});
+  }
+
+  if (!recipients.length) return;
 
   const sender = (await db.collection('users').doc(senderId).get()).data() || {};
   const senderName = sender.display_name || 'Someone';
