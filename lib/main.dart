@@ -543,15 +543,18 @@ class _ChatRouteObserver extends NavigatorObserver {
     if (id != null) _enter(id);
   }
 
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (_idOf(route) != null) _leaveTo(_idOf(previousRoute));
+  void _leaving(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    final id = _idOf(route);
+    if (id == null) return;
+    if (kEnableLumaNotifications) LumaNotifications.instance.markChatSeen(id);
+    _leaveTo(_idOf(previousRoute));
   }
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (_idOf(route) != null) _leaveTo(_idOf(previousRoute));
-  }
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _leaving(route, previousRoute);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _leaving(route, previousRoute);
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
