@@ -25,14 +25,11 @@ class StatusService {
   static const String _statuses = 'statuses';
   static const Duration _lifetime = Duration(hours: 24);
 
-  // Copy these from cloudinary_service.dart. The preset must be UNSIGNED.
   static const String _cloudName = 'cgh0kgpb';
   static const String _uploadPreset = 'lumachat';
 
   // ── Upload (image, video or audio) ────────────────────────────────────────
 
-  /// type: 'image' | 'video' | 'audio'. Audio goes to Cloudinary's video
-  /// resource type. Throws [StatusUploadException] with Cloudinary's message.
   static Future<Map<String, String>> uploadStatusMedia(
       File file, String userId, String type) async {
     if (_cloudName.startsWith('YOUR_') || _uploadPreset.startsWith('YOUR_')) {
@@ -72,7 +69,6 @@ class StatusService {
       try {
         return await send(true);
       } on _UploadFailure catch (e) {
-        // Some unsigned presets reject the folder parameter. Retry without it.
         if (e.message.toLowerCase().contains('folder')) {
           return await send(false);
         }
@@ -89,7 +85,7 @@ class StatusService {
 
   static Future<String> createStatus({
     required String userId,
-    required String type, // image | video | text
+    required String type,
     String? mediaUrl,
     String? cloudinaryPublicId,
     String caption = '',
@@ -99,7 +95,7 @@ class StatusService {
     String? musicUrl,
     String? musicTitle,
     String? musicPublicId,
-    required String audience, // contacts | exclude | only
+    required String audience,
     List<String> audienceIds = const [],
   }) async {
     final now = DateTime.now();
@@ -136,7 +132,17 @@ class StatusService {
         .doc(userId)
         .collection('contacts')
         .get();
-    final ids = contacts.docs.map((d) => d.id).toList();
+        
+    // FIX: Only look for valid Luma User IDs (contact_user_id field)
+    final ids = <String>[];
+    for (final doc in contacts.docs) {
+      final data = doc.data();
+      final cid = data['contact_user_id'] as String?;
+      if (cid != null && cid.isNotEmpty) {
+        ids.add(cid);
+      }
+    }
+    
     if (ids.isEmpty) return [];
 
     final now = Timestamp.fromDate(DateTime.now());
@@ -153,6 +159,28 @@ class StatusService {
 
     final visible = raw.where((s) => _canView(s, userId)).toList();
     return _attachOwners(visible, userId);
+  }
+
+  // NEW: Fetch contacts for the Privacy Sheet
+  static Future<List<Map<String, dynamic>>> getMyContacts(String userId) async {
+    final snap = await _db
+        .collection('users')
+        .doc(userId)
+        .collection('contacts')
+        .get();
+        
+    final List<Map<String, dynamic>> contacts = [];
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      final cid = data['contact_user_id'] as String?;
+      if (cid != null && cid.isNotEmpty) {
+        contacts.add({
+          'id': cid,
+          'name': data['display_name'] ?? 'Unknown',
+        });
+      }
+    }
+    return contacts;
   }
 
   static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
@@ -332,7 +360,10 @@ class StatusService {
           .doc(currentUserId)
           .collection('contacts')
           .doc(contactUserId)
-          .set({'saved_at': Timestamp.now()});
+          .set({
+            'contact_user_id': contactUserId,
+            'saved_at': Timestamp.now()
+          }, SetOptions(merge: true));
       return true;
     } catch (e) {
       debugPrint('[STATUS] saveContact failed: $e');
