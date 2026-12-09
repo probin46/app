@@ -20,7 +20,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:app_badge_plus/app_badge_plus.dart';
+// REMOVED: import 'package:app_badge_plus/app_badge_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -527,10 +527,14 @@ class LumaNotifications {
   }
 
   // ─── App icon badge ───
+  // REMOVED: app_badge_plus dependency. No-op stub keeps all call sites
+  // (onLogout, showFromData, resetBadge) working without changes.
+  // To re-enable launcher badges later, restore the app_badge_plus import
+  // and the AppBadgePlus.isSupported()/updateBadge() calls, or use a
+  // maintained alternative.
   Future<void> setBadge(int count) async {
-    try {
-      if (await AppBadgePlus.isSupported()) await AppBadgePlus.updateBadge(count < 0 ? 0 : count);
-    } catch (_) {}
+    // Badge support removed — using FCM/notification-count badges instead.
+    return;
   }
 
   /// Call when the app opens or comes back to the foreground.
@@ -555,7 +559,7 @@ class LumaNotifications {
       await FirebaseFirestore.instance
           .collection('chats')
           .doc(chatId)
-          .update(<Object, Object?>{FieldPath(['unread_counts', uid]): 0});
+          .update(<String, dynamic>{FieldPath(['unread_counts', uid]).toString(): 0});
     } catch (_) {}
   }
 
