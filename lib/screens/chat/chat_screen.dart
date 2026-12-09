@@ -1099,6 +1099,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       'read_by': [me],
       'delivered_to': [me],
       if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
+      'sent_to_fcm': system ? true : false,
       ...data,
     };
     // Not awaited: the local snapshot already shows the message (works offline too).
@@ -1718,6 +1719,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             'is_read': false,
             'read_by': [me],
             'delivered_to': [me],
+            'sent_to_fcm': false,
             ...payload,
           });
         }
@@ -5578,4 +5580,3 @@ class _GiphyPanelState extends State<_GiphyPanel> {
     );
   }
 }
-
