@@ -127,38 +127,63 @@ class StatusService {
 
   static Future<List<Map<String, dynamic>>> getContactStatuses(
       String userId) async {
-    final contacts = await _db
+    // 1. Get my contacts
+    final contactsSnap = await _db
         .collection('users')
         .doc(userId)
         .collection('contacts')
         .get();
         
-    // FIX: Only look for valid Luma User IDs (contact_user_id field)
-    final ids = <String>[];
-    for (final doc in contacts.docs) {
+    final myContactIds = <String>{};
+    for (final doc in contactsSnap.docs) {
       final data = doc.data();
       final cid = data['contact_user_id'] as String?;
       if (cid != null && cid.isNotEmpty) {
-        ids.add(cid);
+        myContactIds.add(cid);
       }
+      // Also add the document ID just in case it was saved as the UID
+      myContactIds.add(doc.id);
     }
-    
-    if (ids.isEmpty) return [];
 
+    // 2. Fetch ALL recent statuses (like MainAppScreen does for the rings)
+    final cutoff = Timestamp.fromDate(DateTime.now().subtract(const Duration(hours: 25)));
     final now = Timestamp.fromDate(DateTime.now());
+    
+    final snap = await _db
+        .collection(_statuses)
+        .where('expires_at', isGreaterThan: now)
+        .limit(300) // Fetch a broad list to ensure we don't miss anyone
+        .get();
+
     final raw = <Map<String, dynamic>>[];
-    for (var i = 0; i < ids.length; i += 10) {
-      final batch = ids.sublist(i, _end(i, ids.length));
-      final snap = await _db
-          .collection(_statuses)
-          .where('user_id', whereIn: batch)
-          .where('expires_at', isGreaterThan: now)
-          .get();
-      raw.addAll(snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}));
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      final sUid = (data['user_id'] ?? data['uid'] ?? data['owner_id'] ?? data['author_id'] ?? data['sender_id'])?.toString() ?? '';
+      
+      if (sUid.isEmpty) continue;
+      
+      // 3. Filter: Show if it's mine, OR if the poster is in my contacts
+      if (sUid == userId || myContactIds.contains(sUid)) {
+        raw.add(<String, dynamic>{'id': doc.id, ...data, 'user_id': sUid});
+      }
     }
 
     final visible = raw.where((s) => _canView(s, userId)).toList();
     return _attachOwners(visible, userId);
+  }
+
+  static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
+    final now = Timestamp.fromDate(DateTime.now());
+    final snap = await _db
+        .collection(_statuses)
+        .where('user_id', isEqualTo: userId)
+        .where('expires_at', isGreaterThan: now)
+        .get();
+    final list = snap.docs
+        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+        .toList();
+    list.sort(_newestFirst);
+    return list;
   }
 
   // NEW: Fetch contacts for the Privacy Sheet
@@ -181,20 +206,6 @@ class StatusService {
       }
     }
     return contacts;
-  }
-
-  static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
-    final now = Timestamp.fromDate(DateTime.now());
-    final snap = await _db
-        .collection(_statuses)
-        .where('user_id', isEqualTo: userId)
-        .where('expires_at', isGreaterThan: now)
-        .get();
-    final list = snap.docs
-        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
-        .toList();
-    list.sort(_newestFirst);
-    return list;
   }
 
   static bool _canView(Map<String, dynamic> s, String viewerId) {
