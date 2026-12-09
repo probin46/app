@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/app_localizations.dart';
 import '../../services/status_service.dart';
+import '../../utils/luma_toast.dart'; // ✅ Added LumaToast
 import 'status_editor.dart';
 import 'status_shared.dart';
 import 'status_viewer.dart';
@@ -128,7 +129,7 @@ class _StatusScreenState extends State<StatusScreen> {
     } catch (e) {
       debugPrint('[STATUS] load failed: $e');
       if (mounted) setState(() => _loading = false);
-      _snack('Could not load statuses: $e');
+      LumaToast.error(context, 'Could not load statuses: $e'); // ✅ Using LumaToast
     }
   }
 
@@ -139,7 +140,7 @@ class _StatusScreenState extends State<StatusScreen> {
   Future<void> _publish(Draft d) async {
     final uid = currentUid(context);
     if (uid == null || FirebaseAuth.instance.currentUser == null) {
-      _snack('Sign in with your account to post statuses');
+      LumaToast.error(context, 'Sign in with your account to post statuses'); // ✅
       return;
     }
     setState(() => _busy = true);
@@ -175,17 +176,13 @@ class _StatusScreenState extends State<StatusScreen> {
         audienceIds: d.audience.ids,
       );
       await _loadAll();
+      if (mounted) LumaToast.success(context, 'Status posted successfully!'); // ✅
     } catch (e) {
       debugPrint('[STATUS] publish failed: $e');
-      _snack("Couldn't post: $e");
+      if (mounted) LumaToast.error(context, "Couldn't post: $e"); // ✅
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   // ── Navigation ────────────────────────────────────────────────────────────
@@ -314,7 +311,7 @@ class _StatusScreenState extends State<StatusScreen> {
   Future<void> _pickFromGallery() async {
     final perm = await PhotoManager.requestPermissionExtend();
     if (!perm.isAuth) {
-      _snack('Allow photo access to pick media');
+      LumaToast.warning(context, 'Allow photo access to pick media'); // ✅
       return;
     }
     if (!mounted) return;
@@ -329,12 +326,12 @@ class _StatusScreenState extends State<StatusScreen> {
     if (asset == null) return;
     final isVideo = asset.type == AssetType.video;
     if (isVideo && asset.videoDuration.inSeconds > 60) {
-      _snack('Videos must be 60 seconds or shorter');
+      LumaToast.warning(context, 'Videos must be 60 seconds or shorter'); // ✅
       return;
     }
     final file = await asset.file;
     if (file == null) {
-      _snack("Couldn't open that file");
+      LumaToast.error(context, "Couldn't open that file"); // ✅
       return;
     }
     if (!mounted) return;
@@ -929,6 +926,30 @@ class PrivacySheet extends StatefulWidget {
 class _PrivacySheetState extends State<PrivacySheet> {
   late Audience _a = widget.audience;
   late bool _rr = widget.readReceipts;
+  List<Map<String, dynamic>> _contacts = [];
+  bool _loadingContacts = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchContacts();
+  }
+
+  Future<void> _fetchContacts() async {
+    setState(() => _loadingContacts = true);
+    try {
+      // ✅ Uses the new method from StatusService
+      final list = await StatusService.getMyContacts(widget.uid);
+      if (mounted) {
+        setState(() {
+          _contacts = list;
+          _loadingContacts = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loadingContacts = false);
+    }
+  }
 
   Future<void> _save() => FirebaseFirestore.instance
       .collection('users')
@@ -942,14 +963,76 @@ class _PrivacySheetState extends State<PrivacySheet> {
   Future<void> _setMode(AudienceMode m) async {
     List<String> ids = const [];
     if (m != AudienceMode.contacts) {
-      final picked = await pickContacts(
-          context, widget.uid, m.label, _a.mode == m ? _a.ids : const []);
+      // ✅ Show a custom picker using the loaded contacts
+      final picked = await _showContactPicker(m.label, _a.mode == m ? _a.ids : const []);
       if (picked == null) return;
       ids = picked;
     }
     setState(() => _a = Audience(m, ids));
     widget.onChanged(_a, _rr);
     await _save();
+  }
+
+  Future<List<String>?> _showContactPicker(String title, List<String> initialSelected) async {
+    if (_loadingContacts) {
+      LumaToast.info(context, 'Loading contacts...');
+      return null;
+    }
+    if (_contacts.isEmpty) {
+      LumaToast.warning(context, 'No Luma contacts found. Add contacts first.');
+      return null;
+    }
+
+    final Set<String> selected = {...initialSelected};
+
+    return showDialog<List<String>>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 400,
+                child: ListView.builder(
+                  itemCount: _contacts.length,
+                  itemBuilder: (_, i) {
+                    final c = _contacts[i];
+                    final id = c['id'] as String;
+                    final isSelected = selected.contains(id);
+                    return CheckboxListTile(
+                      title: Text(c['name']),
+                      value: isSelected,
+                      activeColor: kAccent,
+                      onChanged: (val) {
+                        setDialogState(() {
+                          if (val == true) {
+                            selected.add(id);
+                          } else {
+                            selected.remove(id);
+                          }
+                        });
+                      },
+                    );
+                  },
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, selected.toList()),
+                  child: const Text('Done', style: TextStyle(color: kAccent, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
