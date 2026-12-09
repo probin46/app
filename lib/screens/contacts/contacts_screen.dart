@@ -9,6 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:country_picker/country_picker.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../providers/chat_provider.dart';
+import '../../utils/luma_toast.dart';
+import 'chat/chat_screen.dart';
 
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
@@ -397,12 +400,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                               : () async {
                                   if (phoneCtrl.text.trim().isEmpty ||
                                       selectedCountry == null) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                            'Please enter a phone number'),
-                                      ),
-                                    );
+                                    LumaToast.warning(context, 'Please enter a phone number');
                                     return;
                                   }
                                   debounce?.cancel();
@@ -445,29 +443,17 @@ class _ContactsScreenState extends State<ContactsScreen> {
                                     if (!mounted) return;
                                     Navigator.pop(ctx);
 
-                                    ScaffoldMessenger.of(this.context)
-                                        .showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          isOnLuma == true
-                                              ? 'Contact saved — they are on Luma Chat!'
-                                              : 'Contact saved. Invite them to Luma Chat!',
-                                        ),
-                                        duration: const Duration(seconds: 5),
-                                      ),
-                                    );
+                                    if (isOnLuma == true) {
+                                      LumaToast.success(this.context, 'Contact saved — they are on Luma Chat!');
+                                    } else {
+                                      LumaToast.success(this.context, 'Contact saved. Invite them to Luma Chat!');
+                                    }
 
                                     _loadContacts();
                                   } catch (e) {
                                     debugPrint('Save contact error: $e');
                                     if (mounted) {
-                                      ScaffoldMessenger.of(this.context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                              'Failed to save contact: $e'),
-                                        ),
-                                      );
+                                      LumaToast.error(this.context, 'Failed to save contact: $e');
                                     }
                                   } finally {
                                     if (mounted) {
@@ -603,16 +589,12 @@ class _ContactsScreenState extends State<ContactsScreen> {
       if (await canLaunchUrl(dialUri)) {
         await launchUrl(dialUri);
       } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open SMS app')),
-        );
+        LumaToast.error(context, 'Could not open SMS app');
       }
     } catch (e) {
       debugPrint('SMS launch error: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open SMS app: $e')),
-        );
+        LumaToast.error(context, 'Could not open SMS app: $e');
       }
     }
   }
@@ -788,14 +770,27 @@ class _ContactsScreenState extends State<ContactsScreen> {
                 ),
               ),
             ),
-      onTap: () {
+      onTap: () async {
         if (isOnLuma) {
-          Navigator.pushNamed(context, '/chat', arguments: {
-            'chatName': contact['name'],
-            'chatAvatar': contact['avatar_url'],
-            'isGroup': false,
-            'otherUserId': contact['id'],
-          });
+          // ─── FIX: Start the chat via ChatProvider, then open with chatId ───
+          final chatProvider = context.read<ChatProvider>();
+          final chat = await chatProvider.startDirectChat(contact['id']);
+          
+          if (chat != null && mounted) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ChatScreen(
+                  chatId: chat['id'],
+                  chatName: contact['name'],
+                  chatAvatar: contact['avatar_url'],
+                  otherUserId: contact['id'],
+                ),
+              ),
+            );
+          } else if (mounted) {
+            LumaToast.error(context, 'Could not open chat. Try again.');
+          }
         } else {
           _sendSmsInvite(contact['phone']);
         }
