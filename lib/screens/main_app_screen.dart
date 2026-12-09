@@ -378,7 +378,20 @@ class _MainAppScreenState extends State<MainAppScreen> {
     if (uid.isEmpty || _userCache.containsKey(uid) || _inFlight.contains(uid)) return;
     _inFlight.add(uid);
     try {
-      final doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      // OFFLINE: Try cache first so DM names show instantly with no network.
+      DocumentSnapshot<Map<String, dynamic>>? doc;
+      try {
+        doc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .get(const GetOptions(source: Source.cache));
+        if (doc.exists == false) doc = null;
+      } catch (_) {}
+
+      if (doc == null || !doc.exists) {
+        doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      }
+
       if (doc.exists && doc.data() != null) {
         final d = doc.data()!;
         _userCache[uid] = {
@@ -498,10 +511,12 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
     final me = _myUid;
     if (me.isNotEmpty && (chat?['type'] ?? 'direct') != 'channel') {
+      // OFFLINE: Use a String key with dot-path so Firestore accepts it.
+      // This write is queued automatically when offline.
       FirebaseFirestore.instance
           .collection('chats')
           .doc(chatId)
-          .update(<Object, Object?>{FieldPath(['unread_counts', me]): 0}).catchError((_) {});
+          .update(<String, dynamic>{'unread_counts.$me': 0}).catchError((_) {});
     }
     if (mounted) setState(() {});
     _tick.value++;
@@ -663,9 +678,11 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
     final batch = FirebaseFirestore.instance.batch();
     for (final id in ids) {
-      batch.update(FirebaseFirestore.instance.collection('chats').doc(id), <Object, Object?>{
-        FieldPath(['participants_data', me, 'is_archived']): archived,
-        FieldPath(['participants_data', me, 'archived_at']): archived ? FieldValue.serverTimestamp() : FieldValue.delete(),
+      // OFFLINE: String keys with dot-paths. These writes queue automatically offline.
+      batch.update(FirebaseFirestore.instance.collection('chats').doc(id), <String, dynamic>{
+        'participants_data.$me.is_archived': archived,
+        if (archived) 'participants_data.$me.archived_at': FieldValue.serverTimestamp(),
+        if (!archived) 'participants_data.$me.archived_at': FieldValue.delete(),
       });
     }
     batch.commit().then((_) {
