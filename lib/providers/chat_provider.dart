@@ -16,6 +16,11 @@ class ChatProvider extends ChangeNotifier {
   StreamSubscription? _chatsSubscription;
   String? _currentUserId;
 
+  // OFFLINE: True when the current chat list came from the local cache
+  // (i.e. Firestore couldn't reach the server). Used to show an "offline" banner.
+  bool _isFromCache = false;
+  bool get isFromCache => _isFromCache;
+
   List<Map<String, dynamic>> get chats => _chats;
   List<Map<String, dynamic>> get contacts => _contacts;
   List<String> get blockedUsers => _blockedUsers;
@@ -47,10 +52,26 @@ class ChatProvider extends ChangeNotifier {
 
   Future<void> _loadBlockedUsers() async {
     try {
-      final doc = await _firestore.collection('users').doc(_currentUserId).get();
+      // OFFLINE: Try cache first so the app opens instantly with no network.
+      // Then refresh from server in the background; ignore errors (we're offline).
+      try {
+        final cached = await _firestore
+            .collection('users')
+            .doc(_currentUserId)
+            .get(const GetOptions(source: Source.cache));
+        if (cached.exists) {
+          _blockedUsers =
+              List<String>.from(cached.data()?['blocked_users'] ?? []);
+          notifyListeners();
+        }
+      } catch (_) {}
+
+      final doc =
+          await _firestore.collection('users').doc(_currentUserId).get();
       if (doc.exists) {
         final data = doc.data()!;
         _blockedUsers = List<String>.from(data['blocked_users'] ?? []);
+        notifyListeners();
       }
     } catch (e) {
       debugPrint('Load blocked users error: $e');
@@ -104,10 +125,34 @@ class ChatProvider extends ChangeNotifier {
       // FIX: Removed .orderBy('last_message_at') because Firestore silently
       // drops any doc whose orderBy field is still a pending serverTimestamp.
       // We sort client-side instead.
-      final snapshot = await _firestore
-          .collection('chats')
-          .where('participants', arrayContains: userId)
-          .get();
+      //
+      // OFFLINE: Try cache first. If the server is unreachable, this returns
+      // cached chats instantly instead of throwing. We still get fresh data
+      // when the stream (below) fires a server update.
+      QuerySnapshot<Map<String, dynamic>> snapshot;
+      try {
+        snapshot = await _firestore
+            .collection('chats')
+            .where('participants', arrayContains: userId)
+            .get(const GetOptions(source: Source.cache));
+        // OFFLINE: If cache is empty, fall through to server attempt below.
+        if (snapshot.docs.isEmpty) {
+          snapshot = await _firestore
+              .collection('chats')
+              .where('participants', arrayContains: userId)
+              .get();
+          _isFromCache = false;
+        } else {
+          _isFromCache = true;
+        }
+      } catch (_) {
+        // No cache available (first launch offline) -> try server, let it fail.
+        snapshot = await _firestore
+            .collection('chats')
+            .where('participants', arrayContains: userId)
+            .get();
+        _isFromCache = false;
+      }
 
       // Fire all unread-count queries in parallel (much faster than sequential)
       final unreadFutures = <String, Future<int>>{};
@@ -210,6 +255,14 @@ class ChatProvider extends ChangeNotifier {
       _chats = formattedChats;
       _setLoading(false);
     } catch (e) {
+      // OFFLINE: If we already have cached chats, keep showing them instead
+      // of replacing the list with an error.
+      if (_chats.isNotEmpty) {
+        _isFromCache = true;
+        _setLoading(false);
+        debugPrint('loadChats offline, keeping cache: $e');
+        return;
+      }
       _error = 'Failed to load chats: $e';
       debugPrint('loadChats error: $e');
       _setLoading(false);
@@ -218,6 +271,9 @@ class ChatProvider extends ChangeNotifier {
 
   Future<int> _getUnreadCount(String chatId, String userId) async {
     try {
+      // OFFLINE: unread-count aggregation isn't cached, so this returns 0
+      // offline. Chat still renders with the last message; count refreshes
+      // once the stream reconnects.
       final snapshot = await _firestore
           .collection('chats')
           .doc(chatId)
@@ -241,7 +297,11 @@ class ChatProvider extends ChangeNotifier {
         .collection('chats')
         .where('participants', arrayContains: userId)
         .snapshots()
-        .listen((_) {
+        .listen((snapshot) {
+      // OFFLINE: snapshot.metadata.isFromCache tells us we're showing
+      // cached data. Surface it so UI can show an "offline" banner.
+      _isFromCache = snapshot.metadata.isFromCache;
+
       // Debounce to let Firestore finish writing last_message_at
       Future.delayed(const Duration(milliseconds: 500), () => loadChats());
     });
@@ -351,6 +411,8 @@ class ChatProvider extends ChangeNotifier {
       final userId = _currentUserId;
       if (userId == null) return;
 
+      // OFFLINE: is_read is a local, immediate UI change. Firestore will
+      // queue the batch and sync it when the network returns.
       final unreadSnapshot = await _firestore
           .collection('chats')
           .doc(chatId)
