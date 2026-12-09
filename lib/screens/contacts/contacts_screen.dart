@@ -11,7 +11,8 @@ import 'package:country_picker/country_picker.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../utils/luma_toast.dart';
-import 'chat/chat_screen.dart';
+// ✅ CORRECT
+import '../chat/chat_screen.dart';
 
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
