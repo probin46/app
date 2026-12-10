@@ -5,10 +5,6 @@
 //  • one summary notification that groups all chats ("5 new messages from 3 chats")
 //  • inline Reply with suggested-reply chips + "Mark as read"
 //  • silent channel posts, muted chats, no banner while you're inside that chat
-//
-// Needs: firebase_core, firebase_auth, firebase_messaging,
-//        flutter_local_notifications (^17+), cloud_firestore,
-//        shared_preferences, http, path_provider, uuid
 
 import 'dart:async';
 import 'dart:convert';
@@ -20,7 +16,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-// REMOVED: import 'package:app_badge_plus/app_badge_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -89,9 +84,6 @@ class LumaNotifications {
   bool _launchReady = false;
   Map<String, dynamic>? _pending;
 
-  // ─── Setup ───
-  // In the main isolate PushNotificationService owns the flutter_local_notifications
-  // initialisation (so call Accept/Decline keep working) and calls attach() after it.
   Future<void> attach() async {
     await _createChannels();
     _ready = true;
@@ -107,8 +99,6 @@ class LumaNotifications {
         ),
       ];
 
-  /// True when a tapped notification / action belongs to Luma chat messages
-  /// (so call notifications are never touched).
   static bool isLuma(NotificationResponse r) {
     if (r.actionId == 'reply' || r.actionId == 'mark_read') return true;
     try {
@@ -135,7 +125,6 @@ class LumaNotifications {
     ));
   }
 
-  /// Only does real work in the BACKGROUND isolate (where PushNotificationService never ran).
   Future<void> ensurePlugin() async {
     if (_ready) return;
     await _plugin.initialize(
@@ -158,10 +147,9 @@ class LumaNotifications {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
   }
 
-  // ─── Login / logout ───
   Future<void> onLogin(String uid) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kUidKey, uid); // lets the background isolate know who you are
+    await prefs.setString(_kUidKey, uid); 
     await FirebaseMessaging.instance.requestPermission(alert: true, badge: true, sound: true);
     await _plugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -182,7 +170,6 @@ class LumaNotifications {
     } catch (_) {}
   }
 
-  /// Call BEFORE signing out (it needs the signed-in user to delete the device doc).
   Future<void> onLogout(String? uid) async {
     try {
       final token = await FirebaseMessaging.instance.getToken();
@@ -200,14 +187,12 @@ class LumaNotifications {
     await prefs.remove(_kUidKey);
   }
 
-  // ─── Show a message notification ───
   Future<void> showFromData(Map<String, dynamic> data) async {
     final chatId = data['chatId']?.toString() ?? '';
     if (chatId.isEmpty || (data['kind'] ?? 'message') != 'message') return;
-    if (activeChatId == chatId) return; // you're looking at this chat right now
+    if (activeChatId == chatId) return; 
     await ensurePlugin();
 
-    // App icon badge (the server sends the running unread total)
     final badge = int.tryParse(data['badge']?.toString() ?? '');
     if (badge != null) setBadge(badge);
 
@@ -327,9 +312,8 @@ class LumaNotifications {
     await _updateSummary();
   }
 
-  // The "5 new messages from 3 chats" bubble that groups everything (Android).
   Future<void> _updateSummary() async {
-    if (!Platform.isAndroid) return; // iOS groups by threadIdentifier automatically
+    if (!Platform.isAndroid) return; 
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     final chats = prefs.getStringList('notif_chats') ?? <String>[];
@@ -373,7 +357,6 @@ class LumaNotifications {
     );
   }
 
-  // ─── Notification taps and action buttons ───
   Future<void> handleResponse(NotificationResponse r, {required bool background}) async {
     Map<String, dynamic> info = {};
     try {
@@ -392,7 +375,8 @@ class LumaNotifications {
         await clearChat(chatId);
         break;
       default:
-        if (!background) openFromData(info); // plain tap
+        // ✅ FIX: Even if it's from the background, process the tap so the chat opens
+        openFromData(info); 
     }
   }
 
@@ -419,6 +403,7 @@ class LumaNotifications {
         'is_read': false,
         'read_by': [uid],
         'delivered_to': [uid],
+        'sent_to_fcm': true, // Don't send a notification for quick replies
       });
       await db.collection('chats').doc(chatId).update({
         'last_message': text,
@@ -427,7 +412,6 @@ class LumaNotifications {
       });
       await _markRead(chatId, info);
 
-      // Show your reply inside the same notification (like Telegram), quietly.
       final hist = _readHist(prefs, chatId);
       hist.add({'t': text, 'name': 'You', 'uid': uid, 'ts': DateTime.now().millisecondsSinceEpoch, 'me': true});
       await _post(prefs, chatId, info, hist, quiet: true);
@@ -452,7 +436,6 @@ class LumaNotifications {
       final uid = prefs.getString(_kUidKey);
       if (uid == null) return;
       if (info['isChannel'] == true || info['isChannel']?.toString() == 'true') {
-        // Channels keep their read pointer on the device
         await prefs.setInt('chlr_$chatId', DateTime.now().millisecondsSinceEpoch);
         return;
       }
@@ -475,7 +458,6 @@ class LumaNotifications {
     } catch (_) {}
   }
 
-  /// Call when the user opens a chat so its notification disappears.
   Future<void> clearChat(String chatId) async {
     await ensurePlugin();
     await _plugin.cancel(_idFor(chatId));
@@ -489,14 +471,13 @@ class LumaNotifications {
     await _updateSummary();
   }
 
-  /// Called by AuthRouter once the splash is gone and the user is signed in.
-  /// Opens a chat if the app was launched (or a tap arrived early) from a notification.
   Future<void> handleInitialLaunch() async {
     _launchReady = true;
     final p = _pending;
     if (p != null) {
       _pending = null;
-      onOpenChat?.call(p);
+      // ✅ FIX: Call openFromData instead of onOpenChat directly so it handles null safety
+      openFromData(p); 
       return;
     }
     final m = await FirebaseMessaging.instance.getInitialMessage();
@@ -513,10 +494,15 @@ class LumaNotifications {
     }
   }
 
-  /// Opens the chat for a tapped notification (queues it until the app is ready).
   void openFromData(Map<String, dynamic> data) {
+    // ✅ DEBUG: Keep this so you can see if the chatId arrives
+    debugPrint('openFromData called with: $data');
+    
     final chatId = data['chatId']?.toString();
-    if (chatId == null || chatId.isEmpty) return;
+    if (chatId == null || chatId.isEmpty) {
+      debugPrint('openFromData ERROR: chatId is missing!');
+      return;
+    }
     clearChat(chatId);
     final cb = onOpenChat;
     if (cb == null || !_launchReady) {
@@ -526,18 +512,10 @@ class LumaNotifications {
     cb(Map<String, dynamic>.from(data));
   }
 
-  // ─── App icon badge ───
-  // REMOVED: app_badge_plus dependency. No-op stub keeps all call sites
-  // (onLogout, showFromData, resetBadge) working without changes.
-  // To re-enable launcher badges later, restore the app_badge_plus import
-  // and the AppBadgePlus.isSupported()/updateBadge() calls, or use a
-  // maintained alternative.
   Future<void> setBadge(int count) async {
-    // Badge support removed — using FCM/notification-count badges instead.
     return;
   }
 
-  /// Call when the app opens or comes back to the foreground.
   Future<void> resetBadge() async {
     await setBadge(0);
     try {
@@ -550,7 +528,6 @@ class LumaNotifications {
     } catch (_) {}
   }
 
-  /// Clears the unread badge of a chat on the server (called when you leave a chat).
   Future<void> markChatSeen(String chatId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -559,12 +536,11 @@ class LumaNotifications {
       await FirebaseFirestore.instance
           .collection('chats')
           .doc(chatId)
-          .update(<String, dynamic>{FieldPath(['unread_counts', uid]).toString(): 0});
+          .update(<String, dynamic>{'unread_counts.$uid': 0});
     } catch (_) {}
   }
 
-  // ─── Helpers ───
-  int _idFor(String chatId) => (chatId.hashCode & 0x7fffffff) + 1; // never 0 (0 = summary)
+  int _idFor(String chatId) => (chatId.hashCode & 0x7fffffff) + 1; 
 
   List<Map<String, dynamic>> _readHist(SharedPreferences prefs, String chatId) {
     try {
