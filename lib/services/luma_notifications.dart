@@ -375,7 +375,6 @@ class LumaNotifications {
         await clearChat(chatId);
         break;
       default:
-        // ✅ FIX: Even if it's from the background, process the tap so the chat opens
         openFromData(info); 
     }
   }
@@ -403,7 +402,7 @@ class LumaNotifications {
         'is_read': false,
         'read_by': [uid],
         'delivered_to': [uid],
-        'sent_to_fcm': true, // Don't send a notification for quick replies
+        'sent_to_fcm': true,
       });
       await db.collection('chats').doc(chatId).update({
         'last_message': text,
@@ -476,7 +475,6 @@ class LumaNotifications {
     final p = _pending;
     if (p != null) {
       _pending = null;
-      // ✅ FIX: Call openFromData instead of onOpenChat directly so it handles null safety
       openFromData(p); 
       return;
     }
@@ -495,13 +493,9 @@ class LumaNotifications {
   }
 
   void openFromData(Map<String, dynamic> data) {
-    // ✅ DEBUG: Keep this so you can see if the chatId arrives
-    debugPrint('openFromData called with: $data');
-    
     final chatId = data['chatId']?.toString();
     if (chatId == null || chatId.isEmpty) {
-      debugPrint('openFromData ERROR: chatId is missing!');
-      return;
+      return; // Safely exit if chatId is missing
     }
     clearChat(chatId);
     final cb = onOpenChat;
