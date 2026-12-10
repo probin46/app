@@ -13,98 +13,109 @@ const messaging = admin.messaging();
 async function checkAndSend() {
   console.log("Checking for new messages...");
   
-  // Find messages that haven't been processed yet
-  const snap = await db.collectionGroup('messages')
-    .where('sent_to_fcm', '==', false)
-    .limit(20) // Process 20 at a time
-    .get();
-
-  if (snap.empty) {
-    console.log("No new messages to process.");
+  // 1. Get all chats
+  const chatsSnap = await db.collection('chats').get();
+  
+  if (chatsSnap.empty) {
+    console.log("No chats found.");
     return;
   }
 
-  for (const doc of snap.docs) {
-    const message = doc.data();
-    const chatId = doc.ref.parent.parent.id;
-    const senderId = message.sender_id;
+  let sentCount = 0;
 
-    if (!senderId) {
-      await doc.ref.update({ sent_to_fcm: true });
-      continue; 
-    }
+  for (const chatDoc of chatsSnap.docs) {
+    const chatId = chatDoc.id;
+    
+    // 2. Look for unsent messages in this specific chat
+    const messagesSnap = await chatDoc.ref.collection('messages')
+      .where('sent_to_fcm', '==', false)
+      .limit(10)
+      .get();
 
-    try {
-      // 1. Get Chat Info
-      const chatDoc = await db.collection('chats').doc(chatId).get();
-      if (!chatDoc.exists) continue;
-      
-      const chatData = chatDoc.data();
-      const recipients = (chatData.participants || []).filter(id => id !== senderId);
-      if (recipients.length === 0) continue;
+    if (messagesSnap.empty) continue;
 
-      // 2. Get Sender Info
-      const senderDoc = await db.collection('users').doc(senderId).get();
-      const senderData = senderDoc.data() || {};
-      const senderName = senderData.username || senderData.display_name || 'Someone';
-      const senderAvatar = senderData.avatar_url || '';
+    for (const doc of messagesSnap.docs) {
+      const message = doc.data();
+      const senderId = message.sender_id;
 
-      const isGroup = chatData.type === 'group';
-      const isChannel = chatData.type === 'channel';
-      const chatName = chatData.name || 'Luma Chat';
-      
-      const title = (isGroup || isChannel) ? chatName : senderName;
-      const body = message.text || 'Sent a message';
-      const tokens = [];
+      if (!senderId) {
+        await doc.ref.update({ sent_to_fcm: true });
+        continue; 
+      }
 
-      // 3. Get Receiver Tokens
-      for (const uid of recipients) {
-        const userDoc = await db.collection('users').doc(uid).get();
-        if (!userDoc.exists) continue;
+      try {
+        const chatData = chatDoc.data();
+        const recipients = (chatData.participants || []).filter(id => id !== senderId);
+        if (recipients.length === 0) continue;
+
+        const senderDoc = await db.collection('users').doc(senderId).get();
+        const senderData = senderDoc.data() || {};
+        const senderName = senderData.username || senderData.display_name || 'Someone';
+        const senderAvatar = senderData.avatar_url || '';
+
+        const isGroup = chatData.type === 'group';
+        const isChannel = chatData.type === 'channel';
+        const chatName = chatData.name || 'Luma Chat';
         
-        const mutedChats = userDoc.data().muted_for || [];
-        if (mutedChats.includes(chatId)) continue;
+        const title = (isGroup || isChannel) ? chatName : senderName;
+        const body = message.text || 'Sent a message';
+        const tokens = [];
 
-        const devices = await db.collection('users').doc(uid).collection('devices').get();
-        devices.forEach(d => {
-          const t = d.data().token;
-          if (t) tokens.push(t);
-        });
-      }
+        // Get tokens for all recipients
+        for (const uid of recipients) {
+          const userDoc = await db.collection('users').doc(uid).get();
+          if (!userDoc.exists) continue;
+          
+          const mutedChats = userDoc.data().muted_for || [];
+          if (mutedChats.includes(chatId)) continue;
 
-      // 4. Send Notification
-      if (tokens.length > 0) {
-        await messaging.sendEachForMulticast({
-          tokens: tokens,
-          notification: { title, body },
-          data: {
-            kind: 'message',
-            chatId: chatId,
-            senderId: senderId,
-            senderName: senderName,
-            senderAvatar: senderAvatar,
-            chatTitle: chatName,
-            isGroup: isGroup ? 'true' : 'false',
-            isChannel: isChannel ? 'true' : 'false',
-            body: body,
-          },
-          android: { 
-            priority: 'high',
-            notification: {
-              channelId: 'luma_messages',
-              sound: 'default',
+          const devices = await db.collection('users').doc(uid).collection('devices').get();
+          devices.forEach(d => {
+            const t = d.data().token;
+            if (t) tokens.push(t);
+          });
+        }
+
+        if (tokens.length > 0) {
+          await messaging.sendEachForMulticast({
+            tokens: tokens,
+            notification: { title, body },
+            data: {
+              kind: 'message',
+              chatId: chatId,
+              senderId: senderId,
+              senderName: senderName,
+              senderAvatar: senderAvatar,
+              chatTitle: chatName,
+              isGroup: isGroup ? 'true' : 'false',
+              isChannel: isChannel ? 'true' : 'false',
+              body: body,
+            },
+            android: { 
+              priority: 'high',
+              notification: {
+                channelId: 'luma_messages', // Matches your Flutter code
+                sound: 'default',
+              }
             }
-          }
-        });
-        console.log(`Sent to ${tokens.length} devices for chat ${chatId}`);
+          });
+          console.log(`Sent notification to ${tokens.length} devices for chat ${chatId}`);
+          sentCount++;
+        }
+
+        // Mark as processed so we don't send it again
+        await doc.ref.update({ sent_to_fcm: true });
+
+      } catch (e) {
+        console.error(`Error processing message ${doc.id}:`, e);
       }
-
-      // 5. Mark as processed
-      await doc.ref.update({ sent_to_fcm: true });
-
-    } catch (e) {
-      console.error(`Error processing message ${doc.id}:`, e);
     }
+  }
+  
+  if (sentCount === 0) {
+    console.log("No new messages to notify.");
+  } else {
+    console.log(`Finished. Processed ${sentCount} messages.`);
   }
 }
 
