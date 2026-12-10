@@ -134,13 +134,14 @@ class PushNotificationService {
       return;
     }
 
-    await _firestore.collection('users').doc(userId).set({
-      'fcmToken': token,
+    // ✅ FIX: Save to the 'devices' subcollection so GitHub can find it
+    await _firestore.collection('users').doc(userId).collection('devices').doc(token).set({
+      'token': token,
       'platform': 'android',
-      'tokenUpdatedAt': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
-    print('FCM token saved for user: $userId');
+    print('FCM token saved to devices subcollection for user: $userId');
   }
 
   void _handleForegroundMessage(RemoteMessage message) {
@@ -183,6 +184,9 @@ class PushNotificationService {
     final data = message.data;
     final type = data['type'] as String?;
 
+    // ✅ DEBUG: See exactly what Firebase gives us on tap
+    print('Notification Tapped! Data: $data'); 
+
     if (type == 'call') return;
 
     if (data['kind'] == 'message') {
@@ -216,8 +220,8 @@ class PushNotificationService {
     String? payload,
   }) async {
     const androidDetails = AndroidNotificationDetails(
-      'aura_chat_channel',
-      'AURA Chat Messages',
+      'luma_messages',
+      'Luma Chat Messages',
       channelDescription: 'Chat message notifications',
       importance: Importance.high,
       priority: Priority.high,
