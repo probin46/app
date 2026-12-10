@@ -25,6 +25,7 @@ class StatusService {
   static const String _statuses = 'statuses';
   static const Duration _lifetime = Duration(hours: 24);
 
+  // Copy these from cloudinary_service.dart. The preset must be UNSIGNED.
   static const String _cloudName = 'cgh0kgpb';
   static const String _uploadPreset = 'lumachat';
 
@@ -142,48 +143,41 @@ class StatusService {
         myContactIds.add(cid);
       }
       // Also add the document ID just in case it was saved as the UID
-      myContactIds.add(doc.id);
-    }
-
-    // 2. Fetch ALL recent statuses (like MainAppScreen does for the rings)
-    final cutoff = Timestamp.fromDate(DateTime.now().subtract(const Duration(hours: 25)));
-    final now = Timestamp.fromDate(DateTime.now());
-    
-    final snap = await _db
-        .collection(_statuses)
-        .where('expires_at', isGreaterThan: now)
-        .limit(300) // Fetch a broad list to ensure we don't miss anyone
-        .get();
-
-    final raw = <Map<String, dynamic>>[];
-    for (final doc in snap.docs) {
-      final data = doc.data();
-      final sUid = (data['user_id'] ?? data['uid'] ?? data['owner_id'] ?? data['author_id'] ?? data['sender_id'])?.toString() ?? '';
-      
-      if (sUid.isEmpty) continue;
-      
-      // 3. Filter: Show if it's mine, OR if the poster is in my contacts
-      if (sUid == userId || myContactIds.contains(sUid)) {
-        raw.add(<String, dynamic>{'id': doc.id, ...data, 'user_id': sUid});
+      if (doc.id.length > 20) {
+        myContactIds.add(doc.id);
       }
     }
 
+    if (myContactIds.isEmpty) return [];
+
+    final now = Timestamp.fromDate(DateTime.now());
+    final raw = <Map<String, dynamic>>[];
+
+    // 2. Fetch statuses in batches of 10 (Firestore whereIn limit)
+    final idsList = myContactIds.toList();
+    for (var i = 0; i < idsList.length; i += 10) {
+      final batch = idsList.sublist(i, i + 10 > idsList.length ? idsList.length : i + 10);
+      
+      final snap = await _db
+          .collection(_statuses)
+          .where('user_id', whereIn: batch)
+          .where('expires_at', isGreaterThan: now)
+          .get();
+
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        // Ensure we use the actual user ID
+        final sUid = (data['user_id'] ?? data['uid'] ?? data['owner_id'] ?? data['author_id'] ?? data['sender_id'])?.toString() ?? '';
+        
+        if (sUid.isNotEmpty) {
+          raw.add(<String, dynamic>{'id': doc.id, ...data, 'user_id': sUid});
+        }
+      }
+    }
+
+    // 3. Filter out hidden statuses and attach user profiles
     final visible = raw.where((s) => _canView(s, userId)).toList();
     return _attachOwners(visible, userId);
-  }
-
-  static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
-    final now = Timestamp.fromDate(DateTime.now());
-    final snap = await _db
-        .collection(_statuses)
-        .where('user_id', isEqualTo: userId)
-        .where('expires_at', isGreaterThan: now)
-        .get();
-    final list = snap.docs
-        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
-        .toList();
-    list.sort(_newestFirst);
-    return list;
   }
 
   // NEW: Fetch contacts for the Privacy Sheet
@@ -208,6 +202,20 @@ class StatusService {
     return contacts;
   }
 
+  static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
+    final now = Timestamp.fromDate(DateTime.now());
+    final snap = await _db
+        .collection(_statuses)
+        .where('user_id', isEqualTo: userId)
+        .where('expires_at', isGreaterThan: now)
+        .get();
+    final list = snap.docs
+        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+        .toList();
+    list.sort(_newestFirst);
+    return list;
+  }
+
   static bool _canView(Map<String, dynamic> s, String viewerId) {
     final ids = List<String>.from(s['audience_ids'] ?? const []);
     switch (s['audience']) {
@@ -225,7 +233,7 @@ class StatusService {
     final ownerIds = list.map((s) => s['user_id'] as String).toSet().toList();
     final owners = <String, Map<String, dynamic>>{};
     for (var i = 0; i < ownerIds.length; i += 10) {
-      final batch = ownerIds.sublist(i, _end(i, ownerIds.length));
+      final batch = ownerIds.sublist(i, math.min(i + 10, ownerIds.length));
       final snap = await _db
           .collection('users')
           .where(FieldPath.documentId, whereIn: batch)
@@ -261,8 +269,6 @@ class StatusService {
         : DateTime.now();
     return bt.compareTo(at);
   }
-
-  static int _end(int start, int length) => math.min(start + 10, length);
 
   // ── Views, likes, replies ─────────────────────────────────────────────────
 
@@ -311,7 +317,7 @@ class StatusService {
     final ids = snap.docs.map((d) => d.id).toList();
     final users = <String, Map<String, dynamic>>{};
     for (var i = 0; i < ids.length; i += 10) {
-      final batch = ids.sublist(i, _end(i, ids.length));
+      final batch = ids.sublist(i, math.min(i + 10, ids.length));
       final u = await _db
           .collection('users')
           .where(FieldPath.documentId, whereIn: batch)
