@@ -69,6 +69,7 @@ async function checkAndSend() {
           const mutedChats = userDoc.data().muted_for || [];
           if (mutedChats.includes(chatId)) continue;
 
+          // Look in the 'devices' subcollection
           const devices = await db.collection('users').doc(uid).collection('devices').get();
           devices.forEach(d => {
             const t = d.data().token;
@@ -81,15 +82,16 @@ async function checkAndSend() {
             tokens: tokens,
             notification: { title, body },
             data: {
+              // ALL DATA MUST BE STRINGS for FCM to pass it correctly
               kind: 'message',
-              chatId: chatId,
-              senderId: senderId,
-              senderName: senderName,
-              senderAvatar: senderAvatar,
-              chatTitle: chatName,
+              chatId: chatId.toString(),
+              senderId: senderId.toString(),
+              senderName: senderName.toString(),
+              senderAvatar: (senderAvatar || '').toString(),
+              chatTitle: chatName.toString(),
               isGroup: isGroup ? 'true' : 'false',
               isChannel: isChannel ? 'true' : 'false',
-              body: body,
+              body: (body || '').toString(),
             },
             android: { 
               priority: 'high',
