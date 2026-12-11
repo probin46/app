@@ -37,6 +37,8 @@ import 'group_chat_screen.dart' show GroupChatScreen;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import 'chat_extras.dart';
+import 'rich_composer.dart';
+import 'sticker_kit.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -277,7 +279,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // Controllers
-  final _messageController = TextEditingController();
+  final _messageController = FormattedInputController();
   final _messageFocus = FocusNode();
   final _scrollController = ScrollController();
   final _picker = ImagePicker();
@@ -1268,8 +1270,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _sendSticker(String url) async {
-    final id = await _postMessage({'type': 'sticker', 'media_type': 'sticker', 'media_url': url});
+  Future<void> _sendSticker(String url, [String? packId]) async {
+    final id = await _postMessage({
+      'type': 'sticker',
+      'media_type': 'sticker',
+      'media_url': url,
+      if (packId != null) 'sticker_pack_id': packId,
+    });
     if (id != null && mounted) setState(() => _activePanel = null);
   }
 
@@ -1724,7 +1731,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final p = _existingLocal(url, ext);
       if (p == null) return;
       if (type == 'image') {
-        Navigator.push(context, MaterialPageRoute(builder: (_) => _ImageViewerScreen(imagePath: p)));
+        final isMine = m['sender_id']?.toString() == _currentUserId;
+        final when = DateFormat('d MMM, HH:mm').format(_msgTime(m));
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MediaViewerScreen(
+              paths: [p],
+              title: isMine ? 'You' : _nameOf(m['sender_id']?.toString()),
+              subtitle: when,
+              onEdit: (path) => Navigator.push(context, MaterialPageRoute(fullscreenDialog: true, builder: (_) => PhotoEditorScreen(path: path))),
+              onShare: (path) => OpenFilex.open(path),
+              onSave: (path) async {
+                await PhotoManager.editor.saveImageWithPath(path, title: 'luma_${DateTime.now().millisecondsSinceEpoch}');
+              },
+            ),
+          ),
+        );
       } else {
         Navigator.push(context, MaterialPageRoute(builder: (_) => FullVideoScreen(path: p)));
       }
@@ -2921,9 +2944,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       case 'sticker':
       case 'gif':
         if (url != null) {
-          media.add(ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: CachedNetworkImage(imageUrl: url, width: type == 'sticker' ? 150 : 220, fit: BoxFit.contain),
+          media.add(GestureDetector(
+            onTap: type == 'sticker'
+                ? () => showStickerSheet(
+                      context,
+                      url: url,
+                      packId: m['sticker_pack_id']?.toString(),
+                      uid: _currentUserId ?? '',
+                      onSend: (u, p) => _sendSticker(u, p),
+                    )
+                : null,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedNetworkImage(imageUrl: url, width: type == 'sticker' ? 150 : 220, fit: BoxFit.contain),
+            ),
           ));
         }
         break;
@@ -4314,7 +4348,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       children: [
         if (showBars && _replyingTo != null) _buildReplyBar(theme, isDark),
         if (showBars && _editingId != null) _buildEditBar(theme, isDark),
-        if (showBars && _hasSelection) _buildFormatBar(theme, isDark),
+        
         if (showBars && _autoDeleteSeconds > 0) _buildAutoDeleteBanner(),
         if (_liveUntil != null) _buildLiveBar(theme),
         SafeArea(
@@ -4554,6 +4588,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         child: TextField(
                           controller: _messageController,
                           focusNode: _messageFocus,
+                          contextMenuBuilder: (ctx, state) => LumaSelectionToolbar(
+                            state: state,
+                            onFormat: (o) => _wrapSelection(o),
+                          ),
                           minLines: 1,
                           maxLines: 5,
                           textCapitalization: TextCapitalization.sentences,
@@ -4679,7 +4717,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
     if (_activePanel == 'sticker') {
-      content = _GiphyPanel(key: const ValueKey('giphy_stickers'), isSticker: true, apiKey: _kGiphyApiKey, onSelected: _sendSticker);
+      content = StickerPanel(
+        key: const ValueKey('sticker_panel'),
+        uid: _currentUserId ?? '',
+        ownerName: _myName(),
+        onSend: (u, p) => _sendSticker(u, p),
+        trending: _GiphyPanel(
+          key: const ValueKey('giphy_stickers'),
+          isSticker: true,
+          apiKey: _kGiphyApiKey,
+          onSelected: (u) => _sendSticker(u),
+        ),
+      );
     } else if (_activePanel == 'gif') {
       content = _GiphyPanel(key: const ValueKey('giphy_gifs'), isSticker: false, apiKey: _kGiphyApiKey, onSelected: _sendGif);
     } else {
