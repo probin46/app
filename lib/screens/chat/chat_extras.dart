@@ -672,6 +672,9 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   final List<String> _ops = [];
   Color _color = const Color(0xFFFF3B30);
   double _width = 6;
+  bool _enhance = false;
+  static const List<double> _enhanceM = [1.2,0,0,0,-25.5, 0,1.2,0,0,-25.5, 0,0,1.2,0,-25.5, 0,0,0,1,0];
+  static const List<double> _idM = [1,0,0,0,0, 0,1,0,0,0, 0,0,1,0,0, 0,0,0,1,0];
 
   @override
   void initState() {
@@ -778,7 +781,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     });
   }
 
-  bool get _edited => _strokes.isNotEmpty || _texts.isNotEmpty || _turns % 4 != 0 || _ratio != null || !_tc.value.isIdentity();
+  bool get _edited => _strokes.isNotEmpty || _texts.isNotEmpty || _turns % 4 != 0 || _ratio != null || _enhance || !_tc.value.isIdentity();
 
   Future<void> _done() async {
     if (!_edited) {
@@ -822,7 +825,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                 maxScale: 6,
                 panEnabled: _mode == _EdMode.crop,
                 scaleEnabled: _mode == _EdMode.crop,
-                child: RotatedBox(quarterTurns: _turns, child: Image.file(File(widget.path), fit: BoxFit.cover)),
+                child: ColorFiltered(
+                  colorFilter: ColorFilter.matrix(_enhance ? _enhanceM : _idM),
+                  child: RotatedBox(quarterTurns: _turns, child: Image.file(File(widget.path), fit: BoxFit.cover)),
+                ),
               ),
               Positioned.fill(
                 child: IgnorePointer(
@@ -881,12 +887,38 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     ]);
   }
 
+  Future<void> _pickSticker() async {
+    const stickers = ['😀','😂','😍','🥰','😎','🤩','😭','😡','👍','👎','👏','🙏','🔥','❤️','💯','✨','🎉','🎂','🌟','💀','🤡','👑','🚀','🌈','🍀','🌹','🐶','🐱','🦄','🍕','☕','⚽','🏆','💎','📸','🎵','💬','❓','❗','✅','❌'];
+    final e = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1E),
+      builder: (ctx) => SafeArea(
+        child: GridView.count(
+          crossAxisCount: 7,
+          padding: const EdgeInsets.all(12),
+          children: [
+            for (final x in stickers)
+              GestureDetector(
+                onTap: () => Navigator.pop(ctx, x),
+                child: Center(child: Text(x, style: const TextStyle(fontSize: 34))),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (e == null || !mounted) return;
+    setState(() {
+      _texts.add(_TextItem(e, Colors.white, const Offset(0.35, 0.35)));
+      _ops.add('t');
+    });
+  }
+
   Widget _tool(IconData icon, String label, bool on, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, color: on ? _acc : Colors.white, size: 26),
           const SizedBox(height: 3),
@@ -917,23 +949,24 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Column(children: [
-          Padding(
+          Container(
+            height: 56,
+            color: const Color(0xFF1C1C1E),
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(children: [
               IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
               const Spacer(),
-              IconButton(icon: const Icon(Icons.undo, color: Colors.white), onPressed: _ops.isEmpty ? null : _undo),
-              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Undo',
+                icon: Icon(Icons.undo, color: _ops.isEmpty ? Colors.white30 : Colors.white),
+                onPressed: _ops.isEmpty ? null : _undo,
+              ),
               _saving
-                  ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)))
-                  : GestureDetector(
-                      onTap: _done,
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        decoration: BoxDecoration(color: _acc, borderRadius: BorderRadius.circular(20)),
-                        child: const Text('Done', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                      ),
+                  ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: _acc)))
+                  : IconButton(
+                      tooltip: 'Done',
+                      icon: const Icon(Icons.check, color: _acc, size: 28),
+                      onPressed: _done,
                     ),
             ]),
           ),
@@ -989,12 +1022,15 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                 ),
               ]),
             ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Container(
+            color: const Color(0xFF1C1C1E),
+            padding: const EdgeInsets.only(top: 6, bottom: 12),
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
               _tool(Icons.crop_rounded, 'Crop', _mode == _EdMode.crop, () => setState(() => _mode = _mode == _EdMode.crop ? _EdMode.none : _EdMode.crop)),
               _tool(Icons.brush_rounded, 'Draw', _mode == _EdMode.draw, () => setState(() => _mode = _mode == _EdMode.draw ? _EdMode.none : _EdMode.draw)),
+              _tool(Icons.auto_fix_high, 'Enhance', _enhance, () => setState(() => _enhance = !_enhance)),
               _tool(Icons.text_fields_rounded, 'Text', false, () => _textDialog()),
+              _tool(Icons.emoji_emotions_outlined, 'Stickers', false, _pickSticker),
               _tool(Icons.rotate_90_degrees_ccw_rounded, 'Rotate', false, _rotate),
             ]),
           ),
@@ -1053,4 +1089,151 @@ class _GridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TELEGRAM-STYLE MEDIA VIEWER (dark bar, title + time, forward, ⋮ menu)
+// ═══════════════════════════════════════════════════════════════════════════
+enum _ViewerAction { edit, share, save, delete }
+
+class MediaViewerScreen extends StatefulWidget {
+  final List<String> paths;
+  final int initialIndex;
+  final String title;
+  final String subtitle;
+  final void Function(String path)? onEdit;
+  final void Function(String path)? onShare;
+  final void Function(String path)? onForward;
+  final Future<void> Function(String path)? onSave;
+  final void Function(String path)? onDelete;
+
+  const MediaViewerScreen({
+    super.key,
+    required this.paths,
+    this.initialIndex = 0,
+    required this.title,
+    required this.subtitle,
+    this.onEdit,
+    this.onShare,
+    this.onForward,
+    this.onSave,
+    this.onDelete,
+  });
+
+  @override
+  State<MediaViewerScreen> createState() => _MediaViewerScreenState();
+}
+
+class _MediaViewerScreenState extends State<MediaViewerScreen> {
+  late final PageController _pc = PageController(initialPage: widget.initialIndex);
+  late int _i = widget.initialIndex;
+  bool _chrome = true;
+
+  @override
+  void dispose() {
+    _pc.dispose();
+    super.dispose();
+  }
+
+  void _onMenu(_ViewerAction a) {
+    final path = widget.paths[_i];
+    switch (a) {
+      case _ViewerAction.edit:
+        widget.onEdit?.call(path);
+        break;
+      case _ViewerAction.share:
+        widget.onShare?.call(path);
+        break;
+      case _ViewerAction.save:
+        widget.onSave?.call(path);
+        LumaToast.show(context, 'Saved to gallery', icon: Icons.check_circle_outline);
+        break;
+      case _ViewerAction.delete:
+        widget.onDelete?.call(path);
+        if (widget.paths.length <= 1) Navigator.pop(context);
+        break;
+    }
+  }
+
+  Widget _menuItem(IconData icon, String label, {Color? color}) {
+    return Row(children: [
+      Icon(icon, size: 20, color: color ?? Colors.white),
+      const SizedBox(width: 14),
+      Text(label, style: TextStyle(color: color ?? Colors.white, fontSize: 15)),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.paths.length;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      extendBodyBehindAppBar: true,
+      appBar: _chrome
+          ? AppBar(
+              backgroundColor: const Color(0xB31C1C1E),
+              elevation: 0,
+              titleSpacing: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.white),
+                onPressed: () => Navigator.pop(context),
+              ),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(widget.title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                  Text(
+                    count > 1 ? '${_i + 1} of $count · ${widget.subtitle}' : widget.subtitle,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                  ),
+                ],
+              ),
+              actions: [
+                if (widget.onForward != null)
+                  IconButton(
+                    tooltip: 'Forward',
+                    icon: const Icon(Icons.reply, color: Colors.white),
+                    onPressed: () => widget.onForward!.call(widget.paths[_i]),
+                  ),
+                PopupMenuButton<_ViewerAction>(
+                  color: const Color(0xFF1C1C1E),
+                  icon: const Icon(Icons.more_vert, color: Colors.white),
+                  onSelected: _onMenu,
+                  itemBuilder: (_) => [
+                    if (widget.onEdit != null)
+                      PopupMenuItem(value: _ViewerAction.edit, child: _menuItem(Icons.edit_outlined, 'Edit')),
+                    if (widget.onShare != null)
+                      PopupMenuItem(value: _ViewerAction.share, child: _menuItem(Icons.share_outlined, 'Share')),
+                    if (widget.onSave != null)
+                      PopupMenuItem(value: _ViewerAction.save, child: _menuItem(Icons.download_outlined, 'Save to Gallery')),
+                    if (widget.onDelete != null) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: _ViewerAction.delete,
+                        child: _menuItem(Icons.delete_outline, 'Delete', color: const Color(0xFFFF3B30)),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            )
+          : null,
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _chrome = !_chrome),
+        child: PageView.builder(
+          controller: _pc,
+          itemCount: count,
+          onPageChanged: (i) => setState(() => _i = i),
+          itemBuilder: (_, i) => InteractiveViewer(
+            minScale: 1,
+            maxScale: 5,
+            child: Center(child: Image.file(File(widget.paths[i]), fit: BoxFit.contain)),
+          ),
+        ),
+      ),
+    );
+  }
 }
