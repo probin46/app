@@ -1190,43 +1190,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
-  final me = _currentUserId;
-  if (me == null) return null;
-  if (!system) {
-    final reason = _blockReason();
-    if (reason != null) {
-      _showSnack(reason, icon: Icons.block);
-      return null;
+    final me = _currentUserId;
+    if (me == null) return null;
+    if (!system) {
+      final reason = _blockReason();
+      if (reason != null) {
+        _showSnack(reason, icon: Icons.block);
+        return null;
+      }
     }
-  }
-  if (!await _ensureChatDoc()) return null;
+    if (!await _ensureChatDoc()) return null;
 
-  final msgId = const Uuid().v4();
-  final ad = _autoDeleteSeconds;
-  final payload = <String, dynamic>{
-    'id': msgId,
-    'sender_id': me,
-    'created_at': FieldValue.serverTimestamp(),
-    'is_read': false,
-    'read_by': [me],
-    'delivered_to': [me],
-    if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
-    'sent_to_fcm': system ? true : false,
-    ...data,
-  };
-  
-  // 1. Save message to Firestore
-  _writeMessage(msgId, payload);
-  
-  // 2. Update the chat's last message info
-  _chatRef.update({
-    'last_message': _stripFormatting(_previewOf(payload)),
-    'last_message_at': FieldValue.serverTimestamp(),
-    'last_message_sender_id': me,
-  }).catchError((_) {});
-
-  // 3. 🔔 INSTANT PING (Fetched securely from Firebase)
-  if (!system) {
+    final msgId = const Uuid().v4();
+    final ad = _autoDeleteSeconds;
+    final payload = <String, dynamic>{
+      'id': msgId,
+      'sender_id': me,
+      'created_at': FieldValue.serverTimestamp(),
+      'is_read': false,
+      'read_by': [me],
+      'delivered_to': [me],
+      if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
+      'sent_to_fcm': system ? true : false,
+      ...data,
+    };
+    _writeMessage(msgId, payload);
+    _chatRef.update({
+      'last_message': _stripFormatting(_previewOf(payload)),
+      'last_message_at': FieldValue.serverTimestamp(),
+      'last_message_sender_id': me,
+    }).catchError((_) {});
+    if (!system) {
     try {
       // Fetch the token from Firebase (this is fast and doesn't block the UI)
       final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
@@ -1250,10 +1244,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       debugPrint('GitHub ping exception: $e');
     }
   }
-
-  if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
-  return msgId;
-}
+    if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
+    return msgId;
+  }
 
   Future<void> _sendText() async {
     final text = _messageController.text.trim();
@@ -2924,7 +2917,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
         boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 2, offset: const Offset(0, 1))],
       ),
-      child: inner,
+      child: (noBubble && type == 'sticker')
+          ? Align(
+              alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: inner,
+            )
+          : inner,
     );
 
     final failed = m['_failed'] == true;
@@ -2956,7 +2956,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
 
     return Padding(
-      padding: EdgeInsets.only(bottom: lastInGroup ? 3 : 1),
+      padding: EdgeInsets.only(bottom: lastInGroup ? 6 : 2),
       child: _SwipeToReply(
         enabled: !_multiSelectMode && _hardBlockReason() == null && m['_uploading'] != true && !failed,
         onReply: () => _startReply(m),
@@ -3066,7 +3066,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 150, loops: 5)
+                  ? StickerGif(url: url, size: 120, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
