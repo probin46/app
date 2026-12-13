@@ -40,6 +40,7 @@ import 'chat_extras.dart';
 import 'rich_composer.dart';
 import 'sticker_kit.dart';
 import 'luma_map.dart';
+import 'emoji_effect.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -2873,7 +2874,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
-    final noBubble = const ['image', 'video', 'gif', 'sticker'].contains(type) && m['view_once'] != true;
+    final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
+            (type == 'text' && isSingleEmoji(text))) &&
+        m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
@@ -2922,7 +2925,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
 
     return Padding(
-      padding: EdgeInsets.only(bottom: lastInGroup ? 6 : 2),
+      padding: EdgeInsets.only(bottom: lastInGroup ? 3 : 1),
       child: _SwipeToReply(
         enabled: !_multiSelectMode && _hardBlockReason() == null && m['_uploading'] != true && !failed,
         onReply: () => _startReply(m),
@@ -3058,7 +3061,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final hideText = type == 'location' || type == 'live_location' || type == 'contact';
     final text = (m['text'] ?? '').toString();
-    if (!hideText && text.isNotEmpty) {
+    if (!hideText && text.isNotEmpty && type == 'text' && isSingleEmoji(text)) {
+      out.add(Padding(
+        padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
+        child: EmojiEffect(emoji: text.trim(), size: 60),
+      ));
+    } else if (!hideText && text.isNotEmpty) {
       final tw = _RichMessageText(
         text: text,
         style: TextStyle(color: textColor, fontSize: 15, height: 1.25),
@@ -3092,7 +3100,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final id = m['id'].toString();
     final ar = _aspectOf(m);
     const w = _kMediaW;
-    final h = w / (ar ?? 4 / 3);
+    final pAr = (ar ?? 0.75).clamp(0.55, 0.8).toDouble();
+    final h = w / pAr;
     if (m['_uploading'] == true) return _uploadTile(m, w, h, video);
     if (m['view_once'] == true) return _viewOnceTile(m, isMe, video);
     final ext = video ? 'mp4' : 'jpg';
@@ -3107,16 +3116,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         url: local ?? url,
         isFile: local != null,
         width: w,
-        aspect: ar,
+        aspect: pAr,
         thumb: _videoThumb(url),
       );
     } else {
       final img = local != null
-          ? Image.file(File(local), width: w, height: ar != null ? h : null, fit: BoxFit.cover, cacheWidth: 700)
+          ? Image.file(File(local), width: w, height: h, fit: BoxFit.cover, cacheWidth: 700)
           : CachedNetworkImage(
               imageUrl: url,
               width: w,
-              height: ar != null ? h : null,
+              height: h,
               fit: BoxFit.cover,
               placeholder: (_, __) => Container(
                 width: w,
@@ -3389,6 +3398,71 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _showLocationOptions(double lat, double lng, Object? msgId, bool isLive) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF17212B) : Colors.white;
+
+    Future<void> openExternal(String url) async {
+      Navigator.of(context).pop();
+      try {
+        final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        if (!ok && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No app found to open this')));
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No app found to open this')));
+        }
+      }
+    }
+
+    Widget tile(IconData icon, String label, VoidCallback onTap) => ListTile(
+          leading: Icon(icon, color: _kAccent),
+          title: Text(label),
+          onTap: onTap,
+        );
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => SafeArea(
+        child: Container(
+          margin: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              const Text('Open location with', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              const SizedBox(height: 6),
+              tile(Icons.map_outlined, 'Choose a map app', () => openExternal('geo:$lat,$lng?q=$lat,$lng(Location)')),
+              tile(Icons.navigation_outlined, 'Google Maps', () => openExternal('https://www.google.com/maps/search/?api=1&query=$lat,$lng')),
+              tile(Icons.alt_route, 'Waze', () => openExternal('https://waze.com/ul?ll=$lat,$lng&navigate=yes')),
+              tile(Icons.map, 'Apple Maps', () => openExternal('https://maps.apple.com/?ll=$lat,$lng&q=Location')),
+              tile(Icons.local_taxi_outlined, 'Uber', () => openExternal(
+                  'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[latitude]=$lat&dropoff[longitude]=$lng')),
+              tile(Icons.open_in_new, 'Open in Luma map', () {
+                Navigator.of(sheetCtx).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => _LocationViewerScreen(chatId: _chatId ?? '', msgId: msgId, lat: lat, lng: lng, live: isLive),
+                  ),
+                );
+              }),
+              tile(Icons.copy, 'Copy coordinates', () {
+                Navigator.of(sheetCtx).pop();
+                Clipboard.setData(ClipboardData(text: '$lat, $lng'));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Coordinates copied')));
+              }),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildLocationBubble(Map<String, dynamic> msg) {
     final lat = (msg['latitude'] as num).toDouble();
     final lng = (msg['longitude'] as num).toDouble();
@@ -3399,10 +3473,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final mine = msg['sender_id'] == _currentUserId && msg['id'] == _liveMsgId;
 
     return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => _LocationViewerScreen(chatId: _chatId ?? '', msgId: msg['id'], lat: lat, lng: lng, live: isLive)),
-      ),
+      onTap: () => _showLocationOptions(lat, lng, msg['id'], isLive),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
