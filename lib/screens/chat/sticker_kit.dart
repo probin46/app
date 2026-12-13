@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -12,7 +13,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:http/http.dart' as http;
+import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
@@ -420,13 +422,20 @@ class _StickerSheet extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════
 Future<void> createSticker(BuildContext context, {required String uid, required String ownerName}) async {
   if (uid.isEmpty) return;
-  final x = await ImagePicker().pickMedia();
-  if (x == null || !context.mounted) return;
+  final entity = await showModalBottomSheet<AssetEntity>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => const _StickerGalleryPicker(),
+  );
+  if (entity == null || !context.mounted) return;
+  final file = await entity.file;
+  if (file == null || !context.mounted) return;
   final res = await Navigator.push<StickerEdit>(
     context,
     MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => StickerEditorScreen(file: File(x.path), isVideo: _isVideoPath(x.path)),
+      builder: (_) => StickerEditorScreen(file: file, isVideo: entity.type == AssetType.video),
     ),
   );
   if (res == null || !context.mounted) return;
@@ -748,6 +757,208 @@ class _StickerEditorScreenState extends State<StickerEditorScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STICKER GIF: plays a sticker animation N times, then holds the last frame
+// ═══════════════════════════════════════════════════════════════════════════
+final Map<String, Uint8List> _stickerBytesCache = {};
+
+class StickerGif extends StatefulWidget {
+  final String url;
+  final double size;
+  final int loops;
+  const StickerGif({super.key, required this.url, this.size = 150, this.loops = 5});
+
+  @override
+  State<StickerGif> createState() => _StickerGifState();
+}
+
+class _StickerGifState extends State<StickerGif> {
+  ui.Codec? _codec;
+  ui.Image? _frame;
+  Timer? _timer;
+  int _shown = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      var bytes = _stickerBytesCache[widget.url];
+      if (bytes == null) {
+        final res = await http.get(Uri.parse(widget.url)).timeout(const Duration(seconds: 20));
+        if (res.statusCode != 200) return;
+        bytes = res.bodyBytes;
+        _stickerBytesCache[widget.url] = bytes;
+      }
+      final codec = await ui.instantiateImageCodec(bytes);
+      if (!mounted) {
+        codec.dispose();
+        return;
+      }
+      _codec = codec;
+      _step();
+    } catch (_) {}
+  }
+
+  Future<void> _step() async {
+    final codec = _codec;
+    if (codec == null || !mounted) return;
+    final total = codec.frameCount * widget.loops;
+    final fi = await codec.getNextFrame();
+    if (!mounted) return;
+    _shown++;
+    setState(() => _frame = fi.image);
+    if (_shown >= total) return; // hold the last frame
+    _timer = Timer(
+      fi.duration <= Duration.zero ? const Duration(milliseconds: 80) : fi.duration,
+      _step,
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _codec?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = _frame;
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: f == null
+          ? CachedNetworkImage(imageUrl: widget.url, fit: BoxFit.contain)
+          : RawImage(image: f, fit: BoxFit.contain),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CUSTOM GALLERY PICKER for sticker creation (photos + videos)
+// ═══════════════════════════════════════════════════════════════════════════
+class _StickerGalleryPicker extends StatefulWidget {
+  const _StickerGalleryPicker();
+
+  @override
+  State<_StickerGalleryPicker> createState() => _StickerGalleryPickerState();
+}
+
+class _StickerGalleryPickerState extends State<_StickerGalleryPicker> {
+  final List<AssetEntity> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final ps = await PhotoManager.requestPermissionExtend();
+      if (!ps.hasAccess) throw 'no access';
+      final paths = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
+      if (paths.isNotEmpty) {
+        _items.addAll(await paths.first.getAssetListPaged(page: 0, size: 150));
+      }
+      if (mounted) setState(() => _loading = false);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Allow access to your photos and videos';
+        });
+      }
+    }
+  }
+
+  Widget _thumb(AssetEntity e) {
+    return GestureDetector(
+      onTap: () => Navigator.pop(context, e),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FutureBuilder<Uint8List?>(
+            future: e.thumbnailDataWithSize(const ThumbnailSize(240, 240)),
+            builder: (_, snap) {
+              final d = snap.data;
+              if (d == null) return Container(color: Colors.grey.withOpacity(0.25));
+              return Image.memory(d, fit: BoxFit.cover, gaplessPlayback: true);
+            },
+          ),
+          if (e.type == AssetType.video)
+            Positioned(
+              left: 4,
+              bottom: 4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                child: Text(
+                  '${(e.duration ~/ 60).toString().padLeft(2, '0')}:${(e.duration % 60).toString().padLeft(2, '0')}',
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF17212B) : Colors.white;
+    Widget body;
+    if (_loading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_error != null) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_error!),
+          TextButton(onPressed: () => PhotoManager.openSetting(), child: const Text('Open settings')),
+        ]),
+      );
+    } else if (_items.isEmpty) {
+      body = const Center(child: Text('No photos or videos'));
+    } else {
+      body = GridView.builder(
+        padding: const EdgeInsets.all(2),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 2, mainAxisSpacing: 2),
+        itemCount: _items.length,
+        itemBuilder: (_, i) => _thumb(_items[i]),
+      );
+    }
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.85,
+      decoration: BoxDecoration(color: bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(22))),
+      child: Column(
+        children: [
+          Container(
+            margin: const EdgeInsets.only(top: 10, bottom: 6),
+            height: 4,
+            width: 40,
+            decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2)),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('New sticker: choose a photo or video', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          Expanded(child: body),
+        ],
       ),
     );
   }
