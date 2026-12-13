@@ -1190,39 +1190,64 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
-    final me = _currentUserId;
-    if (me == null) return null;
-    if (!system) {
-      final reason = _blockReason();
-      if (reason != null) {
-        _showSnack(reason, icon: Icons.block);
-        return null;
-      }
+  final me = _currentUserId;
+  if (me == null) return null;
+  if (!system) {
+    final reason = _blockReason();
+    if (reason != null) {
+      _showSnack(reason, icon: Icons.block);
+      return null;
     }
-    if (!await _ensureChatDoc()) return null;
-
-    final msgId = const Uuid().v4();
-    final ad = _autoDeleteSeconds;
-    final payload = <String, dynamic>{
-      'id': msgId,
-      'sender_id': me,
-      'created_at': FieldValue.serverTimestamp(),
-      'is_read': false,
-      'read_by': [me],
-      'delivered_to': [me],
-      if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
-      'sent_to_fcm': system ? true : false,
-      ...data,
-    };
-    _writeMessage(msgId, payload);
-    _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)),
-      'last_message_at': FieldValue.serverTimestamp(),
-      'last_message_sender_id': me,
-    }).catchError((_) {});
-    if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
-    return msgId;
   }
+  if (!await _ensureChatDoc()) return null;
+
+  final msgId = const Uuid().v4();
+  final ad = _autoDeleteSeconds;
+  final payload = <String, dynamic>{
+    'id': msgId,
+    'sender_id': me,
+    'created_at': FieldValue.serverTimestamp(),
+    'is_read': false,
+    'read_by': [me],
+    'delivered_to': [me],
+    if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
+    'sent_to_fcm': system ? true : false,
+    ...data,
+  };
+  
+  // 1. Save to Firestore
+  _writeMessage(msgId, payload);
+  
+  // 2. Update chat preview
+  _chatRef.update({
+    'last_message': _stripFormatting(_previewOf(payload)),
+    'last_message_at': FieldValue.serverTimestamp(),
+    'last_message_sender_id': me,
+  }).catchError((_) {});
+
+  // 3. 🔔 INSTANT PING: Trigger GitHub Action
+  if (!system) {
+    try {
+      http.post(
+        Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
+        headers: {
+          'Authorization': 'Bearer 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', // 🔴 PASTE YOUR TOKEN HERE
+          'Accept': 'application/vnd.github.v3+json',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
+      ).catchError((e) {
+        debugPrint('GitHub ping failed: $e');
+        return http.Response('', 500);
+      });
+    } catch (e) {
+      debugPrint('GitHub ping exception: $e');
+    }
+  }
+
+  if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
+  return msgId;
+}
 
   Future<void> _sendText() async {
     final text = _messageController.text.trim();
@@ -3398,7 +3423,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _showLocationOptions(double lat, double lng, Object? msgId, bool isLive) {
+  void _showLocationOptions(double lat, double lng, String msgId, bool isLive) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
 
@@ -3473,7 +3498,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final mine = msg['sender_id'] == _currentUserId && msg['id'] == _liveMsgId;
 
     return GestureDetector(
-      onTap: () => _showLocationOptions(lat, lng, msg['id'], isLive),
+      onTap: () => _showLocationOptions(lat, lng, msg['id'].toString(), isLive),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
