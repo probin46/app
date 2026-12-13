@@ -1215,31 +1215,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     ...data,
   };
   
-  // 1. Save to Firestore
+  // 1. Save message to Firestore
   _writeMessage(msgId, payload);
   
-  // 2. Update chat preview
+  // 2. Update the chat's last message info
   _chatRef.update({
     'last_message': _stripFormatting(_previewOf(payload)),
     'last_message_at': FieldValue.serverTimestamp(),
     'last_message_sender_id': me,
   }).catchError((_) {});
 
-  // 3. 🔔 INSTANT PING: Trigger GitHub Action
+  // 3. 🔔 INSTANT PING (Fetched securely from Firebase)
   if (!system) {
     try {
-      http.post(
-        Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
-        headers: {
-          'Authorization': 'Bearer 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', // 🔴 PASTE YOUR TOKEN HERE
-          'Accept': 'application/vnd.github.v3+json',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
-      ).catchError((e) {
-        debugPrint('GitHub ping failed: $e');
-        return http.Response('', 500);
-      });
+      // Fetch the token from Firebase (this is fast and doesn't block the UI)
+      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
+      final token = doc.data()?['github_token'];
+
+      if (token != null) {
+        http.post(
+          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/vnd.github.v3+json',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
+        ).catchError((e) {
+          debugPrint('GitHub ping failed: $e');
+          return http.Response('', 500);
+        });
+      }
     } catch (e) {
       debugPrint('GitHub ping exception: $e');
     }
