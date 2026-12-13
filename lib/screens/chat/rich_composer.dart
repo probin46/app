@@ -1,9 +1,6 @@
 // ignore_for_file: deprecated_member_use
 // rich_composer.dart — put next to chat_screen.dart
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 /// Message box controller: formatting markers are hidden and the text is styled
 /// the way it will look once sent. The raw text (with markers) is what gets sent.
@@ -60,7 +57,11 @@ class FormattedInputController extends TextEditingController {
   }
 }
 
-/// Our own selection menu, replacing the phone's native Cut/Copy/Paste bar.
+/// Selection menu for the message box.
+///
+/// Uses Flutter's own selection toolbar (the same one every text field uses), so it
+/// positions itself correctly and never covers the screen. The formatting buttons
+/// are added in front of the normal Copy / Cut / Paste / Select all buttons.
 class LumaSelectionToolbar extends StatelessWidget {
   final EditableTextState state;
   final void Function(String open) onFormat;
@@ -68,111 +69,24 @@ class LumaSelectionToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final anchors = state.contextMenuAnchors;
-    final above = anchors.primaryAnchor;
-    final below = anchors.secondaryAnchor ?? anchors.primaryAnchor;
-    final maxW = MediaQuery.of(context).size.width - 16;
-
-    void format(String open) {
+    void fmt(String open) {
       state.hideToolbar();
       onFormat(open);
     }
 
-    return Positioned.fill(
-      child: CustomSingleChildLayout(
-        delegate: _ToolbarLayout(above, below),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxW),
-          child: Material(
-            color: const Color(0xFF2B2B2E),
-            elevation: 6,
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                children: [
-                  _btn('B', () => format('**'), weight: FontWeight.w900),
-                  _btn('I', () => format('__'), italic: true),
-                  _btn('U', () => format('++'), underline: true),
-                  _btn('S', () => format('~~'), strike: true),
-                  _btn('Mono', () => format('`'), mono: true),
-                  _btn('Spoiler', () => format('||')),
-                  _btn('Copy', () {
-                    state.copySelection(SelectionChangedCause.toolbar);
-                    state.hideToolbar();
-                  }),
-                  _btn('Cut', () {
-                    state.cutSelection(SelectionChangedCause.toolbar);
-                    state.hideToolbar();
-                  }),
-                  _btn('Paste', () {
-                    state.pasteText(SelectionChangedCause.toolbar);
-                    state.hideToolbar();
-                  }),
-                  _btn('Select all', () => state.selectAll(SelectionChangedCause.toolbar)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    final items = <ContextMenuButtonItem>[
+      ContextMenuButtonItem(label: 'Bold', onPressed: () => fmt('**')),
+      ContextMenuButtonItem(label: 'Italic', onPressed: () => fmt('__')),
+      ContextMenuButtonItem(label: 'Underline', onPressed: () => fmt('++')),
+      ContextMenuButtonItem(label: 'Strike', onPressed: () => fmt('~~')),
+      ContextMenuButtonItem(label: 'Mono', onPressed: () => fmt('`')),
+      ContextMenuButtonItem(label: 'Spoiler', onPressed: () => fmt('||')),
+      ...state.contextMenuButtonItems,
+    ];
+
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors,
+      buttonItems: items,
     );
   }
-
-  Widget _btn(
-    String label,
-    VoidCallback onTap, {
-    FontWeight? weight,
-    bool italic = false,
-    bool underline = false,
-    bool strike = false,
-    bool mono = false,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: weight ?? FontWeight.w500,
-            fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-            fontFamily: mono ? 'monospace' : null,
-            decoration: underline
-                ? TextDecoration.underline
-                : strike
-                    ? TextDecoration.lineThrough
-                    : TextDecoration.none,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Places the toolbar above the selection, or below it if there is no room.
-class _ToolbarLayout extends SingleChildLayoutDelegate {
-  final Offset above;
-  final Offset below;
-  _ToolbarLayout(this.above, this.below);
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints.loose(constraints.biggest);
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    var x = above.dx - childSize.width / 2;
-    x = x.clamp(8.0, math.max(8.0, size.width - childSize.width - 8.0)).toDouble();
-    var y = above.dy - childSize.height - 10;
-    if (y < 8) y = below.dy + 10;
-    y = y.clamp(8.0, math.max(8.0, size.height - childSize.height - 8.0)).toDouble();
-    return Offset(x, y);
-  }
-
-  @override
-  bool shouldRelayout(_ToolbarLayout old) => old.above != above || old.below != below;
 }
