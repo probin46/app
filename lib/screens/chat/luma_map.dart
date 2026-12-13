@@ -1,6 +1,5 @@
 // luma_map.dart — free map view for location bubbles and viewers.
-// OpenStreetMap data with CARTO Voyager styling (clean, Google-like look).
-// No billing and no API key needed.
+// Uses OpenStreetMap standard tiles: no billing, no API key.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -44,8 +43,7 @@ class LumaMap extends StatelessWidget {
           ),
           children: [
             TileLayer(
-              urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-              subdomains: const ['a', 'b', 'c', 'd'],
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               userAgentPackageName: 'com.lumachat.app',
             ),
             if (acc != null && interactive)
@@ -80,7 +78,7 @@ class LumaMap extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
             color: Colors.white.withOpacity(0.7),
             child: const Text(
-              '© OpenStreetMap © CARTO',
+              '© OpenStreetMap contributors',
               style: TextStyle(fontSize: 8, color: Colors.black87),
             ),
           ),
