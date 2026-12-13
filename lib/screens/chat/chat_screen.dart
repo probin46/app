@@ -39,6 +39,7 @@ import '../../services/cloudinary_service.dart';
 import 'chat_extras.dart';
 import 'rich_composer.dart';
 import 'sticker_kit.dart';
+import 'luma_map.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -1901,9 +1902,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// After a delete-for-everyone, the chat list preview must show the newest
+  /// message that is still visible, not the deleted one.
+  Future<void> _refreshLastPreview(String deletedId) async {
+    final cid = _chatId;
+    if (cid == null) return;
+    Map<String, dynamic>? last;
+    for (final m in _visible) {
+      if (m['id'] == deletedId || m['type'] == 'system' || m['deleted_for_everyone'] == true) continue;
+      last = m;
+      break;
+    }
+    try {
+      await _chatRef.update({
+        'last_message': last == null ? '' : _stripFormatting(_previewOf(last)),
+        'last_message_at': last?['created_at'] ?? FieldValue.serverTimestamp(),
+        'last_message_sender_id': last?['sender_id'] ?? _currentUserId,
+      });
+    } catch (_) {}
+  }
+
   Future<void> _deleteForEveryone(String id) async {
     try {
       await _msgDoc(id).update({'deleted_for_everyone': true, 'text': 'Deleted'});
+      _refreshLastPreview(id);
       if (_pins.any((p) => p['message_id'] == id)) await _unpin(id);
       _syncOlder(id);
     } catch (e) {
@@ -2642,10 +2664,60 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _wallpaperRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
+    final url = m['media_url'].toString();
+    final mine = m['sender_id'] == _currentUserId;
+    final text = (m['content'] ?? '').toString();
+    return Center(
+      child: Container(
+        width: 240,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xCC1F2C34) : Colors.white.withOpacity(0.9),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withOpacity(0.75))),
+            const SizedBox(height: 6),
+            GestureDetector(
+              onTap: () => _openFullAvatar(url, 'Wallpaper'),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: CachedNetworkImage(imageUrl: url, height: 120, width: 220, fit: BoxFit.cover),
+              ),
+            ),
+            if (!mine)
+              TextButton.icon(
+                onPressed: () => _setAsMyAvatar(url),
+                icon: const Icon(Icons.account_circle_outlined, size: 18),
+                label: const Text('Set as my profile picture'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setAsMyAvatar(String url) async {
+    final me = _currentUserId;
+    if (me == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(me).set({_kUserAvatarField: url}, SetOptions(merge: true));
+      if (mounted) setState(() => _myData = {...?_myData, _kUserAvatarField: url});
+      _showSnack('Profile picture updated', icon: Icons.check_circle_outline);
+    } catch (e) {
+      _showSnack('Could not update: $e', icon: Icons.error_outline);
+    }
+  }
+
   Widget _systemRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
     final text = (m['content'] ?? m['text'] ?? '').toString();
     final target = m['target_id']?.toString();
     final kind = m['system_kind']?.toString();
+    if (kind == 'wallpaper' && m['media_url'] != null) return _wallpaperRow(m, theme, isDark);
     IconData? icon;
     if (kind == 'pin') icon = Icons.push_pin;
     if (kind == 'auto_delete') icon = Icons.timer_outlined;
@@ -2801,11 +2873,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
+    final noBubble = const ['image', 'video', 'gif', 'sticker'].contains(type) && m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(9, 5, 9, 4),
-      decoration: BoxDecoration(
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(9, 5, 9, 4)),
+      decoration: noBubble
+          ? null
+          : BoxDecoration(
         color: bubbleColor,
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(14),
@@ -2956,7 +3031,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 : null,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: CachedNetworkImage(imageUrl: url, width: type == 'sticker' ? 150 : 220, fit: BoxFit.contain),
+              child: type == 'sticker'
+                  ? StickerGif(url: url, size: 150, loops: 5)
+                  : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
         }
@@ -3334,16 +3411,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: SizedBox(
               width: 220,
               height: 140,
-              child: AbsorbPointer(
-                child: FlutterMap(
-                  key: ValueKey('map_${msg['id']}_${lat}_$lng'),
-                  options: MapOptions(initialCenter: pos, initialZoom: 15, interactionOptions: const InteractionOptions(flags: InteractiveFlag.none)),
-                  children: [
-                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-                    MarkerLayer(markers: [Marker(point: pos, width: 36, height: 36, child: const Icon(Icons.location_on, color: Colors.red, size: 36))]),
-                  ],
-                ),
-              ),
+              child: LumaMap(lat: lat, lng: lng, zoom: 15, interactive: false),
             ),
           ),
           const SizedBox(height: 6),
@@ -3505,7 +3573,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               _showSnack('Copied', icon: Icons.copy);
                             }),
                           if (!viewOnce)
-                            _menuTile(Icons.forward, 'Forward', () {
+                            _menuTile(Icons.redo_rounded, 'Forward', () {
                               close();
                               _forwardMessages([m]);
                             }),
@@ -3732,6 +3800,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // ═══════════════════════════════════════════════════════════════════════
   // PROFILE SHEET / MORE MENU / SEARCH / WALLPAPER / AUTO-DELETE / BLOCK
   // ═══════════════════════════════════════════════════════════════════════
+  void _openFullAvatar(String url, String title) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(title)),
+          body: Center(child: InteractiveViewer(maxScale: 5, child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain))),
+        ),
+      ),
+    );
+  }
+
   void _showUserSheet() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final avatar = _otherAvatar();
@@ -3822,13 +3903,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                     ),
                   ),
                   child: Column(children: [
-                    CircleAvatar(
+                    GestureDetector(
+                      onTap: avatar == null ? null : () => _openFullAvatar(avatar, name),
+                      child: CircleAvatar(
                       radius: 48,
                       backgroundColor: _kAccent.withOpacity(0.2),
                       backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
                       child: avatar == null
                           ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: _kAccent, fontSize: 34, fontWeight: FontWeight.bold))
                           : null,
+                    ),
                     ),
                     const SizedBox(height: 12),
                     GestureDetector(
@@ -4227,6 +4311,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         'media_type': 'system',
         'content': value == null ? '${_myName()} removed the chat wallpaper' : '${_myName()} changed the chat wallpaper',
         'system_kind': 'wallpaper',
+        if (value != null && value.startsWith('http')) 'media_url': value,
       }, system: true);
     } catch (e) {
       _showSnack('Could not save wallpaper: $e', icon: Icons.error_outline);
@@ -4513,7 +4598,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 },
         ),
         IconButton(
-          icon: const Icon(Icons.forward),
+          icon: const Icon(Icons.redo_rounded),
           onPressed: selected.isEmpty ? null : () => _forwardMessages(selected),
         ),
         IconButton(
@@ -6289,24 +6374,7 @@ class _LocationTabState extends State<_LocationTab> {
                           TextButton(onPressed: () async => await Geolocator.openAppSettings(), child: const Text('Open settings')),
                         ]),
                       )
-                    : FlutterMap(
-                        options: MapOptions(initialCenter: LatLng(p!.latitude, p.longitude), initialZoom: 16),
-                        children: [
-                          TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-                          CircleLayer(circles: [
-                            CircleMarker(
-                              point: LatLng(p.latitude, p.longitude),
-                              radius: math.max(p.accuracy, 3),
-                              useRadiusInMeter: true,
-                              color: Colors.blue.withOpacity(0.12),
-                              borderColor: Colors.blue.withOpacity(0.4),
-                              borderStrokeWidth: 1,
-                            ),
-                          ]),
-                          MarkerLayer(markers: [Marker(point: LatLng(p.latitude, p.longitude), width: 40, height: 40, child: const Icon(Icons.location_on, color: Colors.red, size: 40))]),
-                          const SimpleAttributionWidget(source: Text('OpenStreetMap contributors')),
-                        ],
-                      ),
+                    : LumaMap(lat: p!.latitude, lng: p.longitude, zoom: 16, accuracyMeters: p.accuracy, myLocation: true),
           ),
         ),
         Container(
@@ -6367,15 +6435,7 @@ class _LocationViewerScreenState extends State<_LocationViewerScreen> {
               _map.move(pos, 16);
             } catch (_) {}
           });
-          return FlutterMap(
-            mapController: _map,
-            options: MapOptions(initialCenter: pos, initialZoom: 16),
-            children: [
-              TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-              MarkerLayer(markers: [Marker(point: pos, width: 40, height: 40, child: const Icon(Icons.location_on, color: Colors.red, size: 40))]),
-              const SimpleAttributionWidget(source: Text('OpenStreetMap contributors')),
-            ],
-          );
+          return LumaMap(lat: pos.latitude, lng: pos.longitude, zoom: 16);
         },
       ),
     );
