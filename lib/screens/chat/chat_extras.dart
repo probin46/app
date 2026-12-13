@@ -1194,7 +1194,7 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
                 if (widget.onForward != null)
                   IconButton(
                     tooltip: 'Forward',
-                    icon: const Icon(Icons.reply, color: Colors.white),
+                    icon: const Icon(Icons.redo_rounded, color: Colors.white),
                     onPressed: () => widget.onForward!.call(widget.paths[_i]),
                   ),
                 PopupMenuButton<_ViewerAction>(
