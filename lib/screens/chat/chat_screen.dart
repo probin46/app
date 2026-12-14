@@ -1245,6 +1245,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
+    if (!system) {
+    try {
+      // Fetch the token from Firebase (this is fast and doesn't block the UI)
+      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
+      final token = doc.data()?['github_token'];
+
+      if (token != null) {
+        http.post(
+          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/vnd.github.v3+json',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
+        ).catchError((e) {
+          debugPrint('GitHub ping failed: $e');
+          return http.Response('', 500);
+        });
+      }
+    } catch (e) {
+      debugPrint('GitHub ping exception: $e');
+    }
+  }
     if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
     return msgId;
   }
