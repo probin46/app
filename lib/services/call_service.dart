@@ -92,6 +92,39 @@ class CallService {
     );
   }
 
+  // ✅ Screen sharing (Agora pushes the screen as a video track)
+  static Future<void> startScreenShare(RtcEngine engine) async {
+    await engine.startScreenCapture(
+      const ScreenCaptureConfiguration(
+        isCaptureWindow: false,
+        params: ScreenCaptureParameters(
+          captureFrequency: 15,
+          dimensions: VideoDimensions(width: 720, height: 1280),
+        ),
+      ),
+    );
+    await engine.updateChannelMediaOptions(
+      const ChannelMediaOptions(
+        publishScreenCaptureVideo: true,
+        publishCameraTrack: false,
+        publishMicrophoneTrack: true,
+        clientRoleType: ClientRoleType.clientRoleBroadcaster,
+      ),
+    );
+  }
+
+  static Future<void> stopScreenShare(RtcEngine engine, {required bool cameraOn}) async {
+    await engine.stopScreenCapture();
+    await engine.updateChannelMediaOptions(
+      ChannelMediaOptions(
+        publishScreenCaptureVideo: false,
+        publishCameraTrack: cameraOn,
+        publishMicrophoneTrack: true,
+        clientRoleType: ClientRoleType.clientRoleBroadcaster,
+      ),
+    );
+  }
+
   static Future<void> leaveChannel(RtcEngine engine) async {
     await engine.leaveChannel();
     await engine.release();
