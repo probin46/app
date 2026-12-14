@@ -68,6 +68,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
   StreamSubscription? _statusSub;
   Timer? _saveDebounce;
   final ValueNotifier<int> _tick = ValueNotifier<int>(0); // refreshes the archived page too
+  List<Map<String, dynamic>> _rawChats = []; // straight from Firestore (archive flag, unread counters)
+  StreamSubscription? _rawSub;
 
   // Selection mode (long press on a chat)
   final Set<String> _selectedChats = {};
@@ -108,6 +110,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       }
       _listenToMyBlockedUsers();
       _listenToStatuses();
+      _listenToMyChats();
       _loadFolders();
     });
   }
@@ -116,6 +119,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
   void dispose() {
     _blockedSub?.cancel();
     _statusSub?.cancel();
+    _rawSub?.cancel();
     _saveDebounce?.cancel();
     _tick.dispose();
     super.dispose();
@@ -174,7 +178,28 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
   List<Map<String, dynamic>> _allChats() {
     final p = context.read<ChatProvider>();
-    return p.chats.isNotEmpty ? p.chats : _cachedChats;
+    final base = p.chats.isNotEmpty ? p.chats : _cachedChats;
+    if (_rawChats.isEmpty) return base;
+    final rawById = {for (final r in _rawChats) r['id'] as String: r};
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final c in base) {
+      final id = c['id'] as String? ?? '';
+      seen.add(id);
+      final raw = rawById[id];
+      out.add(raw == null
+          ? c
+          : {
+              ...c,
+              'participants': raw['participants'],
+              'participants_data': raw['participants_data'],
+              'unread_counts': raw['unread_counts'],
+            });
+    }
+    for (final r in _rawChats) {
+      if (!seen.contains(r['id'])) out.add(r);
+    }
+    return out;
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -336,6 +361,24 @@ class _MainAppScreenState extends State<MainAppScreen> {
   }
 
   /// Users who posted a status in the last 24 hours get a ring around their picture.
+  /// Listens to the chats you are in. Keeps the archive flag and unread counters
+  /// correct even when the provider leaves some chats out.
+  void _listenToMyChats() {
+    final me = _myUid;
+    if (me.isEmpty) return;
+    _rawSub = FirebaseFirestore.instance
+        .collection('chats')
+        .where('participants', arrayContains: me)
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      setState(() {
+        _rawChats = snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}).toList();
+      });
+      _tick.value++;
+    }, onError: (_) {});
+  }
+
   void _listenToStatuses() {
     try {
       final cutoff = Timestamp.fromDate(DateTime.now().subtract(_kStatusLife));
@@ -451,7 +494,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       }
     }
 
-    if (type == 'channel') return _channelUnread[id] ?? 0;
+    final local = _channelUnread[id] ?? 0;
 
     final fromProvider = (chat['unread_count'] as num?)?.toInt() ?? 0;
     var fromServer = 0;
@@ -460,7 +503,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       final v = counters[_myUid];
       if (v is num) fromServer = v.toInt();
     }
-    return math.max(fromProvider, fromServer);
+    return math.max(local, math.max(fromProvider, fromServer));
   }
 
   Future<void> _refreshChannelUnread(String chatId, int stamp) async {
@@ -1325,17 +1368,17 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
   Widget _unreadBadge(int unread, bool muted) {
     return Container(
-      constraints: const BoxConstraints(minWidth: 22),
-      height: 22,
-      padding: const EdgeInsets.symmetric(horizontal: 7),
+      constraints: const BoxConstraints(minWidth: 20),
+      height: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: muted ? const Color(0xFF8A8A93) : Theme.of(context).colorScheme.primary,
-        borderRadius: BorderRadius.circular(11),
+        color: muted ? const Color(0xFF8696A0) : const Color(0xFF25D366),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
         unread > 999 ? '999+' : '$unread',
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.black),
       ),
     );
   }
@@ -1373,7 +1416,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     }
 
     // Channel unread counts are fetched against this device's read pointer
-    if (isChannel) {
+    {
       final stamp = _lastMs(chat);
       if (_channelUnreadStamp[chatId] != stamp) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _refreshChannelUnread(chatId, stamp));
@@ -1478,7 +1521,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(_formatChatTime(chat['last_message_at']), style: TextStyle(fontSize: 12, color: unread > 0 && !isMuted ? theme.colorScheme.primary : theme.colorScheme.onSurface.withOpacity(0.4))),
+                Text(_formatChatTime(chat['last_message_at']), style: TextStyle(fontSize: 12, color: unread > 0 && !isMuted ? const Color(0xFF25D366) : theme.colorScheme.onSurface.withOpacity(0.4))),
                 if (unread > 0) ...[
                   const SizedBox(height: 4),
                   _unreadBadge(unread, isMuted),
