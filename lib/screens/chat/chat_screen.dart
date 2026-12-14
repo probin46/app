@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:camera/camera.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
@@ -510,9 +511,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _init();
   }
 
+  /// Asks for notification permission, saves this phone's FCM token on the
+  /// user's profile, and keeps it updated when Firebase rotates it.
+  Future<void> _registerPushToken() async {
+    final me = _currentUserId;
+    if (me == null) return;
+    try {
+      final fm = FirebaseMessaging.instance;
+      await fm.requestPermission(alert: true, badge: true, sound: true);
+      final token = await fm.getToken();
+      if (token != null) await _saveFcmToken(me, token);
+      _tokenRefreshSub ??= fm.onTokenRefresh.listen((t) => _saveFcmToken(me, t));
+    } catch (_) {}
+  }
+
+  Future<void> _saveFcmToken(String uid, String token) {
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .set({'fcm_token': token}, SetOptions(merge: true));
+  }
+
+  StreamSubscription<String>? _tokenRefreshSub;
+
   void _init() {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
     _currentUserId = auth.user?.uid ?? auth.mockUserId;
+    _registerPushToken();
     _otherId = widget.otherUserId;
     if (_currentUserId == null) {
       _messagesLoaded = true;
@@ -1190,70 +1215,39 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
-  final me = _currentUserId;
-  if (me == null) return null;
-  if (!system) {
-    final reason = _blockReason();
-    if (reason != null) {
-      _showSnack(reason, icon: Icons.block);
-      return null;
-    }
-  }
-  if (!await _ensureChatDoc()) return null;
-
-  final msgId = const Uuid().v4();
-  final ad = _autoDeleteSeconds;
-  final payload = <String, dynamic>{
-    'id': msgId,
-    'sender_id': me,
-    'created_at': FieldValue.serverTimestamp(),
-    'is_read': false,
-    'read_by': [me],
-    'delivered_to': [me],
-    if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
-    'sent_to_fcm': system ? true : false,
-    ...data,
-  };
-  
-  // 1. Save message to Firestore
-  _writeMessage(msgId, payload);
-  
-  // 2. Update the chat's last message info
-  _chatRef.update({
-    'last_message': _stripFormatting(_previewOf(payload)),
-    'last_message_at': FieldValue.serverTimestamp(),
-    'last_message_sender_id': me,
-  }).catchError((_) {});
-
-  // 3. 🔔 INSTANT PING (Fetched securely from Firebase)
-  if (!system) {
-    try {
-      // Fetch the token from Firebase (this is fast and doesn't block the UI)
-      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
-      final token = doc.data()?['github_token'];
-
-      if (token != null) {
-        http.post(
-          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Accept': 'application/vnd.github.v3+json',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
-        ).catchError((e) {
-          debugPrint('GitHub ping failed: $e');
-          return http.Response('', 500);
-        });
+    final me = _currentUserId;
+    if (me == null) return null;
+    if (!system) {
+      final reason = _blockReason();
+      if (reason != null) {
+        _showSnack(reason, icon: Icons.block);
+        return null;
       }
-    } catch (e) {
-      debugPrint('GitHub ping exception: $e');
     }
-  }
+    if (!await _ensureChatDoc()) return null;
 
-  if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
-  return msgId;
-}
+    final msgId = const Uuid().v4();
+    final ad = _autoDeleteSeconds;
+    final payload = <String, dynamic>{
+      'id': msgId,
+      'sender_id': me,
+      'created_at': FieldValue.serverTimestamp(),
+      'is_read': false,
+      'read_by': [me],
+      'delivered_to': [me],
+      if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
+      'sent_to_fcm': system ? true : false,
+      ...data,
+    };
+    _writeMessage(msgId, payload);
+    _chatRef.update({
+      'last_message': _stripFormatting(_previewOf(payload)),
+      'last_message_at': FieldValue.serverTimestamp(),
+      'last_message_sender_id': me,
+    }).catchError((_) {});
+    if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
+    return msgId;
+  }
 
   Future<void> _sendText() async {
     final text = _messageController.text.trim();
@@ -2929,7 +2923,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
               widthFactor: 1,
               heightFactor: 1,
-              child: inner,
+              child: IntrinsicWidth(child: inner),
             )
           : inner,
     );
