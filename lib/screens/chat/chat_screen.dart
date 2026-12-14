@@ -35,6 +35,7 @@ import 'package:video_player/video_player.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import 'group_chat_screen.dart' show GroupChatScreen;
+import '../calls/call_screen.dart';
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import 'chat_extras.dart';
@@ -591,6 +592,29 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void _startCall({required bool isVideo}) {
+  final other = _otherId;
+  if (other == null || other.isEmpty) {
+    _showSnack('No user selected to call');
+    return;
+  }
+  if (_iBlockedOther || _blockedByOther) {
+    _showSnack('Cannot call this user');
+    return;
+  }
+
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => CallScreen.outgoing(
+        targetUserId: other,
+        targetUserName: _otherName(),
+        targetUserAvatar: _otherAvatar(),
+        isVideoCall: isVideo,
+      ),
+    ),
+  );
+}
   void _onTick() {
     if (!mounted) return;
     var changed = false;
@@ -2386,85 +2410,90 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildHeader(ThemeData theme, bool isDark) {
-    final avatar = _otherAvatar();
-    final name = _otherName();
-    final status = _statusText();
-    final typing = _isOtherTyping();
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-        child: Row(
-          children: [
-            _headerCircle(icon: _multiSelectMode ? Icons.close : Icons.arrow_back, onTap: _onBackPressed),
-            const SizedBox(width: 8),
-            Expanded(
-              child: GestureDetector(
-                onTap: _showUserSheet,
-                child: Container(
-                  height: 46,
-                  padding: const EdgeInsets.fromLTRB(4, 0, 12, 0),
-                  decoration: _headerDecoration(isDark, radius: 26),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 19,
-                        backgroundColor: _kAccent.withOpacity(0.15),
-                        backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
-                        child: avatar == null
-                            ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                style: const TextStyle(color: _kAccent, fontWeight: FontWeight.bold))
-                            : null,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Row(children: [
-                              Flexible(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              if (_muted)
-                                Padding(
-                                  padding: const EdgeInsets.only(left: 4),
-                                  child: Icon(Icons.volume_off, size: 14, color: theme.colorScheme.onSurface.withOpacity(0.45)),
-                                ),
-                            ]),
-                            if (status.isNotEmpty)
-                              Text(
-                                status,
+  final avatar = _otherAvatar();
+  final name = _otherName();
+  final status = _statusText();
+  final typing = _isOtherTyping();
+  return SafeArea(
+    bottom: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      child: Row(
+        children: [
+          _headerCircle(icon: _multiSelectMode ? Icons.close : Icons.arrow_back, onTap: _onBackPressed),
+          const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              onTap: _showUserSheet,
+              child: Container(
+                height: 46,
+                padding: const EdgeInsets.fromLTRB(4, 0, 12, 0),
+                decoration: _headerDecoration(isDark, radius: 26),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 19,
+                      backgroundColor: _kAccent.withOpacity(0.15),
+                      backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
+                      child: avatar == null
+                          ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?',
+                              style: const TextStyle(color: _kAccent, fontWeight: FontWeight.bold))
+                          : null,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Row(children: [
+                            Flexible(
+                              child: Text(
+                                name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: (typing || status == 'online') ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55),
-                                  fontSize: 12,
-                                ),
+                                style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15, fontWeight: FontWeight.w700),
                               ),
-                          ],
-                        ),
+                            ),
+                            if (_muted)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Icon(Icons.volume_off, size: 14, color: theme.colorScheme.onSurface.withOpacity(0.45)),
+                              ),
+                          ]),
+                          if (status.isNotEmpty)
+                            Text(
+                              status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: (typing || status == 'online') ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55),
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            _headerCircle(icon: Icons.search, onTap: () => _openSearch()),
-            const SizedBox(width: 8),
-            _headerCircle(icon: Icons.more_vert, onTap: _showMoreMenu),
-          ],
-        ),
+          ),
+          const SizedBox(width: 8),
+          // 📞 Voice Call Button
+          _headerCircle(
+            icon: Icons.call_outlined,
+            onTap: () => _startCall(isVideo: false),
+          ),
+          const SizedBox(width: 8),
+          _headerCircle(icon: Icons.search, onTap: () => _openSearch()),
+          const SizedBox(width: 8),
+          _headerCircle(icon: Icons.more_vert, onTap: _showMoreMenu),
+        ],
       ),
-    );
-  }
-
+    ),
+  );
+}
   // ─── Pinned bar (cycles through multiple pins) ───
   Widget _buildPinnedBar(ThemeData theme, bool isDark) {
     final idx = _pinIndex.clamp(0, _pins.length - 1);
