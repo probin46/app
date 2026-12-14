@@ -1024,7 +1024,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   // ═══════════════════════════════════════════════════════════════════════
   // SENDING
   // ═══════════════════════════════════════════════════════════════════════
- Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
+  Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
   final me = _currentUserId;
   if (me == null) return null;
   if (!system) {
@@ -1093,7 +1093,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
   return msgId;
 }
-
   Future<void> _sendText() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
@@ -1688,14 +1687,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         for (final m in list) {
           final newId = const Uuid().v4();
           batch.set(FirebaseFirestore.instance.collection('chats').doc(t.id).collection('messages').doc(newId), {
-            'id': newId,
-            'sender_id': me,
-            'created_at': FieldValue.serverTimestamp(),
-            'is_read': false,
-            'read_by': [me],
-            'delivered_to': [me],
-            ..._forwardPayload(m),
-          });
+  'id': newId,
+  'sender_id': me,
+  'created_at': FieldValue.serverTimestamp(),
+  'is_read': false,
+  'read_by': [me],
+  'delivered_to': [me],
+  'sent_to_fcm': false, // ✅ FCM FLAG FOR FORWARDS
+  ..._forwardPayload(m),
+});
         }
       }
       await batch.commit();
@@ -2270,11 +2270,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _saveFcmToken(String uid, String token) {
-    return FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .set({'fcm_token': token}, SetOptions(merge: true));
-  }
+  // ✅ FIX: Save to the 'devices' subcollection so GitHub can find it
+  return FirebaseFirestore.instance
+      .collection('users')
+      .doc(uid)
+      .collection('devices')
+      .doc(token)
+      .set({
+        'token': token,
+        'platform': Platform.isIOS ? 'ios' : 'android',
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+}
 
   // ─── Wallpaper notice + set as profile picture ───
   void _postWallpaperNotice(String url) {
