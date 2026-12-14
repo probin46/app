@@ -31,6 +31,12 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'emoji_effect.dart';
+import 'luma_map.dart';
+import 'rich_composer.dart';
+import 'sticker_kit.dart';
+import 'chat_screen.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
@@ -229,7 +235,7 @@ class GroupChatScreen extends StatefulWidget {
 
 class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingObserver {
   // Controllers
-  final _messageController = TextEditingController();
+  final _messageController = FormattedInputController();
   final _messageFocus = FocusNode();
   final _scrollController = ScrollController();
   final _picker = ImagePicker();
@@ -458,6 +464,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   void _init() {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
     _currentUserId = auth.user?.uid ?? auth.mockUserId;
+    _registerPushToken();
     if (_currentUserId == null) {
       setState(() => _messagesLoaded = true);
       return;
@@ -509,6 +516,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       c.close();
     }
     _infoTick.dispose();
+    _tokenRefreshSub?.cancel();
     super.dispose();
   }
 
@@ -1533,6 +1541,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _deleteForEveryone(String id) async {
     try {
       await _msgDoc(id).update({'deleted_for_everyone': true, 'text': 'Deleted'});
+      _refreshLastPreview(id);
       if (_pins.any((p) => p['message_id'] == id)) await _unpin(id);
       _syncOlder(id);
     } catch (e) {
@@ -1818,8 +1827,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   // ─── Wallpaper ───
+  String? get _groupWallpaper {
+    final v = _chatData?['wallpaper'];
+    return (v is String && v.isNotEmpty) ? v : null;
+  }
+
   Widget _wallpaperLayer(bool isDark) {
-    final w = _wallpaper;
+    final w = _wallpaper ?? _groupWallpaper;
     if (w == null || w.isEmpty) return const SizedBox.shrink();
     try {
       if (w.startsWith('color:')) {
@@ -2201,10 +2215,184 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
   }
 
+  // ─── Push notifications ───
+  StreamSubscription<String>? _tokenRefreshSub;
+
+  Future<void> _registerPushToken() async {
+    final me = _currentUserId;
+    if (me == null) return;
+    try {
+      final fm = FirebaseMessaging.instance;
+      await fm.requestPermission(alert: true, badge: true, sound: true);
+      final token = await fm.getToken();
+      if (token != null) await _saveFcmToken(me, token);
+      _tokenRefreshSub ??= fm.onTokenRefresh.listen((t) => _saveFcmToken(me, t));
+    } catch (_) {}
+  }
+
+  Future<void> _saveFcmToken(String uid, String token) {
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .set({'fcm_token': token}, SetOptions(merge: true));
+  }
+
+  // ─── Wallpaper notice + set as profile picture ───
+  void _postWallpaperNotice(String url) {
+    _postMessage({
+      'type': 'system',
+      'media_type': 'system',
+      'content': '${_nameOf(_currentUserId)} changed the chat wallpaper',
+      'system_kind': 'wallpaper',
+      'media_url': url,
+    }, system: true);
+  }
+
+  Widget _wallpaperRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
+    final url = m['media_url'].toString();
+    final mine = m['sender_id'] == _currentUserId;
+    final text = (m['content'] ?? '').toString();
+    return Center(
+      child: Container(
+        width: 240,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xCC1F2C34) : Colors.white.withOpacity(0.9),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withOpacity(0.75))),
+            const SizedBox(height: 6),
+            GestureDetector(
+              onTap: () => _openFullAvatar(url, 'Wallpaper'),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: CachedNetworkImage(imageUrl: url, height: 120, width: 220, fit: BoxFit.cover),
+              ),
+            ),
+            if (!mine)
+              TextButton.icon(
+                onPressed: () => _setAsMyAvatar(url),
+                icon: const Icon(Icons.account_circle_outlined, size: 18),
+                label: const Text('Set as my profile picture'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setAsMyAvatar(String url) async {
+    final me = _currentUserId;
+    if (me == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(me).set({_kUserAvatarField: url}, SetOptions(merge: true));
+      _showSnack('Profile picture updated');
+    } catch (e) {
+      _showSnack('Could not update: $e');
+    }
+  }
+
+  void _openFullAvatar(String url, String title) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(title)),
+          body: Center(child: InteractiveViewer(maxScale: 5, child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain))),
+        ),
+      ),
+    );
+  }
+
+  // ─── Location: map app chooser ───
+  void _showLocationOptions(double lat, double lng, String msgId, bool isLive) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF17212B) : Colors.white;
+
+    Future<void> openExternal(String url) async {
+      Navigator.of(context).pop();
+      try {
+        final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        if (!ok) _showSnack('No app found to open this');
+      } catch (_) {
+        _showSnack('No app found to open this');
+      }
+    }
+
+    Widget tile(IconData icon, String label, VoidCallback onTap) => ListTile(
+          leading: Icon(icon, color: _kAccent),
+          title: Text(label),
+          onTap: onTap,
+        );
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => SafeArea(
+        child: Container(
+          margin: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              const Text('Open location with', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              const SizedBox(height: 6),
+              tile(Icons.map_outlined, 'Choose a map app', () => openExternal('geo:$lat,$lng?q=$lat,$lng(Location)')),
+              tile(Icons.navigation_outlined, 'Google Maps', () => openExternal('https://www.google.com/maps/search/?api=1&query=$lat,$lng')),
+              tile(Icons.alt_route, 'Waze', () => openExternal('https://waze.com/ul?ll=$lat,$lng&navigate=yes')),
+              tile(Icons.map, 'Apple Maps', () => openExternal('https://maps.apple.com/?ll=$lat,$lng&q=Location')),
+              tile(Icons.local_taxi_outlined, 'Uber', () => openExternal(
+                  'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[latitude]=$lat&dropoff[longitude]=$lng')),
+              tile(Icons.open_in_new, 'Open in Luma map', () {
+                Navigator.of(sheetCtx).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => _LocationViewerScreen(chatId: widget.chatId, msgId: msgId, lat: lat, lng: lng, live: isLive),
+                  ),
+                );
+              }),
+              tile(Icons.copy, 'Copy coordinates', () {
+                Navigator.of(sheetCtx).pop();
+                Clipboard.setData(ClipboardData(text: '$lat, $lng'));
+                _showSnack('Coordinates copied');
+              }),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─── Delete for everyone: keep the group's last-message preview accurate ───
+  Future<void> _refreshLastPreview(String deletedId) async {
+    Map<String, dynamic>? last;
+    for (final m in _visible) {
+      if (m['id'] == deletedId || m['type'] == 'system' || m['deleted_for_everyone'] == true) continue;
+      last = m;
+      break;
+    }
+    try {
+      await _chatRef.update({
+        'last_message': last == null ? '' : _stripFormatting(_previewOf(last)),
+        'last_message_at': last?['created_at'] ?? FieldValue.serverTimestamp(),
+        'last_message_sender_id': last?['sender_id'] ?? _currentUserId,
+      });
+    } catch (_) {}
+  }
+
   Widget _systemRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
     final text = (m['content'] ?? m['text'] ?? '').toString();
     final target = m['target_id']?.toString();
     final kind = m['system_kind']?.toString();
+    if (kind == 'wallpaper' && m['media_url'] != null) return _wallpaperRow(m, theme, isDark);
     return Center(
       child: GestureDetector(
         onTap: (kind == 'pin' && target != null) ? () => _jumpToMessage(target) : null,
@@ -2373,6 +2561,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       textTop: textTop,
     );
 
+    final noBubble = (const ['image', 'video', 'gif', 'location', 'live_location'].contains(type) ||
+            (type == 'text' && isSingleEmoji(text))) &&
+        m['view_once'] != true;
     Widget bubble;
     if (isSticker) {
       final bits = <Widget>[];
@@ -2442,7 +2633,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         width: isVisual ? mediaW : null,
         constraints: isVisual ? null : BoxConstraints(maxWidth: maxW),
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
+        decoration: noBubble
+          ? null
+          : BoxDecoration(
           color: bubbleColor,
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -2452,7 +2645,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           ),
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 2, offset: const Offset(0, 1))],
         ),
-        child: col,
+        child: noBubble
+            ? Align(
+                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                widthFactor: 1,
+                heightFactor: 1,
+                child: IntrinsicWidth(child: col),
+              )
+            : col,
       );
     }
 
@@ -2644,10 +2844,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final mine = msg['sender_id'] == _currentUserId && msg['id'] == _liveMsgId;
 
     return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => _LocationViewerScreen(chatId: widget.chatId, msgId: msg['id'], lat: lat, lng: lng, live: isLive)),
-      ),
+      onTap: () => _showLocationOptions(lat, lng, msg['id'].toString(), isLive),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2656,16 +2853,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
             child: SizedBox(
               width: 220,
               height: 140,
-              child: AbsorbPointer(
-                child: FlutterMap(
-                  key: ValueKey('map_${msg['id']}_${lat}_$lng'),
-                  options: MapOptions(initialCenter: pos, initialZoom: 15, interactionOptions: const InteractionOptions(flags: InteractiveFlag.none)),
-                  children: [
-                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-                    MarkerLayer(markers: [Marker(point: pos, width: 36, height: 36, child: const Icon(Icons.location_on, color: Colors.red, size: 36))]),
-                  ],
-                ),
-              ),
+              child: LumaMap(lat: lat, lng: lng, zoom: 15, interactive: false),
             ),
           ),
           const SizedBox(height: 6),
@@ -2808,7 +2996,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       _showSnack('Copied');
                     }),
                   if (_canForward)
-                    _menuTile(Icons.forward, 'Forward', () {
+                    _menuTile(Icons.redo_rounded, 'Forward', () {
                       close();
                       _forwardMessages([m]);
                     }),
@@ -3121,17 +3309,29 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _setWallpaper(String? value) async {
     final me = _currentUserId;
     if (me == null) return;
-    setState(() => _wallpaper = value);
+    if (!_isAdmin) {
+      _showSnack('Only admins can change the group wallpaper');
+      return;
+    }
     try {
-      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
-        'chat_wallpapers': {widget.chatId: value ?? FieldValue.delete()},
-      }, SetOptions(merge: true));
+      await _chatRef.update(<Object, Object?>{
+        'wallpaper': value ?? FieldValue.delete(),
+      });
+      _postMessage({
+        'type': 'system',
+        'media_type': 'system',
+        'content': value == null
+            ? '${_nameOf(me)} removed the group wallpaper'
+            : '${_nameOf(me)} changed the group wallpaper',
+        'system_kind': 'wallpaper',
+        if (value != null && value.startsWith('http')) 'media_url': value,
+      }, system: true);
     } catch (e) {
       _showSnack('Could not save wallpaper: $e');
     }
   }
 
-  Future<void> _pickWallpaperFromGallery() async {
+  Future<void> _pickWallpaperFromGallery({bool forEveryone = false}) async {
     final picked = await _pickFromCustomGallery(type: RequestType.image, title: 'Choose wallpaper');
     if (picked == null || picked.isEmpty || !mounted) return;
     final file = await picked.first.file;
@@ -3148,10 +3348,27 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       return;
     }
     if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await _setWallpaper(url);
+    if (forEveryone) {
+      await _setWallpaper(url);
+    } else {
+      await _setPersonalWallpaper(url);
+    }
   }
 
-  Widget _wallpaperSwatch(String value) {
+  Future<void> _setPersonalWallpaper(String? value) async {
+    final me = _currentUserId;
+    if (me == null) return;
+    setState(() => _wallpaper = value);
+    try {
+      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
+        'chat_wallpapers': {widget.chatId: value ?? FieldValue.delete()},
+      }, SetOptions(merge: true));
+    } catch (e) {
+      _showSnack('Could not save wallpaper: $e');
+    }
+  }
+
+  Widget _wallpaperSwatch(String value, bool everyone) {
     BoxDecoration deco;
     try {
       if (value.startsWith('color:')) {
@@ -3166,11 +3383,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     } catch (_) {
       deco = BoxDecoration(color: Colors.grey, borderRadius: BorderRadius.circular(12));
     }
-    final selected = _wallpaper == value;
+    final selected = everyone ? _groupWallpaper == value : _wallpaper == value;
     return GestureDetector(
       onTap: () {
         Navigator.pop(context);
-        _setWallpaper(value);
+        if (everyone) {
+          _setWallpaper(value);
+        } else {
+          _setPersonalWallpaper(value);
+        }
       },
       child: Container(
         decoration: deco.copyWith(border: Border.all(color: selected ? _kAccent : Colors.black12, width: selected ? 3 : 1)),
@@ -3181,54 +3402,72 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   void _showWallpaperSheet() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    bool everyone = false;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Chat wallpaper', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 150,
-                child: GridView.count(
-                  crossAxisCount: 6,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: _kWallpaperPresets.map(_wallpaperSwatch).toList(),
-                ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final hasSet = everyone ? _groupWallpaper != null : _wallpaper != null;
+          return SafeArea(
+            child: Container(
+              margin: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Chat wallpaper', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  if (_isAdmin) ...[
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      ChoiceChip(label: const Text('Just me'), selected: !everyone, onSelected: (_) => setSheet(() => everyone = false)),
+                      const SizedBox(width: 8),
+                      ChoiceChip(label: const Text('Everyone in group'), selected: everyone, onSelected: (_) => setSheet(() => everyone = true)),
+                    ]),
+                  ],
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 150,
+                    child: GridView.count(
+                      crossAxisCount: 6,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: _kWallpaperPresets.map((v) => _wallpaperSwatch(v, everyone)).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: const Text('Choose from gallery'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _pickWallpaperFromGallery(forEveryone: everyone);
+                    },
+                  ),
+                  if (hasSet)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
+                      title: Text(everyone ? 'Remove group wallpaper' : 'Remove my wallpaper', style: const TextStyle(color: Colors.red)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        if (everyone) {
+                          _setWallpaper(null);
+                        } else {
+                          _setPersonalWallpaper(null);
+                        }
+                      },
+                    ),
+                ],
               ),
-              const SizedBox(height: 8),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Choose from gallery'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickWallpaperFromGallery();
-                },
-              ),
-              if (_wallpaper != null)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
-                  title: const Text('Remove wallpaper', style: TextStyle(color: Colors.red)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _setWallpaper(null);
-                  },
-                ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -3254,7 +3493,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         if (showBars && _replyingTo != null) _buildReplyBar(theme, isDark),
         if (showBars && _editingId != null) _buildEditBar(theme, isDark),
         if (showBars && _mentionResults.isNotEmpty) _buildMentionList(theme, isDark),
-        if (showBars && _hasSelection) _buildFormatBar(theme, isDark),
+        
         if (showBars && _slowSeconds > 0 && !_isAdmin) _buildSlowBanner(theme, isDark),
         if (_liveUntil != null) _buildLiveBar(theme),
         SafeArea(
@@ -3450,7 +3689,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         ),
         if (_canForward)
           IconButton(
-            icon: const Icon(Icons.forward),
+            icon: const Icon(Icons.redo_rounded),
             onPressed: selected.isEmpty ? null : () => _forwardMessages(selected),
           ),
         IconButton(
@@ -3525,6 +3764,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                         child: TextField(
                           controller: _messageController,
                           focusNode: _messageFocus,
+                          contextMenuBuilder: (ctx, state) => LumaSelectionToolbar(
+                            state: state,
+                            onFormat: (o) => _wrapSelection(o),
+                          ),
                           minLines: 1,
                           maxLines: 5,
                           textCapitalization: TextCapitalization.sentences,
@@ -3653,12 +3896,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
     if (_activePanel == 'sticker') {
-      content = _StickerPanel(
+      content = StickerPanel(
         key: const ValueKey('sticker_panel'),
         uid: _currentUserId ?? '',
-        apiKey: _kGiphyApiKey,
+        ownerName: _nameOf(_currentUserId),
         onSend: (u, p) => _sendSticker(u, packId: p),
-        onCreate: _createStickerFlow,
+        trending: _GiphyPanel(
+          key: const ValueKey('giphy_stickers'),
+          isSticker: true,
+          apiKey: _kGiphyApiKey,
+          onSelected: (u) => _sendSticker(u),
+        ),
       );
     } else if (_activePanel == 'gif') {
       content = _GiphyPanel(key: const ValueKey('giphy_gifs'), isSticker: false, apiKey: _kGiphyApiKey, onSelected: _sendGif);
@@ -3840,7 +4088,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final mw = (m['width'] as num?)?.toDouble();
     final mh = (m['height'] as num?)?.toDouble();
     var ratio = (mw != null && mh != null && mw > 0 && mh > 0) ? mw / mh : 0.8;
-    ratio = ratio.clamp(0.62, 1.2).toDouble();
+    ratio = ratio.clamp(0.55, 0.8).toDouble();
     final h = w / ratio;
     final local = _localForMessage(m);
     final unlocked = local != null || isMe;
@@ -4007,11 +4255,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           out.add(GestureDetector(
             onTap: _multiSelectMode ? null : () => _showStickerPack(m),
             child: SizedBox(
-              width: 150,
-              height: 150,
+              width: 120,
+              height: 120,
               child: Stack(
                 children: [
-                  Positioned.fill(child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain)),
+                  Positioned.fill(child: StickerGif(url: url, size: 120, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
@@ -4037,7 +4285,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     }
 
     final hideText = type == 'location' || type == 'live_location' || type == 'contact';
-    if (!hideText && text.isNotEmpty) {
+    if (!hideText && text.isNotEmpty && type == 'text' && isSingleEmoji(text)) {
+      out.add(Padding(
+        padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
+        child: EmojiEffect(emoji: text.trim(), size: 40),
+      ));
+    } else if (!hideText && text.isNotEmpty) {
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
       final rich = _RichMessageText(
         text: text,
@@ -4499,6 +4752,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                             Navigator.pop(ctx);
                             _insertMention(uid);
                             _messageFocus.requestFocus();
+                          }, card),
+                        if (!isMe)
+                          _profileAction(Icons.chat_bubble_outline, 'Message', () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ChatScreen(
+                                  otherUserId: uid,
+                                  chatName: _nameOf(uid),
+                                  chatAvatar: _avatarOf(uid),
+                                ),
+                              ),
+                            );
                           }, card),
                         _profileAction(Icons.photo_library_outlined, 'Media', () {
                           Navigator.pop(ctx);
@@ -7343,7 +7610,7 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
                           IconButton(icon: const Icon(Icons.ios_share, color: Colors.white), tooltip: 'Open with…', onPressed: _openWith),
-                          if (widget.canForward) IconButton(icon: const Icon(Icons.forward, color: Colors.white), tooltip: 'Forward', onPressed: () => widget.onForward(m)),
+                          if (widget.canForward) IconButton(icon: const Icon(Icons.redo_rounded, color: Colors.white), tooltip: 'Forward', onPressed: () => widget.onForward(m)),
                           IconButton(icon: const Icon(Icons.download_rounded, color: Colors.white), tooltip: 'Save to gallery', onPressed: _save),
                           if (widget.canDelete(m)) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.white), tooltip: 'Delete', onPressed: _delete),
                         ],
@@ -7672,190 +7939,6 @@ class _ViewerVideoState extends State<_ViewerVideo> {
 // Firestore:  sticker_packs/{packId} { title, owner_id, stickers:[{url,emoji,animated}] }
 //             user_settings/{uid}.sticker_pack_ids : [packId]
 // ═══════════════════════════════════════════════════════════════════════════
-class _StickerPanel extends StatefulWidget {
-  final String uid;
-  final String apiKey;
-  final void Function(String url, String? packId) onSend;
-  final VoidCallback onCreate;
-  const _StickerPanel({super.key, required this.uid, required this.apiKey, required this.onSend, required this.onCreate});
-
-  @override
-  State<_StickerPanel> createState() => _StickerPanelState();
-}
-
-class _StickerPanelState extends State<_StickerPanel> {
-  int _tab = 0; // 0 = trending (GIPHY), 1.. = packs
-  List<String> _ids = [];
-  final Map<String, Map<String, dynamic>> _packs = {};
-  final Map<String, StreamSubscription> _packSubs = {};
-  StreamSubscription? _idsSub;
-
-  String get _myPackId => 'my_${widget.uid}';
-  List<String> get _tabs => [_myPackId, ..._ids.where((e) => e != _myPackId)];
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.uid.isEmpty) return;
-    _idsSub = FirebaseFirestore.instance.collection('user_settings').doc(widget.uid).snapshots().listen((doc) {
-      final raw = doc.data()?['sticker_pack_ids'];
-      final ids = raw is List ? raw.map((e) => e.toString()).toList() : <String>[];
-      _sync(ids);
-    }, onError: (_) {});
-    _sync(const []);
-  }
-
-  void _sync(List<String> ids) {
-    final all = <String>{_myPackId, ...ids};
-    for (final id in all) {
-      if (_packSubs.containsKey(id)) continue;
-      _packSubs[id] = FirebaseFirestore.instance.collection('sticker_packs').doc(id).snapshots().listen((d) {
-        if (!mounted) return;
-        setState(() {
-          if (d.exists && d.data() != null) {
-            _packs[id] = d.data()!;
-          } else {
-            _packs.remove(id);
-          }
-        });
-      }, onError: (_) {});
-    }
-    for (final id in _packSubs.keys.toList()) {
-      if (!all.contains(id)) {
-        _packSubs.remove(id)?.cancel();
-        _packs.remove(id);
-      }
-    }
-    if (mounted) setState(() => _ids = ids);
-  }
-
-  @override
-  void dispose() {
-    _idsSub?.cancel();
-    for (final s in _packSubs.values) {
-      s.cancel();
-    }
-    super.dispose();
-  }
-
-  List<Map<String, dynamic>> _stickersOf(String id) {
-    final raw = _packs[id]?['stickers'];
-    if (raw is! List) return [];
-    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-  }
-
-  Widget _tabBtn(Widget child, bool on, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        margin: const EdgeInsets.only(right: 6),
-        decoration: BoxDecoration(color: on ? Colors.grey.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(10)),
-        alignment: Alignment.center,
-        child: child,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tabs = _tabs;
-    final onSurface = theme.colorScheme.onSurface;
-    Widget body;
-    if (_tab == 0) {
-      body = _GiphyPanel(key: const ValueKey('giphy_stickers'), isSticker: true, apiKey: widget.apiKey, onSelected: (u) => widget.onSend(u, null));
-    } else {
-      final id = tabs[(_tab - 1).clamp(0, tabs.length - 1).toInt()];
-      final list = _stickersOf(id);
-      final mine = id == _myPackId;
-      final title = (_packs[id]?['title'] ?? (mine ? 'My Stickers' : 'Stickers')).toString();
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Text('$title · ${list.length}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: onSurface.withOpacity(0.6))),
-          ),
-          Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, crossAxisSpacing: 6, mainAxisSpacing: 6),
-              itemCount: list.length + (mine ? 1 : 0),
-              itemBuilder: (_, i) {
-                if (mine && i == 0) {
-                  return GestureDetector(
-                    onTap: widget.onCreate,
-                    child: Container(
-                      decoration: BoxDecoration(color: _kAccent.withOpacity(0.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: _kAccent.withOpacity(0.5))),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [Icon(Icons.add_photo_alternate_outlined, color: _kAccent), SizedBox(height: 4), Text('Create', style: TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700))],
-                      ),
-                    ),
-                  );
-                }
-                final s = list[i - (mine ? 1 : 0)];
-                final url = (s['url'] ?? '').toString();
-                return GestureDetector(
-                  onTap: () => widget.onSend(url, id),
-                  onLongPress: mine
-                      ? () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Delete sticker?'),
-                              content: const Text('It will be removed from your pack.'),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                                TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete', style: TextStyle(color: Colors.red))),
-                              ],
-                            ),
-                          );
-                          if (ok == true) {
-                            await FirebaseFirestore.instance.collection('sticker_packs').doc(id).update({'stickers': FieldValue.arrayRemove([s])});
-                          }
-                        }
-                      : null,
-                  child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain, placeholder: (_, __) => Container(color: Colors.grey.withOpacity(0.15)), errorWidget: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.grey)),
-                );
-              },
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      children: [
-        SizedBox(
-          height: 48,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
-            children: [
-              _tabBtn(Icon(Icons.local_fire_department_outlined, color: _tab == 0 ? _kAccent : onSurface.withOpacity(0.6)), _tab == 0, () => setState(() => _tab = 0)),
-              for (var i = 0; i < tabs.length; i++)
-                _tabBtn(
-                  () {
-                    final list = _stickersOf(tabs[i]);
-                    if (list.isEmpty) return Icon(i == 0 ? Icons.person_outline : Icons.emoji_emotions_outlined, color: _tab == i + 1 ? _kAccent : onSurface.withOpacity(0.6));
-                    return Padding(padding: const EdgeInsets.all(4), child: CachedNetworkImage(imageUrl: (list.first['url'] ?? '').toString(), fit: BoxFit.contain, errorWidget: (_, __, ___) => const SizedBox.shrink()));
-                  }(),
-                  _tab == i + 1,
-                  () => setState(() => _tab = i + 1),
-                ),
-              _tabBtn(const Icon(Icons.add_circle_outline, color: _kAccent), false, widget.onCreate),
-            ],
-          ),
-        ),
-        Expanded(child: body),
-      ],
-    );
-  }
-}
-
 /// Bottom sheet shown when a sticker in the chat is tapped.
 class _StickerPackSheet extends StatefulWidget {
   final String? packId;
