@@ -1024,36 +1024,75 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   // ═══════════════════════════════════════════════════════════════════════
   // SENDING
   // ═══════════════════════════════════════════════════════════════════════
-  Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
-    final me = _currentUserId;
-    if (me == null) return null;
-    if (!system) {
-      final reason = _blockReason();
-      if (reason != null) {
-        _showSnack(reason);
-        return null;
-      }
-      _lastSendAt = DateTime.now();
+ Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
+  final me = _currentUserId;
+  if (me == null) return null;
+  if (!system) {
+    final reason = _blockReason();
+    if (reason != null) {
+      _showSnack(reason);
+      return null;
     }
-    final msgId = const Uuid().v4();
-    final payload = <String, dynamic>{
-      'id': msgId,
-      'sender_id': me,
-      'created_at': FieldValue.serverTimestamp(),
-      'is_read': false,
-      'read_by': [me],
-      'delivered_to': [me],
-      ...data,
-    };
-    // Do not await the server ack: the local snapshot already shows the message.
-    _msgs.doc(msgId).set(payload).catchError((e) {
-      _showSnack('Send failed: $e');
-    });
-    if (!_atBottom) {
-      Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
-    }
-    return msgId;
+    _lastSendAt = DateTime.now();
   }
+  final msgId = const Uuid().v4();
+  final payload = <String, dynamic>{
+    'id': msgId,
+    'sender_id': me,
+    'created_at': FieldValue.serverTimestamp(),
+    'is_read': false,
+    'read_by': [me],
+    'delivered_to': [me],
+    'sent_to_fcm': system ? true : false, // ✅ FCM FLAG
+    ...data,
+  };
+  
+  // 1. Save message
+  _msgs.doc(msgId).set(payload).catchError((e) {
+    _showSnack('Send failed: $e');
+  });
+  
+  if (!system) {
+    // 2. Update chat preview & unread counts
+    final updates = <Object, Object?>{
+      'last_message': _stripFormatting(_previewOf(payload)),
+      'last_message_at': FieldValue.serverTimestamp(),
+      'last_message_sender_id': me,
+    };
+    for (final uid in _memberIds()) {
+      if (uid != me) updates[FieldPath(['unread_counts', uid])] = FieldValue.increment(1);
+    }
+    _chatRef.update(updates).catchError((_) {});
+
+    // 3. 🔔 INSTANT PING (Fetched securely from Firebase)
+    try {
+      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
+      final token = doc.data()?['github_token'];
+
+      if (token != null) {
+        http.post(
+          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/vnd.github.v3+json',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
+        ).catchError((e) {
+          debugPrint('GitHub ping failed: $e');
+          return http.Response('', 500);
+        });
+      }
+    } catch (e) {
+      debugPrint('GitHub ping exception: $e');
+    }
+  }
+  
+  if (!_atBottom) {
+    Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
+  }
+  return msgId;
+}
 
   Future<void> _sendText() async {
     final text = _messageController.text.trim();
