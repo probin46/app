@@ -92,14 +92,14 @@ class CallService {
     );
   }
 
-  // ✅ Screen sharing (Agora pushes the screen as a video track)
+  // ✅ Screen sharing — fixed for agora_rtc_engine 6.6.4
   static Future<void> startScreenShare(RtcEngine engine) async {
     await engine.startScreenCapture(
-      const ScreenCaptureConfiguration(
-        isCaptureWindow: false,
-        params: ScreenCaptureParameters(
-          captureFrequency: 15,
+      const ScreenCaptureParameters2(
+        captureAudio: true,
+        videoCaptureParameters: ScreenCaptureVideoParameters(
           dimensions: VideoDimensions(width: 720, height: 1280),
+          frameRate: 15,
         ),
       ),
     );
