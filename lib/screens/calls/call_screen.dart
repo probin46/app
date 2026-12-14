@@ -90,6 +90,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   bool _cameraOff = false;
   bool _speakerOn = false;
 
+  // ✅ NEW: Tracks if the active call is video (can be switched from voice)
+  bool _isVideoActive = false;
+
   Timer? _durationTimer;
   int _callDurationSeconds = 0;
 
@@ -109,6 +112,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       _startOutgoingCall();
     } else if (widget.channelName != null) {
       _callState = CallState.active;
+      _isVideoActive = widget.isVideoCall ?? false; // ✅ Initialize state
       _initAgora();
     } else {
       _loadChatUsers();
@@ -129,7 +133,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(width: 40, height: 4,
+            Container(
+              width: 40,
+              height: 4,
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.2),
                 borderRadius: BorderRadius.circular(2),
@@ -146,16 +152,15 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               child: Column(
                 children: [
                   Text('Share this code to join',
-                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 13)),
+                      style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 13)),
                   const SizedBox(height: 8),
                   SelectableText(callCode,
-                    style: const TextStyle(
-                      color: Color(0xFF8B5CF6),
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 2,
-                    ),
-                  ),
+                      style: const TextStyle(
+                        color: Color(0xFF8B5CF6),
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 2,
+                      )),
                 ],
               ),
             ),
@@ -233,7 +238,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             const SizedBox(width: 16),
             Expanded(
               child: Text(label,
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500)),
+                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500)),
             ),
             Icon(Icons.arrow_forward_ios, color: Colors.white.withOpacity(0.3), size: 16),
           ],
@@ -267,7 +272,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             backgroundColor: const Color(0xFF1a103c),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             title: const Text('Join Call by Code',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -280,7 +285,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                     hintStyle: TextStyle(color: Colors.white.withOpacity(0.2), letterSpacing: 4),
                     filled: true,
                     fillColor: Colors.white.withOpacity(0.05),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
                   ),
                   textCapitalization: TextCapitalization.characters,
@@ -294,14 +300,23 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
-                            color: !isVideo ? const Color(0xFF8B5CF6).withOpacity(0.3) : Colors.white.withOpacity(0.05),
+                            color: !isVideo
+                                ? const Color(0xFF8B5CF6).withOpacity(0.3)
+                                : Colors.white.withOpacity(0.05),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white.withOpacity(0.1)),
+                            border: Border.all(
+                                color: !isVideo
+                                    ? const Color(0xFF8B5CF6)
+                                    : Colors.white.withOpacity(0.1)),
                           ),
                           child: Column(children: [
-                            Icon(Icons.call, color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white54),
+                            Icon(Icons.call,
+                                color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white54),
                             const SizedBox(height: 4),
-                            Text('Voice', style: TextStyle(color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white54, fontSize: 12)),
+                            Text('Voice',
+                                style: TextStyle(
+                                    color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white54,
+                                    fontSize: 12)),
                           ]),
                         ),
                       ),
@@ -313,14 +328,23 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
-                            color: isVideo ? const Color(0xFF8B5CF6).withOpacity(0.3) : Colors.white.withOpacity(0.05),
+                            color: isVideo
+                                ? const Color(0xFF8B5CF6).withOpacity(0.3)
+                                : Colors.white.withOpacity(0.05),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: isVideo ? const Color(0xFF8B5CF6) : Colors.white.withOpacity(0.1)),
+                            border: Border.all(
+                                color: isVideo
+                                    ? const Color(0xFF8B5CF6)
+                                    : Colors.white.withOpacity(0.1)),
                           ),
                           child: Column(children: [
-                            Icon(Icons.videocam, color: isVideo ? const Color(0xFF8B5CF6) : Colors.white54),
+                            Icon(Icons.videocam,
+                                color: isVideo ? const Color(0xFF8B5CF6) : Colors.white54),
                             const SizedBox(height: 4),
-                            Text('Video', style: TextStyle(color: isVideo ? const Color(0xFF8B5CF6) : Colors.white54, fontSize: 12)),
+                            Text('Video',
+                                style: TextStyle(
+                                    color: isVideo ? const Color(0xFF8B5CF6) : Colors.white54,
+                                    fontSize: 12)),
                           ]),
                         ),
                       ),
@@ -457,7 +481,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 100, height: 100,
+            width: 100,
+            height: 100,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               image: user['avatar_url'] != null
@@ -466,8 +491,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               color: const Color(0xFF8B5CF6),
             ),
             child: user['avatar_url'] == null
-                ? Center(child: Text(name[0].toUpperCase(),
-                    style: const TextStyle(fontSize: 40, color: Colors.white)))
+                ? Center(
+                    child: Text(name[0].toUpperCase(),
+                        style: const TextStyle(fontSize: 40, color: Colors.white)))
                 : null,
           ),
           const SizedBox(height: 16),
@@ -484,14 +510,20 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                 icon: Icons.videocam,
                 color: const Color(0xFF8B5CF6),
                 label: 'Video',
-                onTap: () { Navigator.pop(context); _startCall(user, true); },
+                onTap: () {
+                  Navigator.pop(context);
+                  _startCall(user, true);
+                },
               ),
               const SizedBox(width: 24),
               _buildProfileActionButton(
                 icon: Icons.call,
                 color: Colors.green,
                 label: 'Voice',
-                onTap: () { Navigator.pop(context); _startCall(user, false); },
+                onTap: () {
+                  Navigator.pop(context);
+                  _startCall(user, false);
+                },
               ),
               const SizedBox(width: 24),
               _buildProfileActionButton(
@@ -526,7 +558,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: color.withOpacity(0.2), shape: BoxShape.circle, border: Border.all(color: color)),
+            decoration: BoxDecoration(
+                color: color.withOpacity(0.2), shape: BoxShape.circle, border: Border.all(color: color)),
             child: Icon(icon, color: color, size: 28),
           ),
           const SizedBox(height: 8),
@@ -563,22 +596,16 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     if (currentUserId == null || widget.targetUserId == null) return;
 
     try {
-      final profile = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(currentUserId)
-          .get();
+      final profile = await FirebaseFirestore.instance.collection('users').doc(currentUserId).get();
       final data = profile.data();
 
-      String callerName = data?['username']
-          ?? data?['display_name']
-          ?? data?['displayName']
-          ?? data?['name']
-          ?? authProvider.userName
-          ?? authProvider.displayName
-          ?? 'Unknown';
-
-      debugPrint('CALLER NAME: $callerName');
-      debugPrint('CALLER DATA: $data');
+      String callerName = data?['username'] ??
+          data?['display_name'] ??
+          data?['displayName'] ??
+          data?['name'] ??
+          authProvider.userName ??
+          authProvider.displayName ??
+          'Unknown';
 
       await CallNotificationService.sendCallFCM(
         targetUserId: widget.targetUserId!,
@@ -621,10 +648,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   Future<void> _cancelCall() async {
     _timeoutTimer?.cancel();
     if (widget.targetUserId != null && _callId != null) {
-      await CallSignalingService.endCall(
-        targetUserId: widget.targetUserId!,
-        callId: _callId!,
-      );
+      await CallSignalingService.endCall(targetUserId: widget.targetUserId!, callId: _callId!);
     }
   }
 
@@ -707,9 +731,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
 
     String token = '';
     try {
-      final response = await http.get(
-        Uri.parse('https://aurachat-backend-5utu.onrender.com/api/moderation/agora-token?channelName=${widget.channelName}'),
-      );
+      final response = await http.get(Uri.parse(
+          'https://aurachat-backend-5utu.onrender.com/api/moderation/agora-token?channelName=${widget.channelName}'));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         token = data['token'] ?? '';
@@ -718,7 +741,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       debugPrint('Token fetch error: $e');
     }
 
-    _engine = widget.isVideoCall!
+    _engine = _isVideoActive
         ? await CallService.createVideoClient(widget.channelName!)
         : await CallService.createVoiceClient(widget.channelName!);
 
@@ -746,6 +769,32 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     );
 
     setState(() => _initialized = true);
+  }
+
+  // ✅ NEW: Switch an active voice call to video
+  Future<void> _switchToVideoCall() async {
+    final cam = await Permission.camera.request();
+    if (!cam.isGranted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Camera permission is required')),
+        );
+      }
+      return;
+    }
+    try {
+      await _engine?.enableVideo();
+      await _engine?.startPreview();
+      await _engine?.muteLocalVideoStream(false);
+      if (mounted) {
+        setState(() {
+          _isVideoActive = true;
+          _cameraOff = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Switch to video failed: $e');
+    }
   }
 
   void _startDurationTimer() {
@@ -786,7 +835,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     await FirebaseFirestore.instance.collection('call_logs').add({
       'caller_id': currentUserId,
       'receiver_id': widget.targetUserId,
-      'call_type': widget.isVideoCall! ? 'video' : 'voice',
+      'call_type': _isVideoActive ? 'video' : 'voice',
       'duration_seconds': _callDurationSeconds,
       'status': _callDurationSeconds > 0 ? 'connected' : 'missed',
       'created_at': FieldValue.serverTimestamp(),
@@ -798,10 +847,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     await _saveCallLog();
 
     if (widget.targetUserId != null && _callId != null) {
-      await CallSignalingService.endCall(
-        targetUserId: widget.targetUserId!,
-        callId: _callId!,
-      );
+      await CallSignalingService.endCall(targetUserId: widget.targetUserId!, callId: _callId!);
     }
 
     _engine?.leaveChannel();
@@ -862,9 +908,11 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
           children: [
             const Icon(Icons.chat_bubble_outline, size: 64, color: Colors.white24),
             const SizedBox(height: 16),
-            const Text('No contacts yet', style: TextStyle(color: Colors.white54, fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('No contacts yet',
+                style: TextStyle(color: Colors.white54, fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            const Text('Start a chat first to call someone', textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 14)),
+            const Text('Start a chat first to call someone',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 14)),
             const SizedBox(height: 24),
             ElevatedButton(
               onPressed: () => Navigator.pushNamed(context, '/contacts'),
@@ -894,7 +942,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                 ),
                 const Expanded(
                   child: Text('New Call',
-                    style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                      style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
                 ),
               ],
             ),
@@ -922,7 +970,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             Stack(
               children: [
                 Container(
-                  width: 56, height: 56,
+                  width: 56,
+                  height: 56,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     image: user['avatar_url'] != null
@@ -931,14 +980,18 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                     color: const Color(0xFF8B5CF6),
                   ),
                   child: user['avatar_url'] == null
-                      ? Center(child: Text(name[0].toUpperCase(),
-                          style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)))
+                      ? Center(
+                          child: Text(name[0].toUpperCase(),
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)))
                       : null,
                 ),
                 Positioned(
-                  right: 2, bottom: 2,
+                  right: 2,
+                  bottom: 2,
                   child: Container(
-                    width: 14, height: 14,
+                    width: 14,
+                    height: 14,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: isOnline ? Colors.green : Colors.grey,
@@ -954,10 +1007,11 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(name,
-                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 4),
                   Text(isOnline ? 'Online' : 'Offline',
-                    style: TextStyle(color: isOnline ? Colors.green : Colors.grey, fontSize: 13)),
+                      style: TextStyle(color: isOnline ? Colors.green : Colors.grey, fontSize: 13)),
                 ],
               ),
             ),
@@ -987,7 +1041,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            width: 120, height: 120,
+            width: 120,
+            height: 120,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               image: widget.targetUserAvatar != null
@@ -996,28 +1051,34 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               color: const Color(0xFF8B5CF6),
             ),
             child: widget.targetUserAvatar == null
-                ? Center(child: Text(name[0].toUpperCase(),
-                    style: const TextStyle(fontSize: 48, color: Colors.white)))
+                ? Center(
+                    child: Text(name[0].toUpperCase(),
+                        style: const TextStyle(fontSize: 48, color: Colors.white)))
                 : null,
           ),
           const SizedBox(height: 24),
           Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
           const SizedBox(height: 12),
           Text(widget.isVideoCall == true ? 'Video calling...' : 'Voice calling...',
-            style: const TextStyle(color: Colors.white54, fontSize: 16)),
+              style: const TextStyle(color: Colors.white54, fontSize: 16)),
           const SizedBox(height: 48),
           TweenAnimationBuilder(
             tween: Tween(begin: 0.0, end: 1.0),
             duration: const Duration(seconds: 1),
             builder: (context, value, child) => Container(
-              width: 80 + (value * 40), height: 80 + (value * 40),
-              decoration: BoxDecoration(shape: BoxShape.circle,
-                color: const Color(0xFF8B5CF6).withOpacity(0.3 * (1 - value))),
+              width: 80 + (value * 40),
+              height: 80 + (value * 40),
+              decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF8B5CF6).withOpacity(0.3 * (1 - value))),
             ),
           ),
           const SizedBox(height: 48),
           GestureDetector(
-            onTap: () { _cancelCall(); _goBackToList('Call cancelled'); },
+            onTap: () {
+              _cancelCall();
+              _goBackToList('Call cancelled');
+            },
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
@@ -1039,7 +1100,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            width: 120, height: 120,
+            width: 120,
+            height: 120,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               image: signal.callerAvatar != null
@@ -1048,23 +1110,26 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               color: const Color(0xFF8B5CF6),
             ),
             child: signal.callerAvatar == null
-                ? Center(child: Text(name[0].toUpperCase(),
-                    style: const TextStyle(fontSize: 48, color: Colors.white)))
+                ? Center(
+                    child: Text(name[0].toUpperCase(),
+                        style: const TextStyle(fontSize: 48, color: Colors.white)))
                 : null,
           ),
           const SizedBox(height: 24),
           Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
           const SizedBox(height: 12),
           Text(signal.isVideoCall == true ? 'Incoming video call...' : 'Incoming voice call...',
-            style: const TextStyle(color: Colors.white54, fontSize: 16)),
+              style: const TextStyle(color: Colors.white54, fontSize: 16)),
           const SizedBox(height: 48),
           TweenAnimationBuilder(
             tween: Tween(begin: 0.0, end: 1.0),
             duration: const Duration(seconds: 1),
             builder: (context, value, child) => Container(
-              width: 80 + (value * 40), height: 80 + (value * 40),
-              decoration: BoxDecoration(shape: BoxShape.circle,
-                color: const Color(0xFF8B5CF6).withOpacity(0.3 * (1 - value))),
+              width: 80 + (value * 40),
+              height: 80 + (value * 40),
+              decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF8B5CF6).withOpacity(0.3 * (1 - value))),
             ),
           ),
           const SizedBox(height: 48),
@@ -1094,7 +1159,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                       padding: const EdgeInsets.all(16),
                       decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
                       child: Icon(signal.isVideoCall == true ? Icons.videocam : Icons.call,
-                        color: Colors.white, size: 32),
+                          color: Colors.white, size: 32),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -1112,10 +1177,11 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     final name = widget.targetUserName ?? 'Unknown';
     return SafeArea(
       child: !_initialized
-          ? const Center(child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6))))
+          ? const Center(
+              child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6))))
           : Stack(
               children: [
-                widget.isVideoCall!
+                _isVideoActive
                     ? (_remoteUid != null
                         ? AgoraVideoView(
                             controller: VideoViewController.remote(
@@ -1124,43 +1190,53 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                               connection: RtcConnection(channelId: widget.channelName!),
                             ),
                           )
-                        : const Center(child: Text('Waiting for remote user...',
-                            style: TextStyle(color: Colors.white))))
+                        : const Center(
+                            child: Text('Waiting for remote user...', style: TextStyle(color: Colors.white))))
                     : Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Container(
-                              width: 120, height: 120,
-                              decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF8B5CF6)),
-                              child: Center(child: Text(name[0].toUpperCase(),
-                                style: const TextStyle(fontSize: 48, color: Colors.white))),
+                              width: 120,
+                              height: 120,
+                              decoration: const BoxDecoration(
+                                  shape: BoxShape.circle, color: Color(0xFF8B5CF6)),
+                              child: Center(
+                                  child: Text(name[0].toUpperCase(),
+                                      style: const TextStyle(fontSize: 48, color: Colors.white))),
                             ),
                             const SizedBox(height: 16),
                             Text(name,
-                              style: const TextStyle(fontSize: 20, color: Colors.white, fontWeight: FontWeight.bold)),
+                                style: const TextStyle(
+                                    fontSize: 20, color: Colors.white, fontWeight: FontWeight.bold)),
                             const SizedBox(height: 8),
-                            Text(_remoteUid != null
-                                ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
-                                : 'Connecting...',
-                              style: const TextStyle(color: Colors.white54)),
+                            Text(
+                                _remoteUid != null
+                                    ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
+                                    : 'Connecting...',
+                                style: const TextStyle(color: Colors.white54)),
                           ],
                         ),
                       ),
-                if (widget.isVideoCall!)
+                if (_isVideoActive)
                   Align(
                     alignment: Alignment.topLeft,
                     child: SizedBox(
-                      width: 120, height: 160,
+                      width: 120,
+                      height: 160,
                       child: _localUserJoined
                           ? (_cameraOff
-                              ? Container(color: Colors.black,
-                                  child: const Center(child: Icon(Icons.videocam_off, color: Colors.white54)))
+                              ? Container(
+                                  color: Colors.black,
+                                  child: const Center(
+                                      child: Icon(Icons.videocam_off, color: Colors.white54)))
                               : AgoraVideoView(
-                                  controller: VideoViewController(rtcEngine: _engine!, canvas: const VideoCanvas(uid: 0)),
+                                  controller: VideoViewController(
+                                      rtcEngine: _engine!, canvas: const VideoCanvas(uid: 0)),
                                 ))
-                          : const Center(child: CircularProgressIndicator(
-                              valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6)))),
+                          : const Center(
+                              child: CircularProgressIndicator(
+                                  valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6)))),
                     ),
                   ),
                 Align(
@@ -1172,7 +1248,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                       children: [
                         if (_callDurationSeconds > 0)
                           Text(_formatDuration(_callDurationSeconds),
-                            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
                         const SizedBox(height: 16),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1189,13 +1266,23 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                               onTap: _toggleSpeaker,
                             ),
                             const SizedBox(width: 16),
-                            if (widget.isVideoCall!)
-                              _buildControlButton(
-                                icon: _cameraOff ? Icons.videocam_off : Icons.videocam,
-                                color: _cameraOff ? Colors.red : Colors.white24,
-                                onTap: _toggleCamera,
-                              ),
-                            if (widget.isVideoCall!) const SizedBox(width: 16),
+                            // ✅ Video / Switch-to-Video button always visible
+                            _buildControlButton(
+                              icon: _isVideoActive
+                                  ? (_cameraOff ? Icons.videocam_off : Icons.videocam)
+                                  : Icons.videocam,
+                              color: _isVideoActive
+                                  ? (_cameraOff ? Colors.red : Colors.white24)
+                                  : const Color(0xFF8B5CF6),
+                              onTap: () {
+                                if (_isVideoActive) {
+                                  _toggleCamera();
+                                } else {
+                                  _switchToVideoCall();
+                                }
+                              },
+                            ),
+                            const SizedBox(width: 16),
                             GestureDetector(
                               onTap: _endCall,
                               child: Container(
