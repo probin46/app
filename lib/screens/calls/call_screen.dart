@@ -1,16 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'package:flutter/material.dart';
+
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
+
 import '../../providers/auth_provider.dart' show AuraAuthProvider;
+import '../../services/call_notification_service.dart';
 import '../../services/call_service.dart';
 import '../../services/call_signaling_service.dart';
-import '../../services/call_notification_service.dart';
+
+const Color _kAccent = Color(0xFF3390EC);
+const Color _kDarkBg = Color(0xFF0E1621);
+const Color _kDockBg = Color(0xFF182533);
+const Color _kCircleBg = Color(0xFF243447);
 
 class CallScreen extends StatefulWidget {
   final String? targetUserId;
@@ -88,10 +96,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   bool _initialized = false;
   bool _muted = false;
   bool _cameraOff = false;
-  bool _speakerOn = false;
-
-  // ✅ NEW: Tracks if the active call is video (can be switched from voice)
+  bool _speakerOn = true;
   bool _isVideoActive = false;
+  bool _isScreenSharing = false;
 
   Timer? _durationTimer;
   int _callDurationSeconds = 0;
@@ -109,21 +116,25 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       _startIncomingCallTimer();
     } else if (widget.targetUserId != null && widget.channelName == null) {
       _callState = CallState.outgoing;
+      _isVideoActive = widget.isVideoCall ?? false;
       _startOutgoingCall();
     } else if (widget.channelName != null) {
       _callState = CallState.active;
-      _isVideoActive = widget.isVideoCall ?? false; // ✅ Initialize state
+      _isVideoActive = widget.isVideoCall ?? false;
       _initAgora();
     } else {
       _loadChatUsers();
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // OPTIONS & LIST (Luma styled)
+  // ═══════════════════════════════════════════════════════════════════════
   void _showCallOptions() {
     final callCode = CallService.generateChannelName();
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1a103c),
+      backgroundColor: _kDockBg,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -147,7 +158,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.05),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF8B5CF6).withOpacity(0.3)),
+                border: Border.all(color: _kAccent.withOpacity(0.3)),
               ),
               child: Column(
                 children: [
@@ -156,7 +167,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                   const SizedBox(height: 8),
                   SelectableText(callCode,
                       style: const TextStyle(
-                        color: Color(0xFF8B5CF6),
+                        color: _kAccent,
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 2,
@@ -190,7 +201,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             _buildOptionTile(
               icon: Icons.videocam,
               label: 'Start Video Call',
-              color: const Color(0xFF8B5CF6),
+              color: _kAccent,
               onTap: () {
                 Navigator.pop(context);
                 _startGroupCall(callCode, true);
@@ -217,7 +228,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     required IconData icon,
     required String label,
     required VoidCallback onTap,
-    Color color = const Color(0xFF8B5CF6),
+    Color color = _kAccent,
   }) {
     return GestureDetector(
       onTap: onTap,
@@ -269,7 +280,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
           return AlertDialog(
-            backgroundColor: const Color(0xFF1a103c),
+            backgroundColor: _kDockBg,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             title: const Text('Join Call by Code',
                 style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -300,23 +311,17 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
-                            color: !isVideo
-                                ? const Color(0xFF8B5CF6).withOpacity(0.3)
-                                : Colors.white.withOpacity(0.05),
+                            color: !isVideo ? _kAccent.withOpacity(0.3) : Colors.white.withOpacity(0.05),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: !isVideo
-                                    ? const Color(0xFF8B5CF6)
-                                    : Colors.white.withOpacity(0.1)),
+                                color: !isVideo ? _kAccent : Colors.white.withOpacity(0.1)),
                           ),
                           child: Column(children: [
-                            Icon(Icons.call,
-                                color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white54),
+                            Icon(Icons.call, color: !isVideo ? _kAccent : Colors.white54),
                             const SizedBox(height: 4),
                             Text('Voice',
                                 style: TextStyle(
-                                    color: !isVideo ? const Color(0xFF8B5CF6) : Colors.white54,
-                                    fontSize: 12)),
+                                    color: !isVideo ? _kAccent : Colors.white54, fontSize: 12)),
                           ]),
                         ),
                       ),
@@ -328,23 +333,17 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
-                            color: isVideo
-                                ? const Color(0xFF8B5CF6).withOpacity(0.3)
-                                : Colors.white.withOpacity(0.05),
+                            color: isVideo ? _kAccent.withOpacity(0.3) : Colors.white.withOpacity(0.05),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color: isVideo
-                                    ? const Color(0xFF8B5CF6)
-                                    : Colors.white.withOpacity(0.1)),
+                                color: isVideo ? _kAccent : Colors.white.withOpacity(0.1)),
                           ),
                           child: Column(children: [
-                            Icon(Icons.videocam,
-                                color: isVideo ? const Color(0xFF8B5CF6) : Colors.white54),
+                            Icon(Icons.videocam, color: isVideo ? _kAccent : Colors.white54),
                             const SizedBox(height: 4),
                             Text('Video',
                                 style: TextStyle(
-                                    color: isVideo ? const Color(0xFF8B5CF6) : Colors.white54,
-                                    fontSize: 12)),
+                                    color: isVideo ? _kAccent : Colors.white54, fontSize: 12)),
                           ]),
                         ),
                       ),
@@ -376,7 +375,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                   );
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF8B5CF6),
+                  backgroundColor: _kAccent,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
                 child: const Text('Join', style: TextStyle(color: Colors.white)),
@@ -465,7 +464,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   void _viewProfile(Map<String, dynamic> user) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
+      backgroundColor: _kDockBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -488,7 +487,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               image: user['avatar_url'] != null
                   ? DecorationImage(image: NetworkImage(user['avatar_url']), fit: BoxFit.cover)
                   : null,
-              color: const Color(0xFF8B5CF6),
+              color: _kAccent,
             ),
             child: user['avatar_url'] == null
                 ? Center(
@@ -508,7 +507,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             children: [
               _buildProfileActionButton(
                 icon: Icons.videocam,
-                color: const Color(0xFF8B5CF6),
+                color: _kAccent,
                 label: 'Video',
                 onTap: () {
                   Navigator.pop(context);
@@ -569,6 +568,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     );
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // SIGNALING
+  // ═══════════════════════════════════════════════════════════════════════
   Future<void> _startOutgoingCall() async {
     _callId = '${DateTime.now().millisecondsSinceEpoch}_${_randomString(6)}';
     _channelName = 'call_$_callId';
@@ -576,7 +578,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     await _sendCallInvitation();
     _listenForAnswer();
 
-    _timeoutTimer = Timer(const Duration(seconds: 30), () {
+    _timeoutTimer = Timer(const Duration(seconds: 45), () {
       if (mounted && _callState == CallState.outgoing) {
         _cancelCall();
         _goBackToList('No answer');
@@ -607,6 +609,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
           authProvider.displayName ??
           'Unknown';
 
+      // 1. RTDB signal (works when receiver's app is open/background)
       await CallNotificationService.sendCallFCM(
         targetUserId: widget.targetUserId!,
         callId: _callId!,
@@ -616,6 +619,33 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         channelName: _channelName!,
         isVideoCall: widget.isVideoCall!,
       );
+
+      // 2. Firestore call doc (GitHub Action sends FCM push when app is closed)
+      await FirebaseFirestore.instance.collection('call_signals').add({
+        'type': 'incoming_call',
+        'target_user_id': widget.targetUserId,
+        'call_id': _callId,
+        'caller_id': currentUserId,
+        'caller_name': callerName,
+        'caller_avatar': data?['avatar_url'] ?? '',
+        'channel_name': _channelName,
+        'is_video_call': widget.isVideoCall == true ? 'true' : 'false',
+        'sent_to_fcm': false,
+        'created_at': FieldValue.serverTimestamp(),
+      });
+
+      // 3. Also write a live badge to the user doc for instant listener fallback
+      await FirebaseFirestore.instance.collection('users').doc(widget.targetUserId).set({
+        'incoming_call': {
+          'call_id': _callId,
+          'caller_id': currentUserId,
+          'caller_name': callerName,
+          'caller_avatar': data?['avatar_url'] ?? '',
+          'channel_name': _channelName,
+          'is_video_call': widget.isVideoCall == true,
+          'at': FieldValue.serverTimestamp(),
+        }
+      }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('Error sending call invitation: $e');
     }
@@ -660,7 +690,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   }
 
   void _startIncomingCallTimer() {
-    _timeoutTimer = Timer(const Duration(seconds: 30), () {
+    _timeoutTimer = Timer(const Duration(seconds: 45), () {
       if (mounted && _callState == CallState.incoming) _declineCall();
     });
   }
@@ -682,7 +712,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         MaterialPageRoute(
           builder: (_) => CallScreen.active(
             channelName: signal.channelName!,
-            isVideoCall: signal.isVideoCall!,
+            isVideoCall: signal.isVideoCall ?? false,
             targetUserId: signal.callerId!,
             targetUserName: signal.callerName ?? 'Unknown',
           ),
@@ -726,6 +756,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // AGORA + LUMA-STYLED ACTIVE CALL UI
+  // ═══════════════════════════════════════════════════════════════════════
   Future<void> _initAgora() async {
     await [Permission.microphone, Permission.camera].request();
 
@@ -771,7 +804,6 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     setState(() => _initialized = true);
   }
 
-  // ✅ NEW: Switch an active voice call to video
   Future<void> _switchToVideoCall() async {
     final cam = await Permission.camera.request();
     if (!cam.isGranted) {
@@ -794,6 +826,26 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       }
     } catch (e) {
       debugPrint('Switch to video failed: $e');
+    }
+  }
+
+  Future<void> _toggleScreenShare() async {
+    if (_engine == null) return;
+    try {
+      if (!_isScreenSharing) {
+        await CallService.startScreenShare(_engine!);
+        setState(() => _isScreenSharing = true);
+      } else {
+        await CallService.stopScreenShare(_engine!, cameraOn: _isVideoActive && !_cameraOff);
+        setState(() => _isScreenSharing = false);
+      }
+    } catch (e) {
+      debugPrint('Screen share failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Screen share error: $e')),
+        );
+      }
     }
   }
 
@@ -877,7 +929,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0F),
+      backgroundColor: _kDarkBg,
       body: switch (_callState) {
         CallState.options => _buildCallOptionsPlaceholder(),
         CallState.list => _buildCallList(),
@@ -888,16 +940,14 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildCallOptionsPlaceholder() {
-    return const Center(
-      child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6))),
-    );
-  }
+  Widget _buildCallOptionsPlaceholder() => const Center(
+        child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(_kAccent)),
+      );
 
   Widget _buildCallList() {
     if (_loading) {
       return const Center(
-        child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6))),
+        child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(_kAccent)),
       );
     }
 
@@ -917,7 +967,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
             ElevatedButton(
               onPressed: () => Navigator.pushNamed(context, '/contacts'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF8B5CF6),
+                backgroundColor: _kAccent,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
@@ -977,7 +1027,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                     image: user['avatar_url'] != null
                         ? DecorationImage(image: NetworkImage(user['avatar_url']), fit: BoxFit.cover)
                         : null,
-                    color: const Color(0xFF8B5CF6),
+                    color: _kAccent,
                   ),
                   child: user['avatar_url'] == null
                       ? Center(
@@ -995,7 +1045,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: isOnline ? Colors.green : Colors.grey,
-                      border: Border.all(color: const Color(0xFF0A0A0F), width: 2),
+                      border: Border.all(color: _kDarkBg, width: 2),
                     ),
                   ),
                 ),
@@ -1019,7 +1069,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  icon: const Icon(Icons.videocam, color: Color(0xFF8B5CF6)),
+                  icon: const Icon(Icons.videocam, color: _kAccent),
                   onPressed: () => _startCall(user, true),
                 ),
                 IconButton(
@@ -1034,282 +1084,396 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     );
   }
 
+  // ─── Outgoing screen ───
   Widget _buildOutgoingCall() {
     final name = widget.targetUserName ?? 'Unknown';
-    return Center(
+    final avatar = widget.targetUserAvatar;
+    return SafeArea(
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              image: widget.targetUserAvatar != null
-                  ? DecorationImage(image: NetworkImage(widget.targetUserAvatar!), fit: BoxFit.cover)
-                  : null,
-              color: const Color(0xFF8B5CF6),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: Row(
+              children: [
+                _roundIcon(Icons.keyboard_arrow_down, () => Navigator.pop(context)),
+                const Spacer(),
+                Text(widget.isVideoCall == true ? 'Video calling...' : 'Voice calling...',
+                    style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 15)),
+                const Spacer(),
+                const SizedBox(width: 48),
+              ],
             ),
-            child: widget.targetUserAvatar == null
-                ? Center(
-                    child: Text(name[0].toUpperCase(),
-                        style: const TextStyle(fontSize: 48, color: Colors.white)))
-                : null,
           ),
+          const Spacer(flex: 2),
+          _avatar(avatar, name, 52),
           const SizedBox(height: 24),
-          Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
-          const SizedBox(height: 12),
+          Text(name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white)),
+          const SizedBox(height: 10),
           Text(widget.isVideoCall == true ? 'Video calling...' : 'Voice calling...',
-              style: const TextStyle(color: Colors.white54, fontSize: 16)),
-          const SizedBox(height: 48),
-          TweenAnimationBuilder(
-            tween: Tween(begin: 0.0, end: 1.0),
-            duration: const Duration(seconds: 1),
-            builder: (context, value, child) => Container(
-              width: 80 + (value * 40),
-              height: 80 + (value * 40),
-              decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF8B5CF6).withOpacity(0.3 * (1 - value))),
+              style: const TextStyle(color: Colors.white54, fontSize: 15)),
+          const Spacer(flex: 3),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 48),
+            child: _redEndButton(
+              label: 'Cancel',
+              onTap: () {
+                _cancelCall();
+                _goBackToList('Call cancelled');
+              },
             ),
           ),
-          const SizedBox(height: 48),
-          GestureDetector(
-            onTap: () {
-              _cancelCall();
-              _goBackToList('Call cancelled');
-            },
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-              child: const Icon(Icons.call_end, color: Colors.white, size: 32),
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text('Cancel', style: TextStyle(color: Colors.white54)),
         ],
       ),
     );
   }
 
+  // ─── Incoming screen ───
   Widget _buildIncomingCall() {
     final signal = widget.incomingSignal!;
     final name = signal.callerName ?? signal.callerId ?? 'Unknown';
-    return Center(
+    return SafeArea(
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              image: signal.callerAvatar != null
-                  ? DecorationImage(image: NetworkImage(signal.callerAvatar!), fit: BoxFit.cover)
-                  : null,
-              color: const Color(0xFF8B5CF6),
-            ),
-            child: signal.callerAvatar == null
-                ? Center(
-                    child: Text(name[0].toUpperCase(),
-                        style: const TextStyle(fontSize: 48, color: Colors.white)))
-                : null,
-          ),
+          const Spacer(flex: 2),
+          _avatar(signal.callerAvatar, name, 56),
           const SizedBox(height: 24),
-          Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
-          const SizedBox(height: 12),
+          Text(name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white)),
+          const SizedBox(height: 10),
           Text(signal.isVideoCall == true ? 'Incoming video call...' : 'Incoming voice call...',
-              style: const TextStyle(color: Colors.white54, fontSize: 16)),
-          const SizedBox(height: 48),
-          TweenAnimationBuilder(
-            tween: Tween(begin: 0.0, end: 1.0),
-            duration: const Duration(seconds: 1),
-            builder: (context, value, child) => Container(
-              width: 80 + (value * 40),
-              height: 80 + (value * 40),
-              decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF8B5CF6).withOpacity(0.3 * (1 - value))),
+              style: const TextStyle(color: Colors.white54, fontSize: 15)),
+          const Spacer(flex: 3),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 48),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _redEndButton(label: 'Decline', onTap: _declineCall),
+                const SizedBox(width: 64),
+                Column(
+                  children: [
+                    GestureDetector(
+                      onTap: _acceptCall,
+                      child: Container(
+                        width: 68,
+                        height: 68,
+                        decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
+                        child: Icon(signal.isVideoCall == true ? Icons.videocam : Icons.call,
+                            color: Colors.white, size: 30),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text('Accept', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  ],
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 48),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Column(
-                children: [
-                  GestureDetector(
-                    onTap: _declineCall,
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-                      child: const Icon(Icons.call_end, color: Colors.white, size: 32),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text('Decline', style: TextStyle(color: Colors.white54)),
-                ],
-              ),
-              const SizedBox(width: 48),
-              Column(
-                children: [
-                  GestureDetector(
-                    onTap: _acceptCall,
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
-                      child: Icon(signal.isVideoCall == true ? Icons.videocam : Icons.call,
-                          color: Colors.white, size: 32),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text('Accept', style: TextStyle(color: Colors.white54)),
-                ],
-              ),
-            ],
           ),
         ],
       ),
     );
   }
 
+  // ─── Active call: Luma styled WhatsApp dock ───
   Widget _buildActiveCall() {
     final name = widget.targetUserName ?? 'Unknown';
+    if (!_initialized) {
+      return const Center(
+        child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(_kAccent)),
+      );
+    }
     return SafeArea(
-      child: !_initialized
-          ? const Center(
-              child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6))))
-          : Stack(
-              children: [
-                _isVideoActive
-                    ? (_remoteUid != null
-                        ? AgoraVideoView(
-                            controller: VideoViewController.remote(
-                              rtcEngine: _engine!,
-                              canvas: VideoCanvas(uid: _remoteUid),
-                              connection: RtcConnection(channelId: widget.channelName!),
-                            ),
-                          )
-                        : const Center(
-                            child: Text('Waiting for remote user...', style: TextStyle(color: Colors.white))))
-                    : Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 120,
-                              height: 120,
-                              decoration: const BoxDecoration(
-                                  shape: BoxShape.circle, color: Color(0xFF8B5CF6)),
-                              child: Center(
-                                  child: Text(name[0].toUpperCase(),
-                                      style: const TextStyle(fontSize: 48, color: Colors.white))),
-                            ),
-                            const SizedBox(height: 16),
-                            Text(name,
-                                style: const TextStyle(
-                                    fontSize: 20, color: Colors.white, fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 8),
-                            Text(
-                                _remoteUid != null
-                                    ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
-                                    : 'Connecting...',
-                                style: const TextStyle(color: Colors.white54)),
-                          ],
-                        ),
+      child: Stack(
+        children: [
+          // Video layer
+          _isVideoActive && !_isScreenSharing
+              ? (_remoteUid != null
+                  ? AgoraVideoView(
+                      controller: VideoViewController.remote(
+                        rtcEngine: _engine!,
+                        canvas: VideoCanvas(uid: _remoteUid),
+                        connection: RtcConnection(channelId: widget.channelName!),
                       ),
-                if (_isVideoActive)
-                  Align(
-                    alignment: Alignment.topLeft,
-                    child: SizedBox(
-                      width: 120,
-                      height: 160,
-                      child: _localUserJoined
-                          ? (_cameraOff
-                              ? Container(
-                                  color: Colors.black,
-                                  child: const Center(
-                                      child: Icon(Icons.videocam_off, color: Colors.white54)))
-                              : AgoraVideoView(
-                                  controller: VideoViewController(
-                                      rtcEngine: _engine!, canvas: const VideoCanvas(uid: 0)),
-                                ))
-                          : const Center(
-                              child: CircularProgressIndicator(
-                                  valueColor: AlwaysStoppedAnimation(Color(0xFF8B5CF6)))),
-                    ),
-                  ),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_callDurationSeconds > 0)
-                          Text(_formatDuration(_callDurationSeconds),
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _buildControlButton(
-                              icon: _muted ? Icons.mic_off : Icons.mic,
-                              color: _muted ? Colors.red : Colors.white24,
-                              onTap: _toggleMute,
-                            ),
-                            const SizedBox(width: 16),
-                            _buildControlButton(
-                              icon: _speakerOn ? Icons.volume_up : Icons.volume_off,
-                              color: _speakerOn ? const Color(0xFF8B5CF6) : Colors.white24,
-                              onTap: _toggleSpeaker,
-                            ),
-                            const SizedBox(width: 16),
-                            // ✅ Video / Switch-to-Video button always visible
-                            _buildControlButton(
-                              icon: _isVideoActive
-                                  ? (_cameraOff ? Icons.videocam_off : Icons.videocam)
-                                  : Icons.videocam,
-                              color: _isVideoActive
-                                  ? (_cameraOff ? Colors.red : Colors.white24)
-                                  : const Color(0xFF8B5CF6),
-                              onTap: () {
-                                if (_isVideoActive) {
-                                  _toggleCamera();
-                                } else {
-                                  _switchToVideoCall();
-                                }
-                              },
-                            ),
-                            const SizedBox(width: 16),
-                            GestureDetector(
-                              onTap: _endCall,
-                              child: Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-                                child: const Icon(Icons.call_end, color: Colors.white, size: 32),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                    )
+                  : const Center(
+                      child: Text('Waiting for remote user...', style: TextStyle(color: Colors.white))))
+              : Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _avatar(null, name, 50),
+                      const SizedBox(height: 16),
+                      Text(name, style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      Text(
+                        _remoteUid != null
+                            ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
+                            : 'Connecting...',
+                        style: const TextStyle(color: Colors.white54),
+                      ),
+                    ],
                   ),
                 ),
+
+          // Local preview (when video active)
+          if (_isVideoActive && !_isScreenSharing)
+            Positioned(
+              top: 80,
+              left: 16,
+              child: SizedBox(
+                width: 110,
+                height: 150,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: _localUserJoined
+                      ? (_cameraOff
+                          ? Container(
+                              color: Colors.black,
+                              child: const Center(
+                                  child: Icon(Icons.videocam_off, color: Colors.white54)))
+                          : AgoraVideoView(
+                              controller: VideoViewController(
+                                  rtcEngine: _engine!, canvas: const VideoCanvas(uid: 0)),
+                            ))
+                      : const Center(
+                          child: CircularProgressIndicator(
+                              valueColor: AlwaysStoppedAnimation(_kAccent))),
+                ),
+              ),
+            ),
+
+          // Screen share indicator
+          if (_isScreenSharing)
+            Positioned(
+              top: 88,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: _kDockBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: _kAccent),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.screen_share, size: 15, color: _kAccent),
+                      SizedBox(width: 6),
+                      Text('Sharing screen', style: TextStyle(color: Colors.white, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          // Top bar (WhatsApp-like)
+          Positioned(
+            top: 8,
+            left: 8,
+            right: 8,
+            child: Row(
+              children: [
+                _roundIcon(Icons.close_fullscreen, () => Navigator.pop(context)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14),
+                      ),
+                      Text(
+                        _remoteUid != null
+                            ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
+                            : 'Connecting...',
+                        style: const TextStyle(color: Colors.white60, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                _roundIcon(Icons.person_add_alt, () {}),
               ],
             ),
+          ),
+
+          // Bottom control dock (Luma dark)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 14,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              decoration: BoxDecoration(
+                color: _kDockBg,
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black.withOpacity(0.45),
+                      blurRadius: 20,
+                      offset: const Offset(0, 6)),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _dockButton(
+                        icon: _speakerOn ? Icons.headset : Icons.headset_off,
+                        label: 'Speaker',
+                        active: _speakerOn,
+                        onTap: _toggleSpeaker,
+                      ),
+                      _dockButton(
+                        icon: _isVideoActive
+                            ? (_cameraOff ? Icons.videocam_off : Icons.videocam)
+                            : Icons.videocam,
+                        label: 'Video',
+                        active: _isVideoActive && !_cameraOff,
+                        onTap: () {
+                          if (!_isVideoActive) {
+                            _switchToVideoCall();
+                          } else {
+                            _toggleCamera();
+                          }
+                        },
+                      ),
+                      _dockButton(
+                        icon: _muted ? Icons.mic_off : Icons.mic,
+                        label: 'Mute',
+                        active: _muted,
+                        onTap: _toggleMute,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _dockButton(
+                        icon: Icons.more_horiz,
+                        label: 'More',
+                        onTap: () {},
+                      ),
+                      _dockButton(
+                        icon: _isScreenSharing ? Icons.stop_screen_share : Icons.screen_share,
+                        label: 'Share',
+                        active: _isScreenSharing,
+                        onTap: _toggleScreenShare,
+                      ),
+                      Column(
+                        children: [
+                          GestureDetector(
+                            onTap: _endCall,
+                            child: Container(
+                              width: 56,
+                              height: 56,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFE53935),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.call_end, color: Colors.white, size: 28),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text('End', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildControlButton({required IconData icon, required Color color, required VoidCallback onTap}) {
+  Widget _dockButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool active = false,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: active ? _kAccent : _kCircleBg,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: Colors.white, size: 26),
+          ),
+          const SizedBox(height: 6),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  Widget _roundIcon(IconData icon, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        child: Icon(icon, color: Colors.white, size: 24),
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: _kCircleBg,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, color: Colors.white, size: 22),
       ),
+    );
+  }
+
+  Widget _avatar(String? url, String name, double radius) {
+    return Container(
+      width: radius * 2,
+      height: radius * 2,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: _kAccent,
+        image: url != null && url.isNotEmpty
+            ? DecorationImage(image: NetworkImage(url), fit: BoxFit.cover)
+            : null,
+      ),
+      child: (url == null || url.isEmpty)
+          ? Center(
+              child: Text(
+                name.isNotEmpty ? name[0].toUpperCase() : '?',
+                style: TextStyle(fontSize: radius * 0.6, color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            )
+          : null,
+    );
+  }
+
+  Widget _redEndButton({required String label, required VoidCallback onTap}) {
+    return Column(
+      children: [
+        GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 68,
+            height: 68,
+            decoration: const BoxDecoration(color: Color(0xFFE53935), shape: BoxShape.circle),
+            child: const Icon(Icons.call_end, color: Colors.white, size: 30),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+      ],
     );
   }
 }
