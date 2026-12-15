@@ -97,6 +97,72 @@ class AuraAuthProvider extends ChangeNotifier {
     }
   }
 
+  // PASTE THIS METHOD INSIDE AuraAuthProvider (lib/providers/auth_provider.dart),
+// for example right above `Future<void> signOut() async {`.
+// No new imports needed: everything it uses is already imported there.
+
+  /// ==================== SWITCH ACCOUNT (no login needed) ====================
+  /// Swaps the active session to another account that was already signed in
+  /// on this phone. Reads the target profile from Firestore, ends the current
+  /// session, and rewrites the mock_* session keys so `_initAuth` restores it
+  /// on the next app start.
+  Future<void> switchAccount(String targetUid) async {
+    if (targetUid == currentUserId) return;
+    _setLoading(true);
+    try {
+      final doc = await _firestore.collection('users').doc(targetUid).get();
+      if (!doc.exists) throw Exception('Account no longer exists');
+      final data = doc.data()!;
+
+      // 1. End the current session (mark offline BEFORE the id changes)
+      try {
+        await OnlineStatusService.setOffline();
+      } catch (_) {}
+      // _initAuth prefers a Firebase user over the mock session, so the
+      // Firebase session must go or the old account comes back on restart.
+      if (_user != null) {
+        await _auth.signOut();
+        _user = null;
+      }
+
+      // 2. Load the target account into memory
+      _mockUserId = targetUid;
+      _isAuthenticated = true;
+      _phoneNumber = data['phone'] as String?;
+      _email = data['email'] as String?;
+      _userName = data['username'] as String?;
+      _displayName = data['display_name'] as String?;
+      _userBio = data['bio'] as String?;
+      _userPhotoUrl =
+          data['avatar_base64'] as String? ?? data['avatar_url'] as String?;
+
+      // 3. Persist it as the active session
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('mock_user_id', targetUid);
+      await prefs.setString('mock_phone', _phoneNumber ?? '');
+      await prefs.setString('mock_username', _userName ?? '');
+      await prefs.setString('mock_display_name', _displayName ?? '');
+      await prefs.setString('mock_bio', _userBio ?? '');
+      await prefs.setString('mock_avatar', _userPhotoUrl ?? '');
+      await prefs.setString('mock_email', _email ?? '');
+
+      try {
+        final settingsProvider = SettingsProvider();
+        settingsProvider.setMockUserId(targetUid);
+      } catch (e) {
+        debugPrint('SettingsProvider sync error: $e');
+      }
+
+      await OnlineStatusService.setOnline();
+      notifyListeners();
+    } catch (e) {
+      _error = 'Switch account failed: $e';
+      rethrow; // settings screen shows "Could not switch account"
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   Future<Map<String, dynamic>?> getUserProfile(String userId) async {
     try {
       final doc = await _firestore.collection('users').doc(userId).get();
