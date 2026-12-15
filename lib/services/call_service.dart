@@ -92,13 +92,14 @@ class CallService {
     );
   }
 
-  // ✅ Screen sharing — correct for agora_rtc_engine 6.6.4
-  // ScreenCaptureParameters2 takes captureAudio + videoCaptureParameters: ScreenCaptureParameters
+  // ✅ Correct for agora_rtc_engine 6.6.4
+  // ScreenCaptureParameters2 uses: captureAudio, captureVideo, videoParams (ScreenVideoParameters)
   static Future<void> startScreenShare(RtcEngine engine) async {
     await engine.startScreenCapture(
       const ScreenCaptureParameters2(
         captureAudio: true,
-        videoCaptureParameters: ScreenCaptureParameters(
+        captureVideo: true,
+        videoParams: ScreenVideoParameters(
           dimensions: VideoDimensions(width: 720, height: 1280),
           frameRate: 15,
         ),
