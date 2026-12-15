@@ -15,7 +15,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
 import '../../services/cloudinary_service.dart';
 import 'luma_premium_screen.dart';
-import 'luma_star_screen.dart';
+import '../../services/account_manager.dart';
 
 const String _cloudName = 'dn2mwp1lc';
 const String _uploadPreset = 'aura_chat';
@@ -65,18 +65,425 @@ class AppLocalizations {
       'network_usage': 'Network usage, auto-download',
       'app_language': 'App Language',
       'english_default': 'English (device default)',
-      'help': 'Help',
-      'help_center': 'Help center, contact us, privacy policy',
-      'invite_friends': 'Invite Friends',
       'log_out': 'Log Out',
       'version': 'Luma Chat v1.0.0',
       'select_language': 'Select Language',
       'cancel': 'Cancel',
       'preferences': 'Preferences',
       'save': 'Save',
+      'accounts': 'Accounts',
+      'add_account': 'Add account',
+      'add_account_sub': 'Sign in with another number (max 2)',
+      'luma_premium': 'Luma Premium',
     },
-    // Keep your existing es/fr/ha/yo/ig maps here (you can delete the
-    // phone_* keys from them, they are no longer used)
+    'es': {
+      'settings': 'Ajustes',
+      'account': 'Cuenta',
+      'security_change_number': 'Seguridad, cambiar número',
+      'privacy': 'Privacidad',
+      'block_contacts': 'Bloquear contactos, mensajes temporales',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Foto, emoji, GIF o video',
+      'chats': 'Chats',
+      'theme_wallpapers': 'Tema, fondos de pantalla, historial',
+      'notifications': 'Notificaciones',
+      'message_group_call_tones': 'Tonos de mensajes, grupos y llamadas',
+      'storage_and_data': 'Almacenamiento y datos',
+      'network_usage': 'Uso de red, descarga automática',
+      'app_language': 'Idioma de la app',
+      'log_out': 'Cerrar sesión',
+      'select_language': 'Seleccionar idioma',
+      'cancel': 'Cancelar',
+      'preferences': 'Preferencias',
+      'save': 'Guardar',
+      'accounts': 'Cuentas',
+      'add_account': 'Añadir cuenta',
+      'add_account_sub': 'Inicia sesión con otro número (máx. 2)',
+    },
+    'fr': {
+      'settings': 'Paramètres',
+      'account': 'Compte',
+      'security_change_number': 'Sécurité, changer de numéro',
+      'privacy': 'Confidentialité',
+      'block_contacts': 'Contacts bloqués, messages éphémères',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Photo, emoji, GIF ou vidéo',
+      'chats': 'Discussions',
+      'theme_wallpapers': 'Thème, fonds d\'écran, historique',
+      'notifications': 'Notifications',
+      'message_group_call_tones': 'Sons des messages, groupes et appels',
+      'storage_and_data': 'Stockage et données',
+      'network_usage': 'Utilisation du réseau, téléchargement auto',
+      'app_language': 'Langue de l\'application',
+      'log_out': 'Se déconnecter',
+      'select_language': 'Choisir la langue',
+      'cancel': 'Annuler',
+      'preferences': 'Préférences',
+      'save': 'Enregistrer',
+      'accounts': 'Comptes',
+      'add_account': 'Ajouter un compte',
+      'add_account_sub': 'Connectez un autre numéro (2 max)',
+    },
+    'de': {
+      'settings': 'Einstellungen',
+      'account': 'Konto',
+      'security_change_number': 'Sicherheit, Nummer ändern',
+      'privacy': 'Datenschutz',
+      'block_contacts': 'Kontakte blockieren, verschwindende Nachrichten',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Foto, Emoji, GIF oder Video',
+      'chats': 'Chats',
+      'theme_wallpapers': 'Design, Hintergründe, Chatverlauf',
+      'notifications': 'Benachrichtigungen',
+      'message_group_call_tones': 'Nachrichten-, Gruppen- und Anruftöne',
+      'storage_and_data': 'Speicher und Daten',
+      'network_usage': 'Netzwerknutzung, Auto-Download',
+      'app_language': 'App-Sprache',
+      'log_out': 'Abmelden',
+      'select_language': 'Sprache auswählen',
+      'cancel': 'Abbrechen',
+      'preferences': 'Einstellungen',
+      'save': 'Speichern',
+      'accounts': 'Konten',
+      'add_account': 'Konto hinzufügen',
+      'add_account_sub': 'Mit einer anderen Nummer anmelden (max. 2)',
+    },
+    'pt': {
+      'settings': 'Configurações',
+      'account': 'Conta',
+      'security_change_number': 'Segurança, alterar número',
+      'privacy': 'Privacidade',
+      'block_contacts': 'Bloquear contatos, mensagens temporárias',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Foto, emoji, GIF ou vídeo',
+      'chats': 'Conversas',
+      'theme_wallpapers': 'Tema, planos de fundo, histórico',
+      'notifications': 'Notificações',
+      'message_group_call_tones': 'Sons de mensagens, grupos e chamadas',
+      'storage_and_data': 'Armazenamento e dados',
+      'network_usage': 'Uso de rede, download automático',
+      'app_language': 'Idioma do app',
+      'log_out': 'Sair',
+      'select_language': 'Selecionar idioma',
+      'cancel': 'Cancelar',
+      'preferences': 'Preferências',
+      'save': 'Salvar',
+      'accounts': 'Contas',
+      'add_account': 'Adicionar conta',
+      'add_account_sub': 'Entre com outro número (máx. 2)',
+    },
+    'it': {
+      'settings': 'Impostazioni',
+      'account': 'Account',
+      'security_change_number': 'Sicurezza, cambia numero',
+      'privacy': 'Privacy',
+      'block_contacts': 'Blocca contatti, messaggi effimeri',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Foto, emoji, GIF o video',
+      'chats': 'Chat',
+      'theme_wallpapers': 'Tema, sfondi, cronologia',
+      'notifications': 'Notifiche',
+      'message_group_call_tones': 'Suoni di messaggi, gruppi e chiamate',
+      'storage_and_data': 'Archiviazione e dati',
+      'network_usage': 'Uso della rete, download automatico',
+      'app_language': 'Lingua dell\'app',
+      'log_out': 'Esci',
+      'select_language': 'Seleziona lingua',
+      'cancel': 'Annulla',
+      'preferences': 'Preferenze',
+      'save': 'Salva',
+      'accounts': 'Account',
+      'add_account': 'Aggiungi account',
+      'add_account_sub': 'Accedi con un altro numero (max 2)',
+    },
+    'ar': {
+      'settings': 'الإعدادات',
+      'account': 'الحساب',
+      'security_change_number': 'الأمان، تغيير الرقم',
+      'privacy': 'الخصوصية',
+      'block_contacts': 'حظر جهات الاتصال، الرسائل المؤقتة',
+      'avatar': 'الصورة الرمزية',
+      'create_edit_photo': 'صورة، إيموجي، GIF أو فيديو',
+      'chats': 'المحادثات',
+      'theme_wallpapers': 'السمة، الخلفيات، سجل المحادثات',
+      'notifications': 'الإشعارات',
+      'message_group_call_tones': 'نغمات الرسائل والمجموعات والمكالمات',
+      'storage_and_data': 'التخزين والبيانات',
+      'network_usage': 'استخدام الشبكة، التنزيل التلقائي',
+      'app_language': 'لغة التطبيق',
+      'log_out': 'تسجيل الخروج',
+      'select_language': 'اختر اللغة',
+      'cancel': 'إلغاء',
+      'preferences': 'التفضيلات',
+      'save': 'حفظ',
+      'accounts': 'الحسابات',
+      'add_account': 'إضافة حساب',
+      'add_account_sub': 'سجّل الدخول برقم آخر (حد أقصى 2)',
+    },
+    'hi': {
+      'settings': 'सेटिंग्स',
+      'account': 'खाता',
+      'security_change_number': 'सुरक्षा, नंबर बदलें',
+      'privacy': 'गोपनीयता',
+      'block_contacts': 'संपर्क ब्लॉक करें, गायब होने वाले संदेश',
+      'avatar': 'अवतार',
+      'create_edit_photo': 'फोटो, इमोजी, GIF या वीडियो',
+      'chats': 'चैट',
+      'theme_wallpapers': 'थीम, वॉलपेपर, चैट इतिहास',
+      'notifications': 'सूचनाएं',
+      'message_group_call_tones': 'संदेश, ग्रुप और कॉल टोन',
+      'storage_and_data': 'स्टोरेज और डेटा',
+      'network_usage': 'नेटवर्क उपयोग, ऑटो-डाउनलोड',
+      'app_language': 'ऐप की भाषा',
+      'log_out': 'लॉग आउट',
+      'select_language': 'भाषा चुनें',
+      'cancel': 'रद्द करें',
+      'preferences': 'प्राथमिकताएं',
+      'save': 'सहेजें',
+      'accounts': 'खाते',
+      'add_account': 'खाता जोड़ें',
+      'add_account_sub': 'दूसरे नंबर से लॉग इन करें (अधिकतम 2)',
+    },
+    'zh': {
+      'settings': '设置',
+      'account': '账号',
+      'security_change_number': '安全、更换号码',
+      'privacy': '隐私',
+      'block_contacts': '屏蔽联系人、阅后即焚消息',
+      'avatar': '头像',
+      'create_edit_photo': '照片、表情、GIF 或视频',
+      'chats': '聊天',
+      'theme_wallpapers': '主题、壁纸、聊天记录',
+      'notifications': '通知',
+      'message_group_call_tones': '消息、群组和通话铃声',
+      'storage_and_data': '存储和数据',
+      'network_usage': '网络使用、自动下载',
+      'app_language': '应用语言',
+      'log_out': '退出登录',
+      'select_language': '选择语言',
+      'cancel': '取消',
+      'preferences': '偏好设置',
+      'save': '保存',
+      'accounts': '账号管理',
+      'add_account': '添加账号',
+      'add_account_sub': '使用其他号码登录（最多 2 个）',
+    },
+    'ja': {
+      'settings': '設定',
+      'account': 'アカウント',
+      'security_change_number': 'セキュリティ、番号変更',
+      'privacy': 'プライバシー',
+      'block_contacts': '連絡先のブロック、消えるメッセージ',
+      'avatar': 'アバター',
+      'create_edit_photo': '写真、絵文字、GIF、動画',
+      'chats': 'トーク',
+      'theme_wallpapers': 'テーマ、壁紙、トーク履歴',
+      'notifications': '通知',
+      'message_group_call_tones': 'メッセージ、グループ、通話の着信音',
+      'storage_and_data': 'ストレージとデータ',
+      'network_usage': 'ネットワーク使用状況、自動ダウンロード',
+      'app_language': 'アプリの言語',
+      'log_out': 'ログアウト',
+      'select_language': '言語を選択',
+      'cancel': 'キャンセル',
+      'preferences': '環境設定',
+      'save': '保存',
+      'accounts': 'アカウント一覧',
+      'add_account': 'アカウントを追加',
+      'add_account_sub': '別の番号でログイン（最大2つ）',
+    },
+    'ko': {
+      'settings': '설정',
+      'account': '계정',
+      'security_change_number': '보안, 번호 변경',
+      'privacy': '개인정보 보호',
+      'block_contacts': '연락처 차단, 사라지는 메시지',
+      'avatar': '아바타',
+      'create_edit_photo': '사진, 이모지, GIF 또는 동영상',
+      'chats': '채팅',
+      'theme_wallpapers': '테마, 배경화면, 채팅 기록',
+      'notifications': '알림',
+      'message_group_call_tones': '메시지, 그룹, 통화 알림음',
+      'storage_and_data': '저장공간 및 데이터',
+      'network_usage': '네트워크 사용량, 자동 다운로드',
+      'app_language': '앱 언어',
+      'log_out': '로그아웃',
+      'select_language': '언어 선택',
+      'cancel': '취소',
+      'preferences': '환경설정',
+      'save': '저장',
+      'accounts': '계정 목록',
+      'add_account': '계정 추가',
+      'add_account_sub': '다른 번호로 로그인 (최대 2개)',
+    },
+    'ru': {
+      'settings': 'Настройки',
+      'account': 'Аккаунт',
+      'security_change_number': 'Безопасность, смена номера',
+      'privacy': 'Конфиденциальность',
+      'block_contacts': 'Блокировка контактов, исчезающие сообщения',
+      'avatar': 'Аватар',
+      'create_edit_photo': 'Фото, эмодзи, GIF или видео',
+      'chats': 'Чаты',
+      'theme_wallpapers': 'Тема, обои, история чатов',
+      'notifications': 'Уведомления',
+      'message_group_call_tones': 'Звуки сообщений, групп и звонков',
+      'storage_and_data': 'Хранилище и данные',
+      'network_usage': 'Использование сети, автозагрузка',
+      'app_language': 'Язык приложения',
+      'log_out': 'Выйти',
+      'select_language': 'Выберите язык',
+      'cancel': 'Отмена',
+      'preferences': 'Предпочтения',
+      'save': 'Сохранить',
+      'accounts': 'Аккаунты',
+      'add_account': 'Добавить аккаунт',
+      'add_account_sub': 'Войти с другим номером (макс. 2)',
+    },
+    'tr': {
+      'settings': 'Ayarlar',
+      'account': 'Hesap',
+      'security_change_number': 'Güvenlik, numara değiştir',
+      'privacy': 'Gizlilik',
+      'block_contacts': 'Kişileri engelle, kaybolan mesajlar',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Fotoğraf, emoji, GIF veya video',
+      'chats': 'Sohbetler',
+      'theme_wallpapers': 'Tema, duvar kağıtları, sohbet geçmişi',
+      'notifications': 'Bildirimler',
+      'message_group_call_tones': 'Mesaj, grup ve arama sesleri',
+      'storage_and_data': 'Depolama ve veri',
+      'network_usage': 'Ağ kullanımı, otomatik indirme',
+      'app_language': 'Uygulama dili',
+      'log_out': 'Çıkış yap',
+      'select_language': 'Dil seçin',
+      'cancel': 'İptal',
+      'preferences': 'Tercihler',
+      'save': 'Kaydet',
+      'accounts': 'Hesaplar',
+      'add_account': 'Hesap ekle',
+      'add_account_sub': 'Başka bir numarayla giriş yap (en fazla 2)',
+    },
+    'sw': {
+      'settings': 'Mipangilio',
+      'account': 'Akaunti',
+      'security_change_number': 'Usalama, badilisha namba',
+      'privacy': 'Faragha',
+      'block_contacts': 'Zuia anwani, ujumbe unaopotea',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Picha, emoji, GIF au video',
+      'chats': 'Gumzo',
+      'theme_wallpapers': 'Mandhari, mandhari nyuma, historia ya gumzo',
+      'notifications': 'Arifa',
+      'message_group_call_tones': 'Milio ya ujumbe, vikundi na simu',
+      'storage_and_data': 'Hifadhi na data',
+      'network_usage': 'Matumizi ya mtandao, upakuaji otomatiki',
+      'app_language': 'Lugha ya programu',
+      'log_out': 'Toka',
+      'select_language': 'Chagua lugha',
+      'cancel': 'Ghairi',
+      'preferences': 'Mapendeleo',
+      'save': 'Hifadhi',
+      'accounts': 'Akaunti',
+      'add_account': 'Ongeza akaunti',
+      'add_account_sub': 'Ingia kwa namba nyingine (hadi 2)',
+    },
+    'id': {
+      'settings': 'Pengaturan',
+      'account': 'Akun',
+      'security_change_number': 'Keamanan, ubah nomor',
+      'privacy': 'Privasi',
+      'block_contacts': 'Blokir kontak, pesan sementara',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Foto, emoji, GIF atau video',
+      'chats': 'Obrolan',
+      'theme_wallpapers': 'Tema, wallpaper, riwayat obrolan',
+      'notifications': 'Notifikasi',
+      'message_group_call_tones': 'Nada pesan, grup & panggilan',
+      'storage_and_data': 'Penyimpanan dan data',
+      'network_usage': 'Penggunaan jaringan, unduh otomatis',
+      'app_language': 'Bahasa aplikasi',
+      'log_out': 'Keluar',
+      'select_language': 'Pilih bahasa',
+      'cancel': 'Batal',
+      'preferences': 'Preferensi',
+      'save': 'Simpan',
+      'accounts': 'Akun',
+      'add_account': 'Tambah akun',
+      'add_account_sub': 'Masuk dengan nomor lain (maks. 2)',
+    },
+    'ha': {
+      'settings': 'Saituna',
+      'account': 'Asusun',
+      'security_change_number': 'Tsaro, canza lamba',
+      'privacy': 'Sirri',
+      'block_contacts': 'Toshe lambobi, saƙonnin da ke gushewa',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Hoto, emoji, GIF ko bidiyo',
+      'chats': 'Hira',
+      'theme_wallpapers': 'Jigo, fuskar bangon waya, tarihin hira',
+      'notifications': 'Sanarwa',
+      'message_group_call_tones': 'Sautin saƙo, ƙungiya da kira',
+      'storage_and_data': 'Ajiya da bayanai',
+      'network_usage': 'Amfani da intanet, saukewa ta atomatik',
+      'app_language': 'Harshen manhaja',
+      'log_out': 'Fita',
+      'select_language': 'Zaɓi harshe',
+      'cancel': 'Soke',
+      'preferences': 'Zaɓuɓɓuka',
+      'save': 'Ajiye',
+      'accounts': 'Asusu',
+      'add_account': 'Ƙara asusu',
+      'add_account_sub': 'Shiga da wata lamba (har guda 2)',
+    },
+    'yo': {
+      'settings': 'Àwọn Ètò',
+      'account': 'Àkọọ́lù',
+      'security_change_number': 'Ààbò, yí nọ́ńbà padà',
+      'privacy': 'Ìpamọ́',
+      'block_contacts': 'Dínà àwọn olùbáṣepọ̀, àwọn ìfiránṣẹ́ tó ń parẹ́',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Fọ́tò, emoji, GIF tàbí fídíò',
+      'chats': 'Àwọn ìjíròrò',
+      'theme_wallpapers': 'Àwòrán, ẹ̀hìn ojú-ìwé, ìtàn ìjíròrò',
+      'notifications': 'Àwọn ìfitónilétí',
+      'message_group_call_tones': 'Ohun ìfiránṣẹ́, ẹgbẹ́ àti ìpè',
+      'storage_and_data': 'Ibi ìpamọ́ àti dátà',
+      'network_usage': 'Lílo nẹ́tíwọ́ọ̀kì, ìgbàsílẹ̀ aládàáṣe',
+      'app_language': 'Èdè ìṣàfilọ́lẹ̀',
+      'log_out': 'Jáde',
+      'select_language': 'Yan èdè',
+      'cancel': 'Fagilé',
+      'preferences': 'Àwọn ìfẹ́ràn',
+      'save': 'Fipamọ́',
+      'accounts': 'Àwọn àkọọ́lù',
+      'add_account': 'Fi àkọọ́lù kún',
+      'add_account_sub': 'Wọlé pẹ̀lú nọ́ńbà míràn (méjì péré)',
+    },
+    'ig': {
+      'settings': 'Ntọala',
+      'account': 'Akaụntụ',
+      'security_change_number': 'Nchekwa, gbanwee nọmba',
+      'privacy': 'Nzuzo',
+      'block_contacts': 'Gbochie kọntaktị, ozi na-efunahụ',
+      'avatar': 'Avatar',
+      'create_edit_photo': 'Foto, emoji, GIF ma ọ bụ vidiyo',
+      'chats': 'Mkparịta ụka',
+      'theme_wallpapers': 'Isiokwu, wallpaper, akụkọ mkparịta ụka',
+      'notifications': 'Ọkwa',
+      'message_group_call_tones': 'Ụda ozi, otu na oku',
+      'storage_and_data': 'Nchekwa na data',
+      'network_usage': 'Iji netwọk, ibudata na-akpaghị aka',
+      'app_language': 'Asụsụ ngwa',
+      'log_out': 'Pụọ',
+      'select_language': 'Họrọ asụsụ',
+      'cancel': 'Kagbuo',
+      'preferences': 'Mmasị',
+      'save': 'Chekwaa',
+      'accounts': 'Akaụntụ',
+      'add_account': 'Tinye akaụntụ',
+      'add_account_sub': 'Banye site na nọmba ọzọ (nke abụọ naanị)',
+    },
   };
 
   static String get(String key) {
@@ -89,6 +496,18 @@ class AppLocalizations {
         {'code': 'en', 'name': 'English'},
         {'code': 'es', 'name': 'Español'},
         {'code': 'fr', 'name': 'Français'},
+        {'code': 'de', 'name': 'Deutsch'},
+        {'code': 'pt', 'name': 'Português'},
+        {'code': 'it', 'name': 'Italiano'},
+        {'code': 'ar', 'name': 'العربية'},
+        {'code': 'hi', 'name': 'हिन्दी'},
+        {'code': 'zh', 'name': '中文'},
+        {'code': 'ja', 'name': '日本語'},
+        {'code': 'ko', 'name': '한국어'},
+        {'code': 'ru', 'name': 'Русский'},
+        {'code': 'tr', 'name': 'Türkçe'},
+        {'code': 'sw', 'name': 'Kiswahili'},
+        {'code': 'id', 'name': 'Bahasa Indonesia'},
         {'code': 'ha', 'name': 'Hausa'},
         {'code': 'yo', 'name': 'Yorùbá'},
         {'code': 'ig', 'name': 'Igbo'},
@@ -109,12 +528,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isPremium = false;
   String? _emojiStatusUrl;
   List<_CustomEmoji>? _customEmojis;
+  List<SavedAccount> _accounts = [];
+  String? _currentUid;
 
   @override
   void initState() {
     super.initState();
     _loadLanguage();
     _loadUserFlags();
+    _loadAccounts();
   }
 
   // Reads premium flag + current emoji status from the user's Firestore doc
@@ -134,6 +556,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
       });
     } catch (_) {}
+  }
+
+
+  // =========================================================================
+  // MULTI-ACCOUNT (max 2)
+  // =========================================================================
+  Future<void> _loadAccounts() async {
+    try {
+      final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+      final uid = auth.user?.uid ?? auth.mockUserId;
+      if (uid == null) return;
+      await AccountManager.upsert(SavedAccount(
+        uid: uid,
+        name: auth.displayName ?? auth.userName ?? 'Account',
+        email: auth.email ?? '',
+        photoUrl: auth.userPhotoUrl,
+      ));
+      final list = await AccountManager.load();
+      if (!mounted) return;
+      setState(() {
+        _accounts = list;
+        _currentUid = uid;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _addAccount() async {
+    if (_accounts.length >= AccountManager.maxAccounts) {
+      _toast('You can only have ${AccountManager.maxAccounts} accounts');
+      return;
+    }
+    await _loadAccounts(); // make sure the current account is saved first
+    if (!mounted) return;
+    Navigator.pushNamed(context, '/phone_entry');
+  }
+
+  Future<void> _switchAccount(SavedAccount acc) async {
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    try {
+      await auth.switchAccount(acc.uid); // no login needed
+      if (!mounted) return;
+      // '/' is AuthRouter: it reloads the session and ChatProvider user
+      Navigator.pushNamedAndRemoveUntil(context, '/', (r) => false);
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Could not switch account');
+    }
+  }
+
+  List<Widget> _accountTiles(ThemeData theme) {
+    final others = _accounts.where((a) => a.uid != _currentUid).toList();
+    return [
+      ...others.map((a) => ListTile(
+            leading: CircleAvatar(
+              backgroundImage: (a.photoUrl != null &&
+                      a.photoUrl!.isNotEmpty &&
+                      !_isVideoUrl(a.photoUrl))
+                  ? NetworkImage(a.photoUrl!)
+                  : null,
+              child: (a.photoUrl == null ||
+                      a.photoUrl!.isEmpty ||
+                      _isVideoUrl(a.photoUrl))
+                  ? Text(a.name.isNotEmpty ? a.name[0].toUpperCase() : '?')
+                  : null,
+            ),
+            title: Text(a.name),
+            subtitle: Text('Switch to this account'),
+            trailing: const Icon(Icons.swap_horiz),
+            onTap: () => _switchAccount(a),
+          )),
+      if (_accounts.length < AccountManager.maxAccounts)
+        _tile(
+          theme,
+          icon: Icons.person_add_alt_1_outlined,
+          title: AppLocalizations.get('add_account'),
+          subtitle: AppLocalizations.get('add_account_sub'),
+          onTap: _addAccount,
+        ),
+    ];
   }
 
   Future<void> _loadLanguage() async {
@@ -878,14 +1379,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   // =========================================================================
-  // LOGOUT: wipe LOCAL data only (never Firebase), then go to splash
+  // LOGOUT: wipe ALL local data (never Firebase), then go to phone entry
   // =========================================================================
   Future<void> _clearLocalData() async {
-    // 1. Local session / mock id / cached user data
+    // 1. Everything in SharedPreferences (session, saved accounts, language...)
     final prefs = await SharedPreferences.getInstance();
-    final keepLang = prefs.getString('app_language');
     await prefs.clear();
-    if (keepLang != null) await prefs.setString('app_language', keepLang);
+    AppLocalizations.currentLanguage = 'en';
 
     // 2. Cached images
     PaintingBinding.instance.imageCache.clear();
@@ -995,10 +1495,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await _clearLocalData(); // wipes local storage, mock id session, caches
       if (!mounted) return;
 
-      // Always land on splash, clear the whole stack
+      // Always land on the phone entry screen, clear the whole stack
       Navigator.pushNamedAndRemoveUntil(
         context,
-        '/splash', // ⚠️ must match your splash route name
+        '/phone_entry',
         (route) => false,
       );
     } catch (e) {
@@ -1156,54 +1656,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
 
-                  // ── LUMA PREMIUM (glass) ──
-                  _glassCard(
-                    theme: theme,
-                    margin:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    padding: const EdgeInsets.all(16),
-                    borderRadius: 16,
-                    borderColor: const Color(0xFFD4A73A).withOpacity(0.6),
-                    gradientColors: const [
-                      Color(0xFF2B2B2B),
-                      Color(0xFF1A1A1A)
-                    ],
-                    child: Row(
-                      children: [
-                        const Icon(Icons.stars,
-                            color: Color(0xFFD4A73A), size: 32),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Luma Premium',
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16),
-                              ),
-                              Text(
-                                'Get exclusive features • $premiumPriceText',
-                                style: const TextStyle(
-                                    color: Colors.white70, fontSize: 13),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right, color: Colors.white54),
-                      ],
-                    ),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const LumaPremiumScreen()),
-                    ),
-                  ),
-
-                  Divider(height: 0.5, color: theme.dividerColor),
-
                   // ── ACCOUNT ──
                   _sectionTitle(theme, AppLocalizations.get('account')),
                   _tile(
@@ -1241,6 +1693,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   Divider(height: 0.5, color: theme.dividerColor),
 
+                  // ── ACCOUNTS (switch / add, max 2) ──
+                  _sectionTitle(theme, AppLocalizations.get('accounts')),
+                  ..._accountTiles(theme),
+
+                  Divider(height: 0.5, color: theme.dividerColor),
+
                   // ── PREFERENCES ──
                   _sectionTitle(theme, AppLocalizations.get('preferences')),
                   _tile(
@@ -1274,12 +1732,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _tile(
                     theme,
-                    icon: Icons.auto_awesome_outlined,
-                    title: 'Luma Star',
-                    subtitle: 'Unlock exclusive perks',
+                    icon: Icons.workspace_premium_outlined,
+                    title: AppLocalizations.get('luma_premium'),
+                    subtitle: 'Get exclusive features • $premiumPriceText',
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const LumaStarScreen()),
+                      MaterialPageRoute(
+                          builder: (_) => const LumaPremiumScreen()),
                     ),
                   ),
                   _tile(
@@ -1296,25 +1755,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: 'Import chat history from backup',
                     onTap: () =>
                         Navigator.pushNamed(context, '/restore_chats'),
-                  ),
-
-                  Divider(height: 0.5, color: theme.dividerColor),
-
-                  // ── HELP ──
-                  _sectionTitle(theme, AppLocalizations.get('help')),
-                  _tile(
-                    theme,
-                    icon: Icons.help_outline,
-                    title: AppLocalizations.get('help'),
-                    subtitle: AppLocalizations.get('help_center'),
-                    onTap: () => _toast('Help center coming soon'),
-                  ),
-                  _tile(
-                    theme,
-                    icon: Icons.people_outline,
-                    title: AppLocalizations.get('invite_friends'),
-                    onTap: () =>
-                        Navigator.pushNamed(context, '/invite_friends'),
                   ),
 
                   Divider(height: 0.5, color: theme.dividerColor),
