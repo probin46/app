@@ -38,6 +38,8 @@ class _StatusScreenState extends State<StatusScreen> {
   bool _readReceipts = true;
   String _query = '';
   final _searchCtrl = TextEditingController();
+  StreamSubscription? _liveSub;
+  Timer? _liveDebounce;
   Audience _defaultAudience = const Audience(AudienceMode.contacts);
 
   List<StatusGroup> get _allGroups => [..._recent, ..._viewed];
@@ -59,11 +61,25 @@ class _StatusScreenState extends State<StatusScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadPrefs();
       _loadAll();
+      // Reload automatically when anyone posts / deletes a status.
+      var first = true;
+      _liveSub = StatusService.watchRecent().listen((_) {
+        if (first) {
+          first = false;
+          return;
+        }
+        _liveDebounce?.cancel();
+        _liveDebounce = Timer(const Duration(milliseconds: 600), () {
+          if (mounted) _loadAll();
+        });
+      }, onError: (_) {});
     });
   }
 
   @override
   void dispose() {
+    _liveSub?.cancel();
+    _liveDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
