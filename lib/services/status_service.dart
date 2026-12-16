@@ -126,58 +126,88 @@ class StatusService {
 
   // ── Read ──────────────────────────────────────────────────────────────────
 
-  static Future<List<Map<String, dynamic>>> getContactStatuses(
-      String userId) async {
-    // 1. Get my contacts
-    final contactsSnap = await _db
-        .collection('users')
-        .doc(userId)
-        .collection('contacts')
-        .get();
-        
-    final myContactIds = <String>{};
-    for (final doc in contactsSnap.docs) {
-      final data = doc.data();
-      final cid = data['contact_user_id'] as String?;
-      if (cid != null && cid.isNotEmpty) {
-        myContactIds.add(cid);
+  static String _ownerOf(Map<String, dynamic> d) =>
+      (d['user_id'] ?? d['uid'] ?? d['owner_id'] ?? d['author_id'] ?? d['sender_id'])
+          ?.toString() ??
+      '';
+
+  /// People whose statuses I can see: saved contacts + everyone I have a chat with.
+  static Future<Set<String>> _knownPeople(String userId) async {
+    final ids = <String>{};
+    try {
+      final contactsSnap =
+          await _db.collection('users').doc(userId).collection('contacts').get();
+      for (final doc in contactsSnap.docs) {
+        final cid = doc.data()['contact_user_id']?.toString();
+        if (cid != null && cid.isNotEmpty) ids.add(cid);
+        ids.add(doc.id);
       }
-      // Also add the document ID just in case it was saved as the UID
-      if (doc.id.length > 20) {
-        myContactIds.add(doc.id);
-      }
+    } catch (e) {
+      debugPrint('[STATUS] contacts read failed: $e');
     }
-
-    if (myContactIds.isEmpty) return [];
-
-    final now = Timestamp.fromDate(DateTime.now());
-    final raw = <Map<String, dynamic>>[];
-
-    // 2. Fetch statuses in batches of 10 (Firestore whereIn limit)
-    final idsList = myContactIds.toList();
-    for (var i = 0; i < idsList.length; i += 10) {
-      final batch = idsList.sublist(i, i + 10 > idsList.length ? idsList.length : i + 10);
-      
-      final snap = await _db
-          .collection(_statuses)
-          .where('user_id', whereIn: batch)
-          .where('expires_at', isGreaterThan: now)
+    try {
+      final chats = await _db
+          .collection('chats')
+          .where('participants', arrayContains: userId)
+          .limit(300)
           .get();
-
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        // Ensure we use the actual user ID
-        final sUid = (data['user_id'] ?? data['uid'] ?? data['owner_id'] ?? data['author_id'] ?? data['sender_id'])?.toString() ?? '';
-        
-        if (sUid.isNotEmpty) {
-          raw.add(<String, dynamic>{'id': doc.id, ...data, 'user_id': sUid});
+      for (final c in chats.docs) {
+        final data = c.data();
+        final t = (data['type'] ?? 'direct').toString();
+        if (t == 'group' || t == 'channel') continue;
+        final p = data['participants'];
+        if (p is List) {
+          for (final x in p) {
+            ids.add(x.toString());
+          }
         }
       }
+    } catch (e) {
+      debugPrint('[STATUS] chats read failed: $e');
+    }
+    ids.remove(userId);
+    return ids;
+  }
+
+  /// Same query the main screen uses for the rings (single field, no composite
+  /// index needed), then filtered on the phone.
+  static Future<List<Map<String, dynamic>>> getContactStatuses(
+      String userId) async {
+    final known = await _knownPeople(userId);
+    if (known.isEmpty) return [];
+
+    final nowDt = DateTime.now();
+    final cutoff = Timestamp.fromDate(nowDt.subtract(_lifetime));
+    final snap = await _db
+        .collection(_statuses)
+        .where('created_at', isGreaterThan: cutoff)
+        .orderBy('created_at', descending: true)
+        .limit(400)
+        .get();
+
+    final raw = <Map<String, dynamic>>[];
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      final owner = _ownerOf(data);
+      if (owner.isEmpty || owner == userId || !known.contains(owner)) continue;
+      final exp = data['expires_at'];
+      if (exp is Timestamp && exp.toDate().isBefore(nowDt)) continue;
+      raw.add(<String, dynamic>{'id': doc.id, ...data, 'user_id': owner});
     }
 
-    // 3. Filter out hidden statuses and attach user profiles
     final visible = raw.where((s) => _canView(s, userId)).toList();
     return _attachOwners(visible, userId);
+  }
+
+  /// Live signal for the Status screen: fires whenever any status changes.
+  static Stream<QuerySnapshot<Map<String, dynamic>>> watchRecent() {
+    final cutoff = Timestamp.fromDate(DateTime.now().subtract(_lifetime));
+    return _db
+        .collection(_statuses)
+        .where('created_at', isGreaterThan: cutoff)
+        .orderBy('created_at', descending: true)
+        .limit(400)
+        .snapshots();
   }
 
   // NEW: Fetch contacts for the Privacy Sheet
@@ -203,15 +233,18 @@ class StatusService {
   }
 
   static Future<List<Map<String, dynamic>>> getMyStatuses(String userId) async {
-    final now = Timestamp.fromDate(DateTime.now());
+    final nowDt = DateTime.now();
     final snap = await _db
         .collection(_statuses)
         .where('user_id', isEqualTo: userId)
-        .where('expires_at', isGreaterThan: now)
         .get();
-    final list = snap.docs
-        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
-        .toList();
+    final list = <Map<String, dynamic>>[];
+    for (final d in snap.docs) {
+      final data = d.data();
+      final exp = data['expires_at'];
+      if (exp is Timestamp && exp.toDate().isBefore(nowDt)) continue;
+      list.add(<String, dynamic>{'id': d.id, ...data});
+    }
     list.sort(_newestFirst);
     return list;
   }
@@ -250,7 +283,7 @@ class StatusService {
         'is_mine': s['user_id'] == viewerId,
         'likes': s['likes'] ?? <String>[],
         'users': {
-          'username': o['username'] ?? 'Unknown',
+          'username': o['display_name'] ?? o['username'] ?? 'Unknown',
           'avatar_url': o['avatar_url'],
         },
       };
@@ -331,7 +364,7 @@ class StatusService {
       final u = users[d.id] ?? const <String, dynamic>{};
       return <String, dynamic>{
         'user_id': d.id,
-        'username': u['username'] ?? 'Unknown',
+        'username': u['display_name'] ?? u['username'] ?? 'Unknown',
         'avatar_url': u['avatar_url'],
         'viewed_at': d.data()['viewed_at'],
       };
