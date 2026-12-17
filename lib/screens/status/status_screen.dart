@@ -9,12 +9,22 @@ import 'package:image_picker/image_picker.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
+import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/status_service.dart';
-import '../../utils/luma_toast.dart'; // ✅ Added LumaToast
 import 'status_editor.dart';
 import 'status_shared.dart';
 import 'status_viewer.dart';
+
+/// Same user lookup the chat screen uses (works for mock / phone logins too).
+String? _resolveUid(BuildContext context) {
+  try {
+    final a = Provider.of<LumaAuthProvider>(context, listen: false);
+    final u = a.user?.uid ?? a.mockUserId;
+    if (u != null && u.toString().isNotEmpty) return u.toString();
+  } catch (_) {}
+  return FirebaseAuth.instance.currentUser?.uid;
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // STATUS SCREEN
@@ -87,7 +97,7 @@ class _StatusScreenState extends State<StatusScreen> {
   // ── Data ──────────────────────────────────────────────────────────────────
 
   Future<void> _loadPrefs() async {
-    final uid = currentUid(context);
+    final uid = _resolveUid(context);
     if (uid == null) return;
     final doc =
         await FirebaseFirestore.instance.collection('users').doc(uid).get();
@@ -103,7 +113,7 @@ class _StatusScreenState extends State<StatusScreen> {
   }
 
   Future<void> _loadAll() async {
-    final uid = currentUid(context);
+    final uid = _resolveUid(context);
     if (uid == null) {
       if (mounted) setState(() => _loading = false);
       return;
@@ -145,7 +155,7 @@ class _StatusScreenState extends State<StatusScreen> {
     } catch (e) {
       debugPrint('[STATUS] load failed: $e');
       if (mounted) setState(() => _loading = false);
-      LumaToast.error(context, 'Could not load statuses: $e'); // ✅ Using LumaToast
+      StatusToast.error(context, 'Could not load statuses: $e'); // ✅ Using LumaToast
     }
   }
 
@@ -154,11 +164,8 @@ class _StatusScreenState extends State<StatusScreen> {
       ((s['viewed_by'] as List?)?.contains(uid) ?? false));
 
   Future<void> _publish(Draft d) async {
-    final uid = currentUid(context);
-    if (uid == null || FirebaseAuth.instance.currentUser == null) {
-      LumaToast.error(context, 'Sign in with your account to post statuses'); // ✅
-      return;
-    }
+    final uid = _resolveUid(context);
+    if (uid == null) return;
     setState(() => _busy = true);
     try {
       String? url;
@@ -192,10 +199,10 @@ class _StatusScreenState extends State<StatusScreen> {
         audienceIds: d.audience.ids,
       );
       await _loadAll();
-      if (mounted) LumaToast.success(context, 'Status posted successfully!'); // ✅
+      if (mounted) StatusToast.success(context, 'Status posted successfully!'); // ✅
     } catch (e) {
       debugPrint('[STATUS] publish failed: $e');
-      if (mounted) LumaToast.error(context, "Couldn't post: $e"); // ✅
+      if (mounted) StatusToast.error(context, "Couldn't post: $e"); // ✅
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -204,7 +211,7 @@ class _StatusScreenState extends State<StatusScreen> {
   // ── Navigation ────────────────────────────────────────────────────────────
 
   void _openViewer(List<StatusGroup> list, StatusGroup g) {
-    final uid = currentUid(context);
+    final uid = _resolveUid(context);
     final index = list.indexOf(g);
     if (uid == null || index < 0) return;
     Navigator.push(
@@ -294,7 +301,7 @@ class _StatusScreenState extends State<StatusScreen> {
   }
 
   void _showPrivacySheet() {
-    final uid = currentUid(context);
+    final uid = _resolveUid(context);
     if (uid == null) return;
     showModalBottomSheet(
       context: context,
@@ -327,7 +334,7 @@ class _StatusScreenState extends State<StatusScreen> {
   Future<void> _pickFromGallery() async {
     final perm = await PhotoManager.requestPermissionExtend();
     if (!perm.isAuth) {
-      LumaToast.warning(context, 'Allow photo access to pick media'); // ✅
+      StatusToast.warning(context, 'Allow photo access to pick media'); // ✅
       return;
     }
     if (!mounted) return;
@@ -342,12 +349,12 @@ class _StatusScreenState extends State<StatusScreen> {
     if (asset == null) return;
     final isVideo = asset.type == AssetType.video;
     if (isVideo && asset.videoDuration.inSeconds > 60) {
-      LumaToast.warning(context, 'Videos must be 60 seconds or shorter'); // ✅
+      StatusToast.warning(context, 'Videos must be 60 seconds or shorter'); // ✅
       return;
     }
     final file = await asset.file;
     if (file == null) {
-      LumaToast.error(context, "Couldn't open that file"); // ✅
+      StatusToast.error(context, "Couldn't open that file"); // ✅
       return;
     }
     if (!mounted) return;
@@ -355,7 +362,7 @@ class _StatusScreenState extends State<StatusScreen> {
   }
 
   Future<void> _editAndPost(File file, {required bool isVideo}) async {
-    final uid = currentUid(context);
+    final uid = _resolveUid(context);
     if (uid == null) return;
     final draft = await Navigator.push<Draft>(
       context,
@@ -373,7 +380,7 @@ class _StatusScreenState extends State<StatusScreen> {
   }
 
   Future<void> _openTextComposer() async {
-    final uid = currentUid(context);
+    final uid = _resolveUid(context);
     if (uid == null) return;
     final draft = await Navigator.push<Draft>(
       context,
@@ -633,7 +640,7 @@ class _StatusScreenState extends State<StatusScreen> {
   }
 
   Widget _groupTile(ThemeData theme, StatusGroup g, List<StatusGroup> list) {
-    final uid = currentUid(context) ?? '';
+    final uid = _resolveUid(context) ?? '';
     final seen = _isSeen(g, uid);
     final last = g.items.last;
     return InkWell(
@@ -991,11 +998,11 @@ class _PrivacySheetState extends State<PrivacySheet> {
 
   Future<List<String>?> _showContactPicker(String title, List<String> initialSelected) async {
     if (_loadingContacts) {
-      LumaToast.info(context, 'Loading contacts...');
+      StatusToast.info(context, 'Loading contacts...');
       return null;
     }
     if (_contacts.isEmpty) {
-      LumaToast.warning(context, 'No Luma contacts found. Add contacts first.');
+      StatusToast.warning(context, 'No Luma contacts found. Add contacts first.');
       return null;
     }
 
@@ -1112,6 +1119,138 @@ class _PrivacySheetState extends State<PrivacySheet> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+// ════════════════════════════════════════════════════════════════════════════
+// STATUS TOAST (small Telegram-style pill, lives inside this file)
+// ════════════════════════════════════════════════════════════════════════════
+class StatusToast {
+  static OverlayEntry? _entry;
+  static GlobalKey<_StatusToastViewState>? _key;
+  static Timer? _timer;
+
+  static void success(BuildContext c, String m) => _show(c, m, Icons.check_circle_rounded, const Color(0xFF4CD964));
+  static void error(BuildContext c, String m) => _show(c, m, Icons.error_rounded, const Color(0xFFFF5A52));
+  static void warning(BuildContext c, String m) => _show(c, m, Icons.warning_amber_rounded, const Color(0xFFFFB340));
+  static void info(BuildContext c, String m) => _show(c, m, Icons.info_rounded, const Color(0xFF6AB3F3));
+
+  static void _show(BuildContext context, String message, IconData icon, Color color) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _removeNow();
+    final key = GlobalKey<_StatusToastViewState>();
+    _key = key;
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _StatusToastView(
+        key: key,
+        message: message,
+        icon: icon,
+        color: color,
+        onGone: () {
+          if (identical(_entry, entry)) _removeNow();
+        },
+      ),
+    );
+    _entry = entry;
+    overlay.insert(entry);
+    _timer = Timer(const Duration(milliseconds: 2400), () {
+      final s = _key?.currentState;
+      if (s != null) {
+        s.dismiss();
+      } else {
+        _removeNow();
+      }
+    });
+  }
+
+  static void _removeNow() {
+    _timer?.cancel();
+    try {
+      _entry?.remove();
+    } catch (_) {}
+    _entry = null;
+    _key = null;
+  }
+}
+
+class _StatusToastView extends StatefulWidget {
+  final String message;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onGone;
+  const _StatusToastView({super.key, required this.message, required this.icon, required this.color, required this.onGone});
+
+  @override
+  State<_StatusToastView> createState() => _StatusToastViewState();
+}
+
+class _StatusToastViewState extends State<_StatusToastView> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c.forward();
+  }
+
+  Future<void> dismiss() async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      await _c.reverse();
+    } catch (_) {}
+    widget.onGone();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic, reverseCurve: Curves.easeIn);
+    return Positioned(
+      left: 24,
+      right: 24,
+      bottom: mq.viewInsets.bottom + mq.padding.bottom + 96,
+      child: IgnorePointer(
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, 0.5), end: Offset.zero).animate(curve),
+          child: FadeTransition(
+            opacity: curve,
+            child: Center(
+              child: Material(
+                color: const Color(0xE61C1C1E),
+                borderRadius: BorderRadius.circular(14),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 340),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(widget.icon, size: 17, color: widget.color),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(widget.message, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.2)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
