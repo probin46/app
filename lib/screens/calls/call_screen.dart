@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
@@ -81,50 +83,156 @@ class CallScreen extends StatefulWidget {
   State<CallScreen> createState() => _CallScreenState();
 }
 
-class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
+/// Where the call is, as the user sees it:
+/// Calling → Ringing → Connecting → 00:00 (connected) → Call ended
+enum _Phase { calling, ringing, connecting, connected, ended }
+
+const List<List<Color>> _kGradients = [
+  [Color(0xFF1B3A5C), Color(0xFF0E1621)],
+  [Color(0xFF3B2A5E), Color(0xFF12101F)],
+  [Color(0xFF14504A), Color(0xFF0A1A1A)],
+  [Color(0xFF5C2A3A), Color(0xFF1A0E14)],
+  [Color(0xFF3F4A1E), Color(0xFF12140A)],
+];
+
+class _CallScreenState extends State<CallScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   CallState _callState = CallState.list;
   List<Map<String, dynamic>> _users = [];
   bool _loading = true;
 
+  // ── call identity ──
   String? _callId;
   String? _channelName;
-  Timer? _timeoutTimer;
+  String? _myId;
+  String? _peerId;
+  String _peerName = 'Unknown';
+  String? _peerAvatar;
+  ImageProvider? _peerImage;
+  bool _isCaller = false;
+  bool _isGroup = false;
 
+  // ── call progress ──
+  _Phase _phase = _Phase.calling;
+  String? _endedReason;
+  bool _ending = false;
+  bool _engineReleased = false;
+  bool _reconnecting = false;
+  int _dots = 0;
+
+  Timer? _timeoutTimer; // ringing timeout (caller)
+  Timer? _connectTimer; // "accepted but never connected" timeout
+  Timer? _durationTimer;
+  Timer? _dotsTimer;
+  Timer? _hideControlsTimer;
+  StreamSubscription<CallSignal>? _signalSub;
+  late final AnimationController _pulse;
+
+  // ── Agora ──
   RtcEngine? _engine;
   bool _localUserJoined = false;
-  int? _remoteUid;
+  final Set<int> _remoteUids = {};
   bool _initialized = false;
   bool _muted = false;
   bool _cameraOff = false;
-  bool _speakerOn = true;
+  bool _speakerOn = false;
   bool _isVideoActive = false;
   bool _isScreenSharing = false;
+  bool _remoteMuted = false;
+  bool _remoteVideoOn = false;
 
-  Timer? _durationTimer;
   int _callDurationSeconds = 0;
+
+  // ── video UI ──
+  bool _controlsVisible = true;
+  bool _swapped = false;
+  Offset? _pip;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))
+      ..repeat();
+    _warmBackend();
 
     if (widget.showOptions) {
       _callState = CallState.options;
       WidgetsBinding.instance.addPostFrameCallback((_) => _showCallOptions());
     } else if (widget.incomingSignal != null) {
+      final s = widget.incomingSignal!;
       _callState = CallState.incoming;
+      _peerId = s.callerId;
+      _peerName = s.callerName ?? s.callerId ?? 'Unknown';
+      _callId = s.callId;
+      _setPeerAvatar(s.callerAvatar);
+      _startDotsTimer();
+      _listenForSignals();
       _startIncomingCallTimer();
     } else if (widget.targetUserId != null && widget.channelName == null) {
       _callState = CallState.outgoing;
+      _isCaller = true;
+      _peerId = widget.targetUserId;
+      _peerName = widget.targetUserName ?? 'Unknown';
+      _setPeerAvatar(widget.targetUserAvatar);
       _isVideoActive = widget.isVideoCall ?? false;
+      _speakerOn = _isVideoActive;
+      _loadPeerProfile();
       _startOutgoingCall();
     } else if (widget.channelName != null) {
       _callState = CallState.active;
+      _channelName = widget.channelName;
+      _peerId = widget.targetUserId;
+      _peerName = widget.targetUserName ?? 'Unknown';
+      _isGroup = widget.targetUserId == 'group_call' || widget.targetUserId == 'unknown';
       _isVideoActive = widget.isVideoCall ?? false;
-      _initAgora();
+      _speakerOn = _isVideoActive;
+      _phase = _Phase.connecting;
+      _startDotsTimer();
+      if (!_isGroup) _startConnectTimeout();
+      _loadPeerProfile();
+      unawaited(_initAgora());
     } else {
       _loadChatUsers();
     }
+  }
+
+  String get _displayName => _isGroup ? 'Group Call' : _peerName;
+
+  void _setPeerAvatar(String? raw) {
+    _peerAvatar = raw;
+    _peerImage = _avatarProvider(raw);
+  }
+
+  ImageProvider? _avatarProvider(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final lower = raw.toLowerCase().split('?').first;
+    // Video avatars can't be drawn as an image
+    if (lower.endsWith('.mp4') || lower.endsWith('.mov') || lower.endsWith('.webm')) return null;
+    if (raw.startsWith('http')) return NetworkImage(raw);
+    try {
+      final b64 = raw.contains(',') ? raw.split(',').last : raw;
+      return MemoryImage(base64Decode(b64));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Calls started from a chat or from "accept" only know the id, so fetch the photo.
+  Future<void> _loadPeerProfile() async {
+    final id = _peerId;
+    if (id == null || _isGroup || _peerImage != null) return;
+    try {
+      final doc = await FirebaseFirestore.instance.collection('users').doc(id).get();
+      final d = doc.data();
+      if (d == null || !mounted) return;
+      setState(() {
+        _setPeerAvatar((d['avatar_url'] ?? d['avatar_base64']) as String?);
+        if (_peerName == 'Unknown') {
+          _peerName = (d['username'] ?? d['display_name'] ?? 'Unknown').toString();
+        }
+      });
+    } catch (_) {}
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -570,170 +678,236 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
 
   // ═══════════════════════════════════════════════════════════════════════
   // SIGNALING
+  //
+  // How it works now: the CALLER joins the Agora room straight away and waits
+  // in it (like WhatsApp). When the other person accepts, they join the same
+  // room. "Remote user joined" is what flips the screen to Connected, so the
+  // call no longer depends on a single "answered" message arriving.
   // ═══════════════════════════════════════════════════════════════════════
+  static const String _backendHost = 'aurachat-backend-5utu.onrender.com';
+
+  /// Render's free plan puts the server to sleep. Waking it as soon as a call
+  /// screen opens means the token request during the call answers in seconds
+  /// instead of leaving the call stuck.
+  void _warmBackend() {
+    unawaited(http
+        .get(Uri.https(_backendHost, '/'))
+        .timeout(const Duration(seconds: 60))
+        .catchError((_) => http.Response('', 500)));
+  }
+
   Future<void> _startOutgoingCall() async {
+    final auth = Provider.of<AuraAuthProvider>(context, listen: false);
+    _myId = auth.currentUserId;
     _callId = '${DateTime.now().millisecondsSinceEpoch}_${_randomString(6)}';
     _channelName = 'call_$_callId';
+    _phase = _Phase.calling;
+    _startDotsTimer();
+    _listenForSignals();
 
-    await _sendCallInvitation();
-    _listenForAnswer();
+    // Join the room while the invitation is being delivered
+    final joining = _initAgora();
+    final delivered = await _sendCallInvitation();
+    if (!mounted || _ending) return;
+
+    if (!delivered) {
+      _endWith("Couldn't place the call");
+      return;
+    }
+
+    if (_phase == _Phase.calling) setState(() => _phase = _Phase.ringing);
 
     _timeoutTimer = Timer(const Duration(seconds: 45), () {
-      if (mounted && _callState == CallState.outgoing) {
-        _cancelCall();
-        _goBackToList('No answer');
+      if (mounted && !_ending && _phase != _Phase.connected && _phase != _Phase.connecting) {
+        _endWith('No answer');
       }
     });
+    await joining;
   }
 
   String _randomString(int length) {
     const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    final rand = DateTime.now().millisecondsSinceEpoch;
-    return List.generate(length, (i) => chars[(rand + i) % chars.length]).join();
+    final rand = Random();
+    return List.generate(length, (_) => chars[rand.nextInt(chars.length)]).join();
   }
 
-  Future<void> _sendCallInvitation() async {
-    final authProvider = Provider.of<AuraAuthProvider>(context, listen: false);
-    final currentUserId = authProvider.currentUserId;
-    if (currentUserId == null || widget.targetUserId == null) return;
+  /// Each delivery route is tried on its own, so one failing (for example a
+  /// Firestore rule) doesn't stop the others. Returns true if any one worked.
+  Future<bool> _sendCallInvitation() async {
+    final auth = Provider.of<AuraAuthProvider>(context, listen: false);
+    final currentUserId = auth.currentUserId;
+    final targetId = widget.targetUserId;
+    if (currentUserId == null || targetId == null) return false;
 
+    Map<String, dynamic>? data;
     try {
       final profile = await FirebaseFirestore.instance.collection('users').doc(currentUserId).get();
-      final data = profile.data();
+      data = profile.data();
+    } catch (e) {
+      debugPrint('Caller profile error: $e');
+    }
 
-      String callerName = data?['username'] ??
-          data?['display_name'] ??
-          data?['displayName'] ??
-          data?['name'] ??
-          authProvider.userName ??
-          authProvider.displayName ??
-          'Unknown';
+    final String callerName = (data?['username'] ??
+            data?['display_name'] ??
+            data?['displayName'] ??
+            data?['name'] ??
+            auth.userName ??
+            auth.displayName ??
+            'Unknown')
+        .toString();
+    final callerAvatar = data?['avatar_url'] ?? data?['avatar_base64'];
+    final isVideo = widget.isVideoCall == true;
+    var delivered = false;
 
-      // 1. RTDB signal (works when receiver's app is open/background)
-      await CallNotificationService.sendCallFCM(
-        targetUserId: widget.targetUserId!,
+    // 1. Live signal (receiver's app open / background)
+    try {
+      // sendCallFCM does not throw, it returns false when it fails
+      final ok = await CallNotificationService.sendCallFCM(
+        targetUserId: targetId,
         callId: _callId!,
         callerId: currentUserId,
         callerName: callerName,
-        callerAvatar: data?['avatar_url'] ?? data?['avatar_base64'],
+        callerAvatar: callerAvatar?.toString(),
         channelName: _channelName!,
-        isVideoCall: widget.isVideoCall!,
+        isVideoCall: isVideo,
       );
+      if (ok) delivered = true;
+    } catch (e) {
+      debugPrint('sendCallFCM failed: $e');
+    }
 
-      // 2. Firestore call doc (GitHub Action sends FCM push when app is closed)
+    // 2. Firestore doc (the push-sender action picks this up when the app is closed)
+    try {
       await FirebaseFirestore.instance.collection('call_signals').add({
         'type': 'incoming_call',
-        'target_user_id': widget.targetUserId,
+        'target_user_id': targetId,
         'call_id': _callId,
         'caller_id': currentUserId,
         'caller_name': callerName,
         'caller_avatar': data?['avatar_url'] ?? '',
         'channel_name': _channelName,
-        'is_video_call': widget.isVideoCall == true ? 'true' : 'false',
+        'is_video_call': isVideo ? 'true' : 'false',
         'sent_to_fcm': false,
         'created_at': FieldValue.serverTimestamp(),
       });
+      delivered = true;
+    } catch (e) {
+      debugPrint('call_signals write failed: $e');
+    }
 
-      // 3. Also write a live badge to the user doc for instant listener fallback
-      await FirebaseFirestore.instance.collection('users').doc(widget.targetUserId).set({
+    // 3. Badge on the user doc (instant listener fallback)
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(targetId).set({
         'incoming_call': {
           'call_id': _callId,
           'caller_id': currentUserId,
           'caller_name': callerName,
           'caller_avatar': data?['avatar_url'] ?? '',
           'channel_name': _channelName,
-          'is_video_call': widget.isVideoCall == true,
+          'is_video_call': isVideo,
           'at': FieldValue.serverTimestamp(),
         }
       }, SetOptions(merge: true));
+      delivered = true;
     } catch (e) {
-      debugPrint('Error sending call invitation: $e');
+      debugPrint('incoming_call badge failed: $e');
     }
+
+    return delivered;
   }
 
-  void _listenForAnswer() {
-    CallSignalingService.onCallSignal.listen((signal) {
-      if (signal.type == CallSignalType.answered && signal.callId == _callId) {
-        _timeoutTimer?.cancel();
+  void _listenForSignals() {
+    _signalSub?.cancel();
+    _signalSub = CallSignalingService.onCallSignal.listen((signal) {
+      if (!mounted || _ending || signal.callId == null || signal.callId != _callId) return;
 
-        if (signal.accepted == true && mounted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CallScreen.active(
-                channelName: _channelName!,
-                isVideoCall: widget.isVideoCall!,
-                targetUserId: widget.targetUserId!,
-                targetUserName: widget.targetUserName!,
-              ),
-            ),
-          );
-        } else if (mounted) {
-          _goBackToList('Call declined');
+      if (signal.type == CallSignalType.ended) {
+        if (_callState == CallState.incoming) {
+          // Caller hung up while it was still ringing
+          _ending = true;
+          _timeoutTimer?.cancel();
+          _saveMissedCallLog(widget.incomingSignal!);
+          Navigator.of(context).pop();
+        } else {
+          _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled', notifyPeer: false);
         }
+        return;
+      }
+      if (signal.type != CallSignalType.answered) return;
+
+      if (signal.accepted == true) {
+        _timeoutTimer?.cancel();
+        if (_phase == _Phase.calling || _phase == _Phase.ringing) {
+          setState(() => _phase = _Phase.connecting);
+        }
+        _startConnectTimeout();
+      } else {
+        _endWith('Call declined');
       }
     });
   }
 
-  Future<void> _cancelCall() async {
-    _timeoutTimer?.cancel();
-    if (widget.targetUserId != null && _callId != null) {
-      await CallSignalingService.endCall(targetUserId: widget.targetUserId!, callId: _callId!);
-    }
-  }
-
-  void _goBackToList(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const CallScreen.pick()));
-    }
+  void _startConnectTimeout() {
+    _connectTimer?.cancel();
+    _connectTimer = Timer(const Duration(seconds: 35), () {
+      if (mounted && !_ending && _phase != _Phase.connected) {
+        _endWith("Couldn't connect");
+      }
+    });
   }
 
   void _startIncomingCallTimer() {
     _timeoutTimer = Timer(const Duration(seconds: 45), () {
-      if (mounted && _callState == CallState.incoming) _declineCall();
+      if (mounted && _callState == CallState.incoming && !_ending) _declineCall();
     });
   }
 
   Future<void> _acceptCall() async {
+    if (_ending) return;
     _timeoutTimer?.cancel();
     final signal = widget.incomingSignal!;
 
-    await CallSignalingService.answerCall(
-      callerId: signal.callerId!,
-      callId: signal.callId!,
-      accepted: true,
-      channelName: signal.channelName!,
-    );
+    // Become the active call in this same screen (keeps the call id so hang-up reaches the caller)
+    setState(() {
+      _callState = CallState.active;
+      _phase = _Phase.connecting;
+      _callId = signal.callId;
+      _channelName = signal.channelName;
+      _isVideoActive = signal.isVideoCall ?? false;
+      _speakerOn = _isVideoActive;
+    });
+    _startConnectTimeout();
+    unawaited(_loadPeerProfile());
+    unawaited(_initAgora());
 
-    if (mounted) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => CallScreen.active(
-            channelName: signal.channelName!,
-            isVideoCall: signal.isVideoCall ?? false,
-            targetUserId: signal.callerId!,
-            targetUserName: signal.callerName ?? 'Unknown',
-          ),
-        ),
+    try {
+      await CallSignalingService.answerCall(
+        callerId: signal.callerId!,
+        callId: signal.callId!,
+        accepted: true,
+        channelName: signal.channelName!,
       );
+    } catch (e) {
+      debugPrint('answerCall failed: $e');
     }
   }
 
   Future<void> _declineCall() async {
+    if (_ending) return;
+    _ending = true;
     _timeoutTimer?.cancel();
     final signal = widget.incomingSignal!;
 
-    await CallSignalingService.answerCall(
-      callerId: signal.callerId!,
-      callId: signal.callId!,
-      accepted: false,
-      channelName: signal.channelName!,
-    );
+    try {
+      await CallSignalingService.answerCall(
+        callerId: signal.callerId!,
+        callId: signal.callId!,
+        accepted: false,
+        channelName: signal.channelName!,
+      );
+    } catch (_) {}
 
     await _saveMissedCallLog(signal);
-
     if (mounted) Navigator.pop(context);
   }
 
@@ -757,51 +931,236 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // AGORA + LUMA-STYLED ACTIVE CALL UI
+  // AGORA
   // ═══════════════════════════════════════════════════════════════════════
-  Future<void> _initAgora() async {
-    await [Permission.microphone, Permission.camera].request();
-
-    String token = '';
-    try {
-      final response = await http.get(Uri.parse(
-          'https://aurachat-backend-5utu.onrender.com/api/moderation/agora-token?channelName=${widget.channelName}'));
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        token = data['token'] ?? '';
+  Future<String> _fetchToken(String channel) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final response = await http
+            .get(Uri.https(_backendHost, '/api/moderation/agora-token', {'channelName': channel}))
+            .timeout(const Duration(seconds: 20));
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+          final t = (data['token'] ?? '').toString();
+          if (t.isNotEmpty) return t;
+        }
+      } catch (e) {
+        debugPrint('Token fetch error (try ${attempt + 1}): $e');
       }
-    } catch (e) {
-      debugPrint('Token fetch error: $e');
     }
+    return '';
+  }
 
-    _engine = _isVideoActive
-        ? await CallService.createVideoClient(widget.channelName!)
-        : await CallService.createVoiceClient(widget.channelName!);
+  Future<void> _initAgora() async {
+    try {
+      final perms = await [
+        Permission.microphone,
+        if (_isVideoActive) Permission.camera,
+      ].request();
+      if (perms[Permission.microphone]?.isGranted != true) {
+        _endWith('Microphone permission is required');
+        return;
+      }
 
-    _engine!.registerEventHandler(RtcEngineEventHandler(
-      onJoinChannelSuccess: (connection, elapsed) {
-        setState(() => _localUserJoined = true);
-      },
-      onUserJoined: (connection, remoteUid, elapsed) {
-        setState(() => _remoteUid = remoteUid);
-        _startDurationTimer();
-      },
-      onUserOffline: (connection, remoteUid, reason) {
-        setState(() => _remoteUid = null);
-        Future.delayed(const Duration(seconds: 2), () {
-          if (mounted) _endCall();
-        });
-      },
-    ));
+      final channel = _channelName!;
+      final token = await _fetchToken(channel);
+      if (!mounted || _ending) return;
 
-    await _engine!.joinChannel(
-      token: token,
-      channelId: widget.channelName!,
-      uid: 0,
-      options: const ChannelMediaOptions(),
-    );
+      final engine = _isVideoActive
+          ? await CallService.createVideoClient(channel)
+          : await CallService.createVoiceClient(channel);
+      if (!mounted || _ending) {
+        try {
+          await engine.leaveChannel();
+          await engine.release();
+        } catch (_) {}
+        return;
+      }
+      _engine = engine;
+      if (!_isVideoActive) {
+        // Voice client has video disabled. Enable it (camera stays off, nothing is published)
+        // so the other person switching to video can be received.
+        try {
+          await engine.enableVideo();
+        } catch (_) {}
+      }
 
-    setState(() => _initialized = true);
+      engine.registerEventHandler(RtcEngineEventHandler(
+        onJoinChannelSuccess: (connection, elapsed) {
+          if (mounted) setState(() => _localUserJoined = true);
+        },
+        onUserJoined: (connection, remoteUid, elapsed) {
+          if (!mounted || _ending) return;
+          _remoteUids.add(remoteUid);
+          _onRemoteJoined();
+        },
+        onUserOffline: (connection, remoteUid, reason) {
+          if (!mounted || _ending) return;
+          setState(() {
+            _remoteUids.remove(remoteUid);
+            if (_remoteUids.isEmpty) {
+              _remoteMuted = false;
+              _remoteVideoOn = false;
+            }
+          });
+          // 1-to-1: the other person left, so the call is over. Group calls stay open.
+          if (!_isGroup && _remoteUids.isEmpty) {
+            Future.delayed(const Duration(milliseconds: 800), () {
+              if (mounted && !_ending && _remoteUids.isEmpty) _endWith('Call ended');
+            });
+          }
+        },
+        onConnectionStateChanged: (connection, state, reason) {
+          if (!mounted || _ending) return;
+          if (state == ConnectionStateType.connectionStateReconnecting) {
+            setState(() => _reconnecting = true);
+          } else if (state == ConnectionStateType.connectionStateConnected) {
+            setState(() => _reconnecting = false);
+          } else if (state == ConnectionStateType.connectionStateFailed) {
+            _endWith("Couldn't connect");
+          }
+        },
+        onError: (err, msg) => debugPrint('Agora error: $err $msg'),
+        onTokenPrivilegeWillExpire: (connection, token) async {
+          final fresh = await _fetchToken(channel);
+          if (fresh.isNotEmpty) {
+            try {
+              await _engine?.renewToken(fresh);
+            } catch (_) {}
+          }
+        },
+        onRemoteAudioStateChanged: (connection, remoteUid, state, reason, elapsed) {
+          if (!mounted) return;
+          if (reason == RemoteAudioStateReason.remoteAudioReasonRemoteMuted) {
+            setState(() => _remoteMuted = true);
+          } else if (reason == RemoteAudioStateReason.remoteAudioReasonRemoteUnmuted) {
+            setState(() => _remoteMuted = false);
+          }
+        },
+        onRemoteVideoStateChanged: (connection, remoteUid, state, reason, elapsed) async {
+          if (!mounted || _ending) return;
+          if (state == RemoteVideoState.remoteVideoStateDecoding) {
+            // Other person turned their camera on while we were voice-only
+            if (!_isVideoActive) {
+              try {
+                await _engine?.enableVideo();
+              } catch (_) {}
+            }
+            if (mounted) setState(() => _remoteVideoOn = true);
+          } else if (state == RemoteVideoState.remoteVideoStateStopped) {
+            if (mounted) setState(() => _remoteVideoOn = false);
+          }
+        },
+      ));
+
+      await engine.joinChannel(
+        token: token,
+        channelId: channel,
+        uid: 0,
+        options: ChannelMediaOptions(
+          channelProfile: ChannelProfileType.channelProfileCommunication,
+          clientRoleType: ClientRoleType.clientRoleBroadcaster,
+          publishMicrophoneTrack: true,
+          publishCameraTrack: _isVideoActive,
+          autoSubscribeAudio: true,
+          autoSubscribeVideo: true,
+        ),
+      );
+
+      try {
+        CallService.setSpeakerphone(engine, _speakerOn);
+      } catch (_) {}
+      if (mounted) setState(() => _initialized = true);
+    } catch (e) {
+      debugPrint('Agora init failed: $e');
+      _endWith("Couldn't connect");
+    }
+  }
+
+  void _onRemoteJoined() {
+    _timeoutTimer?.cancel();
+    _connectTimer?.cancel();
+    setState(() {
+      _phase = _Phase.connected;
+      _reconnecting = false;
+    });
+    _startDurationTimer();
+    HapticFeedback.mediumImpact();
+    _scheduleHideControls();
+  }
+
+  void _startDurationTimer() {
+    if (_durationTimer != null) return;
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _callDurationSeconds++);
+    });
+  }
+
+  void _startDotsTimer() {
+    _dotsTimer?.cancel();
+    _dotsTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted || _phase == _Phase.ended) return;
+      if (_phase == _Phase.connected && !_reconnecting) return;
+      setState(() => _dots = (_dots + 1) % 4);
+    });
+  }
+
+  String get _dotsText => '.' * _dots + ' ' * (3 - _dots);
+
+  String get _statusText {
+    if (_isGroup && _localUserJoined && _remoteUids.isEmpty && _phase != _Phase.ended) {
+      return 'Waiting for others$_dotsText';
+    }
+    switch (_phase) {
+      case _Phase.ended:
+        return _endedReason ?? 'Call ended';
+      case _Phase.connected:
+        return _reconnecting ? 'Reconnecting$_dotsText' : _formatDuration(_callDurationSeconds);
+      case _Phase.calling:
+        return 'Calling$_dotsText';
+      case _Phase.ringing:
+        return 'Ringing$_dotsText';
+      case _Phase.connecting:
+        return 'Connecting$_dotsText';
+    }
+  }
+
+  String _formatDuration(int seconds) {
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    final s = seconds % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
+  // ── in-call actions ──
+  void _toggleMute() {
+    _muted = !_muted;
+    _engine?.muteLocalAudioStream(_muted);
+    setState(() {});
+  }
+
+  void _toggleCamera() {
+    _cameraOff = !_cameraOff;
+    _engine?.muteLocalVideoStream(_cameraOff);
+    setState(() {});
+  }
+
+  void _toggleSpeaker() {
+    final e = _engine;
+    if (e == null) return;
+    _speakerOn = !_speakerOn;
+    CallService.setSpeakerphone(e, _speakerOn);
+    setState(() {});
+  }
+
+  Future<void> _flipCamera() async {
+    try {
+      await _engine?.switchCamera();
+    } catch (e) {
+      debugPrint('Flip camera failed: $e');
+    }
   }
 
   Future<void> _switchToVideoCall() async {
@@ -817,16 +1176,31 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     try {
       await _engine?.enableVideo();
       await _engine?.startPreview();
+      await _engine?.updateChannelMediaOptions(const ChannelMediaOptions(publishCameraTrack: true));
       await _engine?.muteLocalVideoStream(false);
       if (mounted) {
         setState(() {
           _isVideoActive = true;
           _cameraOff = false;
+          _speakerOn = true;
         });
+        CallService.setSpeakerphone(_engine!, true);
+        _scheduleHideControls();
       }
     } catch (e) {
       debugPrint('Switch to video failed: $e');
     }
+  }
+
+  Future<void> _switchToVoiceCall() async {
+    try {
+      await _engine?.muteLocalVideoStream(true);
+      await _engine?.updateChannelMediaOptions(const ChannelMediaOptions(publishCameraTrack: false));
+      await _engine?.stopPreview();
+    } catch (e) {
+      debugPrint('Switch to voice failed: $e');
+    }
+    if (mounted) setState(() => _isVideoActive = false);
   }
 
   Future<void> _toggleScreenShare() async {
@@ -849,80 +1223,150 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _startDurationTimer() {
-    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _callDurationSeconds++);
+  void _openChat() {
+    if (_peerId == null) return;
+    Navigator.pushNamed(context, '/chat', arguments: {
+      'userId': _peerId,
+      'username': _peerName,
+      'avatar': _peerAvatar,
     });
   }
 
-  String _formatDuration(int seconds) {
-    final mins = seconds ~/ 60;
-    final secs = seconds % 60;
-    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  void _toggleControls() {
+    setState(() => _controlsVisible = !_controlsVisible);
+    if (_controlsVisible) _scheduleHideControls();
   }
 
-  void _toggleMute() {
-    _muted = !_muted;
-    _engine?.muteLocalAudioStream(_muted);
-    setState(() {});
+  void _scheduleHideControls() {
+    _hideControlsTimer?.cancel();
+    if (!(_showVideoLayout && _phase == _Phase.connected)) return;
+    _hideControlsTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _showVideoLayout && _phase == _Phase.connected) {
+        setState(() => _controlsVisible = false);
+      }
+    });
   }
 
-  void _toggleCamera() {
-    _cameraOff = !_cameraOff;
-    _engine?.muteLocalVideoStream(_cameraOff);
-    setState(() {});
-  }
-
-  void _toggleSpeaker() {
-    _speakerOn = !_speakerOn;
-    CallService.setSpeakerphone(_engine!, _speakerOn);
-    setState(() {});
-  }
-
+  // ── ending ──
   Future<void> _saveCallLog() async {
-    final authProvider = Provider.of<AuraAuthProvider>(context, listen: false);
-    final currentUserId = authProvider.currentUserId;
-    if (currentUserId == null || widget.targetUserId == null) return;
-
-    await FirebaseFirestore.instance.collection('call_logs').add({
-      'caller_id': currentUserId,
-      'receiver_id': widget.targetUserId,
-      'call_type': _isVideoActive ? 'video' : 'voice',
-      'duration_seconds': _callDurationSeconds,
-      'status': _callDurationSeconds > 0 ? 'connected' : 'missed',
-      'created_at': FieldValue.serverTimestamp(),
-    });
+    if (!_isCaller || _isGroup || _myId == null || widget.targetUserId == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('call_logs').add({
+        'caller_id': _myId,
+        'receiver_id': widget.targetUserId,
+        'call_type': _isVideoActive ? 'video' : 'voice',
+        'duration_seconds': _callDurationSeconds,
+        'status': _callDurationSeconds > 0 ? 'connected' : 'missed',
+        'created_at': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('Save call log failed: $e');
+    }
   }
 
-  Future<void> _endCall() async {
-    _durationTimer?.cancel();
-    await _saveCallLog();
+  Future<void> _releaseEngine() async {
+    if (_engineReleased) return;
+    _engineReleased = true;
+    final e = _engine;
+    _engine = null;
+    if (e == null) return;
+    try {
+      await e.leaveChannel();
+    } catch (_) {}
+    try {
+      await e.release();
+    } catch (_) {}
+  }
 
-    if (widget.targetUserId != null && _callId != null) {
-      await CallSignalingService.endCall(targetUserId: widget.targetUserId!, callId: _callId!);
+  /// One exit for every way a call can finish (hang up, cancel, declined,
+  /// no answer, failed). Shows the reason on screen, then closes.
+  Future<void> _endWith(String reason, {bool notifyPeer = true}) async {
+    if (_ending) return;
+    _ending = true;
+    _timeoutTimer?.cancel();
+    _connectTimer?.cancel();
+    _durationTimer?.cancel();
+    _hideControlsTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _phase = _Phase.ended;
+        _endedReason = reason;
+      });
     }
 
-    _engine?.leaveChannel();
-    _engine?.release();
-    if (mounted) Navigator.pop(context);
+    if (notifyPeer && _peerId != null && _callId != null) {
+      try {
+        await CallSignalingService.endCall(targetUserId: _peerId!, callId: _callId!);
+      } catch (_) {}
+    }
+    await _saveCallLog();
+    await _releaseEngine();
+
+    await Future.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    if (reason != 'Call ended' && reason != 'Call cancelled') {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+    }
+    Navigator.of(context).pop();
+  }
+
+  Future<bool> _onBackPressed() async {
+    if (_ending) return false;
+    if (_callState != CallState.outgoing && _callState != CallState.active) return true;
+
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _kDockBg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(_phase == _Phase.connected ? 'End call?' : 'Cancel call?',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        content: Text(
+          _phase == _Phase.connected
+              ? 'Leaving this screen ends the call.'
+              : 'The call has not connected yet.',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Stay', style: TextStyle(color: Colors.white70)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_phase == _Phase.connected ? 'End call' : 'Cancel call',
+                style: const TextStyle(color: Color(0xFFE53935))),
+          ),
+        ],
+      ),
+    );
+    if (leave == true) {
+      _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled');
+    }
+    return false;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timeoutTimer?.cancel();
+    _connectTimer?.cancel();
     _durationTimer?.cancel();
-    _engine?.leaveChannel();
-    _engine?.release();
+    _dotsTimer?.cancel();
+    _hideControlsTimer?.cancel();
+    _signalSub?.cancel();
+    _pulse.dispose();
+    unawaited(_releaseEngine());
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && _callState == CallState.active) {
+    if (_phase != _Phase.connected || !_isVideoActive) return;
+    if (state == AppLifecycleState.paused) {
       _engine?.muteLocalVideoStream(true);
-    } else if (state == AppLifecycleState.resumed && _callState == CallState.active) {
-      if (!_cameraOff) _engine?.muteLocalVideoStream(false);
+    } else if (state == AppLifecycleState.resumed && !_cameraOff) {
+      _engine?.muteLocalVideoStream(false);
     }
   }
 
@@ -933,9 +1377,9 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       body: switch (_callState) {
         CallState.options => _buildCallOptionsPlaceholder(),
         CallState.list => _buildCallList(),
-        CallState.outgoing => _buildOutgoingCall(),
+        CallState.outgoing => _buildCallUi(),
         CallState.incoming => _buildIncomingCall(),
-        CallState.active => _buildActiveCall(),
+        CallState.active => _buildCallUi(),
       },
     );
   }
@@ -1084,341 +1528,569 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     );
   }
 
-  // ─── Outgoing screen ───
-  Widget _buildOutgoingCall() {
-    final name = widget.targetUserName ?? 'Unknown';
-    final avatar = widget.targetUserAvatar;
-    return SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: Row(
-              children: [
-                _roundIcon(Icons.keyboard_arrow_down, () => Navigator.pop(context)),
-                const Spacer(),
-                Text(widget.isVideoCall == true ? 'Video calling...' : 'Voice calling...',
-                    style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 15)),
-                const Spacer(),
-                const SizedBox(width: 48),
-              ],
-            ),
-          ),
-          const Spacer(flex: 2),
-          _avatar(avatar, name, 52),
-          const SizedBox(height: 24),
-          Text(name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white)),
-          const SizedBox(height: 10),
-          Text(widget.isVideoCall == true ? 'Video calling...' : 'Voice calling...',
-              style: const TextStyle(color: Colors.white54, fontSize: 15)),
-          const Spacer(flex: 3),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 48),
-            child: _redEndButton(
-              label: 'Cancel',
-              onTap: () {
-                _cancelCall();
-                _goBackToList('Call cancelled');
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  // ═══════════════════════════════════════════════════════════════════════
+  // CALL UI (WhatsApp + Telegram style)
+  // ═══════════════════════════════════════════════════════════════════════
+  bool get _showVideoLayout =>
+      _engine != null &&
+      _initialized &&
+      !_isScreenSharing &&
+      _phase != _Phase.ended &&
+      ((_isVideoActive && (_localUserJoined || _remoteUids.isNotEmpty)) ||
+          (_remoteVideoOn && _remoteUids.isNotEmpty));
 
-  // ─── Incoming screen ───
-  Widget _buildIncomingCall() {
-    final signal = widget.incomingSignal!;
-    final name = signal.callerName ?? signal.callerId ?? 'Unknown';
-    return SafeArea(
-      child: Column(
-        children: [
-          const Spacer(flex: 2),
-          _avatar(signal.callerAvatar, name, 56),
-          const SizedBox(height: 24),
-          Text(name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.white)),
-          const SizedBox(height: 10),
-          Text(signal.isVideoCall == true ? 'Incoming video call...' : 'Incoming voice call...',
-              style: const TextStyle(color: Colors.white54, fontSize: 15)),
-          const Spacer(flex: 3),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 48),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _redEndButton(label: 'Decline', onTap: _declineCall),
-                const SizedBox(width: 64),
-                Column(
-                  children: [
-                    GestureDetector(
-                      onTap: _acceptCall,
-                      child: Container(
-                        width: 68,
-                        height: 68,
-                        decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
-                        child: Icon(signal.isVideoCall == true ? Icons.videocam : Icons.call,
-                            color: Colors.white, size: 30),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text('Accept', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  bool get _barsVisible =>
+      !(_showVideoLayout && _phase == _Phase.connected) || _controlsVisible;
 
-  // ─── Active call: Luma styled WhatsApp dock ───
-  Widget _buildActiveCall() {
-    final name = widget.targetUserName ?? 'Unknown';
-    if (!_initialized) {
-      return const Center(
-        child: CircularProgressIndicator(valueColor: AlwaysStoppedAnimation(_kAccent)),
-      );
-    }
-    return SafeArea(
+  Widget _buildCallUi() {
+    final video = _showVideoLayout;
+    final size = MediaQuery.of(context).size;
+    return WillPopScope(
+      onWillPop: _onBackPressed,
       child: Stack(
+        fit: StackFit.expand,
         children: [
-          // Video layer
-          _isVideoActive && !_isScreenSharing
-              ? (_remoteUid != null
-                  ? AgoraVideoView(
-                      controller: VideoViewController.remote(
-                        rtcEngine: _engine!,
-                        canvas: VideoCanvas(uid: _remoteUid),
-                        connection: RtcConnection(channelId: widget.channelName!),
-                      ),
-                    )
-                  : const Center(
-                      child: Text('Waiting for remote user...', style: TextStyle(color: Colors.white))))
-              : Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _avatar(null, name, 50),
-                      const SizedBox(height: 16),
-                      Text(name, style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 8),
-                      Text(
-                        _remoteUid != null
-                            ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
-                            : 'Connecting...',
-                        style: const TextStyle(color: Colors.white54),
-                      ),
-                    ],
-                  ),
-                ),
-
-          // Local preview (when video active)
-          if (_isVideoActive && !_isScreenSharing)
-            Positioned(
-              top: 80,
-              left: 16,
-              child: SizedBox(
-                width: 110,
-                height: 150,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: _localUserJoined
-                      ? (_cameraOff
-                          ? Container(
-                              color: Colors.black,
-                              child: const Center(
-                                  child: Icon(Icons.videocam_off, color: Colors.white54)))
-                          : AgoraVideoView(
-                              controller: VideoViewController(
-                                  rtcEngine: _engine!, canvas: const VideoCanvas(uid: 0)),
-                            ))
-                      : const Center(
-                          child: CircularProgressIndicator(
-                              valueColor: AlwaysStoppedAnimation(_kAccent))),
-                ),
-              ),
-            ),
-
-          // Screen share indicator
-          if (_isScreenSharing)
-            Positioned(
-              top: 88,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: _kDockBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: _kAccent),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.screen_share, size: 15, color: _kAccent),
-                      SizedBox(width: 6),
-                      Text('Sharing screen', style: TextStyle(color: Colors.white, fontSize: 12)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-          // Top bar (WhatsApp-like)
-          Positioned(
-            top: 8,
-            left: 8,
-            right: 8,
-            child: Row(
+          _buildBackground(),
+          if (video) _buildVideoLayer(size) else _buildVoiceLayer(),
+          SafeArea(
+            child: Column(
               children: [
-                _roundIcon(Icons.close_fullscreen, () => Navigator.pop(context)),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
+                _fadeBar(_buildTopBar(video)),
+                const Spacer(),
+                _fadeBar(_buildControls()),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fadeBar(Widget child) {
+    return AnimatedOpacity(
+      opacity: _barsVisible ? 1 : 0,
+      duration: const Duration(milliseconds: 200),
+      child: IgnorePointer(ignoring: !_barsVisible, child: child),
+    );
+  }
+
+  Widget _buildBackground() {
+    final sum = _peerName.codeUnits.fold<int>(0, (a, b) => a + b);
+    final g = _kGradients[sum % _kGradients.length];
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: g,
+            ),
+          ),
+        ),
+        if (_peerImage != null) ...[
+          Opacity(
+            opacity: 0.55,
+            child: Image(
+              image: _peerImage!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+          BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+            child: Container(color: Colors.black.withOpacity(0.35)),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTopBar(bool video) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      child: Row(
+        children: [
+          _roundIcon(Icons.keyboard_arrow_down, _onBackPressed),
+          const SizedBox(width: 10),
+          Expanded(
+            child: video
+                ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        name.toUpperCase(),
+                        _displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14),
+                            color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
                       ),
-                      Text(
-                        _remoteUid != null
-                            ? 'Connected • ${_formatDuration(_callDurationSeconds)}'
-                            : 'Connecting...',
-                        style: const TextStyle(color: Colors.white60, fontSize: 12),
-                      ),
+                      Text(_statusText,
+                          style: const TextStyle(color: Colors.white70, fontSize: 13)),
                     ],
+                  )
+                : Center(
+                    child: Text(
+                      _isVideoActive ? 'Luma video call' : 'Luma voice call',
+                      style: const TextStyle(color: Colors.white70, fontSize: 14),
+                    ),
                   ),
-                ),
-                _roundIcon(Icons.person_add_alt, () {}),
-              ],
-            ),
           ),
-
-          // Bottom control dock (Luma dark)
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 14,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-              decoration: BoxDecoration(
-                color: _kDockBg,
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: [
-                  BoxShadow(
-                      color: Colors.black.withOpacity(0.45),
-                      blurRadius: 20,
-                      offset: const Offset(0, 6)),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _dockButton(
-                        icon: _speakerOn ? Icons.headset : Icons.headset_off,
-                        label: 'Speaker',
-                        active: _speakerOn,
-                        onTap: _toggleSpeaker,
-                      ),
-                      _dockButton(
-                        icon: _isVideoActive
-                            ? (_cameraOff ? Icons.videocam_off : Icons.videocam)
-                            : Icons.videocam,
-                        label: 'Video',
-                        active: _isVideoActive && !_cameraOff,
-                        onTap: () {
-                          if (!_isVideoActive) {
-                            _switchToVideoCall();
-                          } else {
-                            _toggleCamera();
-                          }
-                        },
-                      ),
-                      _dockButton(
-                        icon: _muted ? Icons.mic_off : Icons.mic,
-                        label: 'Mute',
-                        active: _muted,
-                        onTap: _toggleMute,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _dockButton(
-                        icon: Icons.more_horiz,
-                        label: 'More',
-                        onTap: () {},
-                      ),
-                      _dockButton(
-                        icon: _isScreenSharing ? Icons.stop_screen_share : Icons.screen_share,
-                        label: 'Share',
-                        active: _isScreenSharing,
-                        onTap: _toggleScreenShare,
-                      ),
-                      Column(
-                        children: [
-                          GestureDetector(
-                            onTap: _endCall,
-                            child: Container(
-                              width: 56,
-                              height: 56,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFE53935),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(Icons.call_end, color: Colors.white, size: 28),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text('End', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+          if (_isGroup && _channelName != null)
+            _roundIcon(Icons.copy, () {
+              Clipboard.setData(ClipboardData(text: _channelName!));
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('Call code copied')));
+            })
+          else
+            const SizedBox(width: 42),
         ],
       ),
     );
   }
 
-  Widget _dockButton({
+  // ── Voice layout: big avatar, name, live status ──
+  Widget _buildVoiceLayer() {
+    final pulsing = _phase != _Phase.connected && _phase != _Phase.ended;
+    return Align(
+      alignment: const Alignment(0, -0.28),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _pulsingAvatar(_peerImage, _displayName, 64, pulsing: pulsing),
+            const SizedBox(height: 24),
+            Text(
+              _displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: Colors.white),
+            ),
+            const SizedBox(height: 10),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: Text(
+                _statusText,
+                key: ValueKey('$_phase$_reconnecting'),
+                style: TextStyle(
+                  fontSize: 17,
+                  color: _phase == _Phase.ended
+                      ? const Color(0xFFFF8A80)
+                      : Colors.white.withOpacity(0.75),
+                  fontFeatures: const [ui.FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            if (_isGroup && _channelName != null) ...[
+              const SizedBox(height: 10),
+              Text('Code: $_channelName',
+                  style: const TextStyle(color: Colors.white54, fontSize: 13)),
+              const SizedBox(height: 4),
+              Text('${_remoteUids.length + 1} in call',
+                  style: const TextStyle(color: Colors.white54, fontSize: 13)),
+            ],
+            if (_remoteMuted && _phase == _Phase.connected) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.mic_off, size: 14, color: Colors.white70),
+                    SizedBox(width: 6),
+                    Text('Muted', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Video layout: remote full screen, draggable self view, tap to hide controls ──
+  Widget _buildVideoLayer(Size size) {
+    final engine = _engine;
+    if (engine == null) return const SizedBox.shrink();
+    final remote = _remoteUids.toList();
+
+    Widget local() => _cameraOff
+        ? Container(
+            color: Colors.black,
+            child: const Center(child: Icon(Icons.videocam_off, color: Colors.white54, size: 36)),
+          )
+        : AgoraVideoView(
+            controller: VideoViewController(
+              rtcEngine: engine,
+              canvas: const VideoCanvas(uid: 0),
+            ),
+          );
+
+    Widget remoteView(int uid) => AgoraVideoView(
+          controller: VideoViewController.remote(
+            rtcEngine: engine,
+            canvas: VideoCanvas(uid: uid),
+            connection: RtcConnection(channelId: _channelName ?? ''),
+          ),
+        );
+
+    final showPip = _isVideoActive && remote.isNotEmpty;
+    Widget main;
+    if (remote.isEmpty) {
+      main = local();
+    } else if (remote.length > 1) {
+      final rows = (remote.length + 1) ~/ 2;
+      main = GridView.count(
+        crossAxisCount: 2,
+        padding: EdgeInsets.zero,
+        childAspectRatio: size.width / (size.height / rows),
+        children: remote.map(remoteView).toList(),
+      );
+    } else {
+      main = (_swapped && _isVideoActive) ? local() : remoteView(remote.first);
+    }
+
+    const pipW = 108.0;
+    const pipH = 152.0;
+    _pip ??= Offset(size.width - pipW - 16, 96);
+    final pip = Offset(
+      _pip!.dx.clamp(8.0, max(8.0, size.width - pipW - 8)).toDouble(),
+      _pip!.dy.clamp(70.0, max(70.0, size.height - pipH - 200)).toDouble(),
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned.fill(child: main),
+        // darken top & bottom so text and buttons stay readable
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withOpacity(0.45),
+                    Colors.transparent,
+                    Colors.transparent,
+                    Colors.black.withOpacity(0.55),
+                  ],
+                  stops: const [0, 0.22, 0.7, 1],
+                ),
+              ),
+            ),
+          ),
+        ),
+        // not yet connected: show who we are calling over our own preview
+        if (remote.isEmpty)
+          Align(
+            alignment: const Alignment(0, -0.45),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _avatar(_peerImage, _displayName, 44),
+                const SizedBox(height: 14),
+                Text(_displayName,
+                    style: const TextStyle(
+                        fontSize: 24, fontWeight: FontWeight.w700, color: Colors.white)),
+                const SizedBox(height: 6),
+                Text(_statusText, style: const TextStyle(color: Colors.white70, fontSize: 16)),
+              ],
+            ),
+          ),
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: _toggleControls,
+          ),
+        ),
+        if (showPip)
+          Positioned(
+            left: pip.dx,
+            top: pip.dy,
+            child: GestureDetector(
+              onPanUpdate: (d) => setState(() => _pip = pip + d.delta),
+              onTap: () => setState(() => _swapped = !_swapped),
+              child: Container(
+                width: pipW,
+                height: pipH,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white24, width: 1.5),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: AbsorbPointer(
+                    child: (_swapped && remote.length == 1) ? remoteView(remote.first) : local(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ── Bottom controls: frosted panel, WhatsApp order, Telegram look ──
+  Widget _buildControls() {
+    final videoOn = _isVideoActive && !_cameraOff;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(32),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+            color: Colors.white.withOpacity(0.10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _ctl(icon: Icons.more_horiz, label: 'More', onTap: _showMoreSheet),
+                _ctl(
+                  icon: videoOn
+                      ? Icons.videocam
+                      : (_isVideoActive ? Icons.videocam_off : Icons.videocam_outlined),
+                  label: 'Video',
+                  active: videoOn,
+                  onTap: () => _isVideoActive ? _toggleCamera() : _switchToVideoCall(),
+                ),
+                _ctl(
+                  icon: _speakerOn ? Icons.volume_up : Icons.volume_down,
+                  label: 'Speaker',
+                  active: _speakerOn,
+                  onTap: _toggleSpeaker,
+                ),
+                _ctl(
+                  icon: _muted ? Icons.mic_off : Icons.mic,
+                  label: 'Mute',
+                  active: _muted,
+                  onTap: _toggleMute,
+                ),
+                _endCtl(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ctl({
     required IconData icon,
     required String label,
     required VoidCallback onTap,
     bool active = false,
   }) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 56,
-            height: 56,
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            width: 54,
+            height: 54,
             decoration: BoxDecoration(
-              color: active ? _kAccent : _kCircleBg,
+              color: active ? Colors.white : Colors.white.withOpacity(0.16),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: Colors.white, size: 26),
+            child: Icon(icon,
+                color: active ? const Color(0xFF111B26) : Colors.white, size: 26),
           ),
           const SizedBox(height: 6),
-          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
         ],
       ),
+    );
+  }
+
+  Widget _endCtl() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: const BoxDecoration(color: Color(0xFFE53935), shape: BoxShape.circle),
+            child: const Icon(Icons.call_end, color: Colors.white, size: 26),
+          ),
+          const SizedBox(height: 6),
+          Text(_phase == _Phase.connected ? 'End' : 'Cancel',
+              style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
+  void _showMoreSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _kDockBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 22),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 24,
+                runSpacing: 20,
+                children: [
+                  if (_isVideoActive)
+                    _sheetAction(ctx, Icons.cameraswitch, 'Flip camera', _flipCamera),
+                  _sheetAction(
+                    ctx,
+                    _isScreenSharing ? Icons.stop_screen_share : Icons.screen_share,
+                    _isScreenSharing ? 'Stop sharing' : 'Share screen',
+                    _toggleScreenShare,
+                    active: _isScreenSharing,
+                  ),
+                  if (!_isGroup && _peerId != null)
+                    _sheetAction(ctx, Icons.chat_bubble_outline, 'Message', _openChat),
+                  if (_isGroup && _channelName != null)
+                    _sheetAction(ctx, Icons.copy, 'Copy code', () {
+                      Clipboard.setData(ClipboardData(text: _channelName!));
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(const SnackBar(content: Text('Call code copied')));
+                    }),
+                  if (_isVideoActive)
+                    _sheetAction(ctx, Icons.call, 'Voice only', _switchToVoiceCall),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sheetAction(BuildContext ctx, IconData icon, String label, VoidCallback onTap,
+      {bool active = false}) {
+    return GestureDetector(
+      onTap: () {
+        Navigator.pop(ctx);
+        onTap();
+      },
+      child: SizedBox(
+        width: 76,
+        child: Column(
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: active ? _kAccent : _kCircleBg,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: Colors.white, size: 26),
+            ),
+            const SizedBox(height: 8),
+            Text(label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─── Incoming screen (before accepting) ───
+  Widget _buildIncomingCall() {
+    final signal = widget.incomingSignal!;
+    final isVideo = signal.isVideoCall == true;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildBackground(),
+        SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: 28),
+              Text(isVideo ? 'Luma video call' : 'Luma voice call',
+                  style: const TextStyle(color: Colors.white70, fontSize: 14)),
+              const Spacer(),
+              _pulsingAvatar(_peerImage, _peerName, 64, pulsing: true),
+              const SizedBox(height: 24),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  _peerName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 28, fontWeight: FontWeight.w700, color: Colors.white),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                isVideo ? 'Incoming video call$_dotsText' : 'Incoming voice call$_dotsText',
+                style: const TextStyle(color: Colors.white70, fontSize: 17),
+              ),
+              const Spacer(flex: 2),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 56),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _redEndButton(label: 'Decline', onTap: _declineCall),
+                    AnimatedBuilder(
+                      animation: _pulse,
+                      builder: (_, child) => Transform.scale(
+                        scale: 1 + 0.07 * sin(_pulse.value * 2 * pi),
+                        child: child,
+                      ),
+                      child: Column(
+                        children: [
+                          GestureDetector(
+                            onTap: _acceptCall,
+                            child: Container(
+                              width: 68,
+                              height: 68,
+                              decoration: const BoxDecoration(
+                                  color: Color(0xFF2EB85C), shape: BoxShape.circle),
+                              child: Icon(isVideo ? Icons.videocam : Icons.call,
+                                  color: Colors.white, size: 30),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('Accept',
+                              style: TextStyle(color: Colors.white70, fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1429,7 +2101,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         width: 42,
         height: 42,
         decoration: BoxDecoration(
-          color: _kCircleBg,
+          color: Colors.white.withOpacity(0.14),
           shape: BoxShape.circle,
         ),
         child: Icon(icon, color: Colors.white, size: 22),
@@ -1437,25 +2109,69 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _avatar(String? url, String name, double radius) {
+  /// Avatar with Telegram-style expanding rings while the call is not connected yet.
+  Widget _pulsingAvatar(ImageProvider? image, String name, double radius,
+      {required bool pulsing}) {
+    final box = radius * 2 * 2.0;
+    return SizedBox(
+      width: box,
+      height: box,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (pulsing)
+            for (var i = 0; i < 3; i++)
+              AnimatedBuilder(
+                animation: _pulse,
+                builder: (_, __) {
+                  final t = (_pulse.value + i / 3) % 1.0;
+                  final d = radius * 2 * (1 + t * 0.9);
+                  return Opacity(
+                    opacity: (1 - t) * 0.35,
+                    child: Container(
+                      width: d,
+                      height: d,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withOpacity(0.12),
+                        border: Border.all(color: Colors.white54, width: 1.5),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          _avatar(image, name, radius),
+        ],
+      ),
+    );
+  }
+
+  Widget _avatar(ImageProvider? image, String name, double radius) {
+    final initial = Center(
+      child: Text(
+        name.isNotEmpty ? name[0].toUpperCase() : '?',
+        style: TextStyle(fontSize: radius * 0.8, color: Colors.white, fontWeight: FontWeight.bold),
+      ),
+    );
     return Container(
       width: radius * 2,
       height: radius * 2,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: _kAccent,
-        image: url != null && url.isNotEmpty
-            ? DecorationImage(image: NetworkImage(url), fit: BoxFit.cover)
-            : null,
+        border: Border.all(color: Colors.white24, width: 2),
       ),
-      child: (url == null || url.isEmpty)
-          ? Center(
-              child: Text(
-                name.isNotEmpty ? name[0].toUpperCase() : '?',
-                style: TextStyle(fontSize: radius * 0.6, color: Colors.white, fontWeight: FontWeight.bold),
+      child: ClipOval(
+        child: image == null
+            ? initial
+            : Image(
+                image: image,
+                width: radius * 2,
+                height: radius * 2,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => initial,
               ),
-            )
-          : null,
+      ),
     );
   }
 
