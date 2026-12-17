@@ -453,6 +453,22 @@ class _AuthRouterState extends State<AuthRouter> {
 // CALL LISTENER
 // ═════════════════════════════════════════════════════════════════════════════
 class CallListener extends StatefulWidget {
+// REPLACE the whole `CallListener` + `_CallListenerState` in lib/main.dart with this.
+//
+// Two bugs it fixes:
+//  1. CallListener sits ABOVE the Navigator (it is inside MaterialApp.builder), so
+//     Navigator.of(context).push(...) threw and the incoming call screen never opened.
+//     It now uses the global navigatorKey.
+//  2. It only subscribed to call signals if the user was already signed in at startup.
+//     If login happened later, nobody was listening. It now subscribes whenever a
+//     user id is available (also after an account switch).
+//
+// Also: when the app is not in the foreground it now shows the incoming call notification.
+//
+// Needs no new imports (CallNotificationService, CallSignalingService, CallScreen
+// and navigatorKey are already imported/defined in main.dart).
+
+class CallListener extends StatefulWidget {
   final Widget child;
   const CallListener({super.key, required this.child});
 
@@ -463,31 +479,33 @@ class CallListener extends StatefulWidget {
 class _CallListenerState extends State<CallListener> {
   StreamSubscription<CallSignal>? _callSub;
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _setupCallListening());
+  void _ensureListening(String userId) {
+    CallSignalingService.startListening(userId); // restarts if the user changed
+    _callSub ??= CallSignalingService.onCallSignal.listen(_onCallSignal);
   }
 
-  void _setupCallListening() {
+  void _onCallSignal(CallSignal signal) {
     try {
-      final authProvider = Provider.of<LumaAuthProvider>(context, listen: false);
-      final userId = authProvider.currentUserId;
-      if (userId == null) return;
-
-      CallSignalingService.startListening(userId);
-      _callSub = CallSignalingService.onCallSignal.listen((signal) {
-        if (signal.type == CallSignalType.incoming && mounted) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              fullscreenDialog: true,
-              builder: (_) => IncomingCallScreen(signal: signal),
-            ),
-          );
+      if (signal.type == CallSignalType.incoming) {
+        final inForeground =
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+        if (!inForeground) {
+          CallNotificationService()
+              .showIncomingCallNotification(signal)
+              .catchError((e) => debugPrint('Call notification error: $e'));
         }
-      });
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => CallScreen.incoming(incomingSignal: signal),
+          ),
+        );
+      } else if (signal.type == CallSignalType.ended) {
+        // Caller hung up before we answered: stop the notification
+        CallNotificationService().cancelCallNotification();
+      }
     } catch (e) {
-      debugPrint('CallListener setup error: $e');
+      debugPrint('Call signal handling error: $e');
     }
   }
 
@@ -497,7 +515,7 @@ class _CallListenerState extends State<CallListener> {
     try {
       final authProvider = Provider.of<LumaAuthProvider>(context);
       final userId = authProvider.currentUserId;
-      if (userId != null) CallSignalingService.startListening(userId);
+      if (userId != null) _ensureListening(userId);
     } catch (_) {}
   }
 
@@ -510,6 +528,7 @@ class _CallListenerState extends State<CallListener> {
   @override
   Widget build(BuildContext context) => widget.child;
 }
+
 
 // ═════════════════════════════════════════════════════════════════════════════
 // TELLS LumaNotifications WHICH CHAT IS OPEN (so no banner shows for it)
