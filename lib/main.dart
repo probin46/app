@@ -451,23 +451,12 @@ class _AuthRouterState extends State<AuthRouter> {
 
 // ═════════════════════════════════════════════════════════════════════════════
 // CALL LISTENER
+//
+// Sits ABOVE the Navigator (it lives inside MaterialApp.builder), so it must
+// open screens through the global navigatorKey, never Navigator.of(context).
+// It subscribes to call signals as soon as a user id is available (also after
+// an account switch), and shows a notification when the app is not in front.
 // ═════════════════════════════════════════════════════════════════════════════
-class CallListener extends StatefulWidget {
-// REPLACE the whole `CallListener` + `_CallListenerState` in lib/main.dart with this.
-//
-// Two bugs it fixes:
-//  1. CallListener sits ABOVE the Navigator (it is inside MaterialApp.builder), so
-//     Navigator.of(context).push(...) threw and the incoming call screen never opened.
-//     It now uses the global navigatorKey.
-//  2. It only subscribed to call signals if the user was already signed in at startup.
-//     If login happened later, nobody was listening. It now subscribes whenever a
-//     user id is available (also after an account switch).
-//
-// Also: when the app is not in the foreground it now shows the incoming call notification.
-//
-// Needs no new imports (CallNotificationService, CallSignalingService, CallScreen
-// and navigatorKey are already imported/defined in main.dart).
-
 class CallListener extends StatefulWidget {
   final Widget child;
   const CallListener({super.key, required this.child});
@@ -528,7 +517,6 @@ class _CallListenerState extends State<CallListener> {
   @override
   Widget build(BuildContext context) => widget.child;
 }
-
 
 // ═════════════════════════════════════════════════════════════════════════════
 // TELLS LumaNotifications WHICH CHAT IS OPEN (so no banner shows for it)
