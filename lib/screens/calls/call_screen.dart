@@ -118,6 +118,10 @@ class _CallScreenState extends State<CallScreen>
   bool _ending = false;
   bool _engineReleased = false;
   bool _reconnecting = false;
+  bool _closed = false;
+  bool _tokenFailed = false;
+  String? _endedDetail; // technical reason shown under "Couldn't connect"
+  String? _lastAgoraError;
   int _dots = 0;
 
   Timer? _timeoutTimer; // ringing timeout (caller)
@@ -731,8 +735,9 @@ class _CallScreenState extends State<CallScreen>
     return List.generate(length, (_) => chars[rand.nextInt(chars.length)]).join();
   }
 
-  /// Each delivery route is tried on its own, so one failing (for example a
-  /// Firestore rule) doesn't stop the others. Returns true if any one worked.
+  /// Every delivery route runs at the same time and each has a timeout. Network
+  /// writes can hang forever without a connection, so nothing here may block the
+  /// call screen. Returns true as soon as ANY route works.
   Future<bool> _sendCallInvitation() async {
     final auth = Provider.of<AuraAuthProvider>(context, listen: false);
     final currentUserId = auth.currentUserId;
@@ -741,7 +746,11 @@ class _CallScreenState extends State<CallScreen>
 
     Map<String, dynamic>? data;
     try {
-      final profile = await FirebaseFirestore.instance.collection('users').doc(currentUserId).get();
+      final profile = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(currentUserId)
+          .get()
+          .timeout(const Duration(seconds: 4));
       data = profile.data();
     } catch (e) {
       debugPrint('Caller profile error: $e');
@@ -755,65 +764,83 @@ class _CallScreenState extends State<CallScreen>
             auth.displayName ??
             'Unknown')
         .toString();
-    final callerAvatar = data?['avatar_url'] ?? data?['avatar_base64'];
+    final callerAvatar = (data?['avatar_url'] ?? auth.userPhotoUrl)?.toString();
     final isVideo = widget.isVideoCall == true;
-    var delivered = false;
 
-    // 1. Live signal (receiver's app open / background)
-    try {
-      // sendCallFCM does not throw, it returns false when it fails
-      final ok = await CallNotificationService.sendCallFCM(
-        targetUserId: targetId,
-        callId: _callId!,
-        callerId: currentUserId,
-        callerName: callerName,
-        callerAvatar: callerAvatar?.toString(),
-        channelName: _channelName!,
-        isVideoCall: isVideo,
-      );
-      if (ok) delivered = true;
-    } catch (e) {
-      debugPrint('sendCallFCM failed: $e');
+    final done = Completer<bool>();
+    var pending = 3;
+    void finish(bool ok) {
+      if (ok && !done.isCompleted) done.complete(true);
+      pending--;
+      if (pending == 0 && !done.isCompleted) done.complete(false);
     }
 
-    // 2. Firestore doc (the push-sender action picks this up when the app is closed)
-    try {
-      await FirebaseFirestore.instance.collection('call_signals').add({
-        'type': 'incoming_call',
-        'target_user_id': targetId,
+    // 1. Realtime Database signal
+    CallNotificationService.sendCallFCM(
+      targetUserId: targetId,
+      callId: _callId!,
+      callerId: currentUserId,
+      callerName: callerName,
+      callerAvatar: callerAvatar,
+      channelName: _channelName!,
+      isVideoCall: isVideo,
+    ).timeout(const Duration(seconds: 8)).then(
+      (ok) {
+        debugPrint('Call route RTDB: $ok');
+        finish(ok);
+      },
+      onError: (e) {
+        debugPrint('Call route RTDB failed: $e');
+        finish(false);
+      },
+    );
+
+    // 2. Firestore doc (push sender picks this up when the app is closed)
+    FirebaseFirestore.instance.collection('call_signals').add({
+      'type': 'incoming_call',
+      'target_user_id': targetId,
+      'call_id': _callId,
+      'caller_id': currentUserId,
+      'caller_name': callerName,
+      'caller_avatar': callerAvatar ?? '',
+      'channel_name': _channelName,
+      'is_video_call': isVideo ? 'true' : 'false',
+      'sent_to_fcm': false,
+      'created_at': FieldValue.serverTimestamp(),
+    }).timeout(const Duration(seconds: 8)).then(
+      (_) {
+        debugPrint('Call route call_signals: ok');
+        finish(true);
+      },
+      onError: (e) {
+        debugPrint('Call route call_signals failed: $e');
+        finish(false);
+      },
+    );
+
+    // 3. Badge on the user doc (the receiver's open app listens to it)
+    FirebaseFirestore.instance.collection('users').doc(targetId).set({
+      'incoming_call': {
         'call_id': _callId,
         'caller_id': currentUserId,
         'caller_name': callerName,
-        'caller_avatar': data?['avatar_url'] ?? '',
+        'caller_avatar': callerAvatar ?? '',
         'channel_name': _channelName,
-        'is_video_call': isVideo ? 'true' : 'false',
-        'sent_to_fcm': false,
-        'created_at': FieldValue.serverTimestamp(),
-      });
-      delivered = true;
-    } catch (e) {
-      debugPrint('call_signals write failed: $e');
-    }
+        'is_video_call': isVideo,
+        'at': FieldValue.serverTimestamp(),
+      }
+    }, SetOptions(merge: true)).timeout(const Duration(seconds: 8)).then(
+      (_) {
+        debugPrint('Call route badge: ok');
+        finish(true);
+      },
+      onError: (e) {
+        debugPrint('Call route badge failed: $e');
+        finish(false);
+      },
+    );
 
-    // 3. Badge on the user doc (instant listener fallback)
-    try {
-      await FirebaseFirestore.instance.collection('users').doc(targetId).set({
-        'incoming_call': {
-          'call_id': _callId,
-          'caller_id': currentUserId,
-          'caller_name': callerName,
-          'caller_avatar': data?['avatar_url'] ?? '',
-          'channel_name': _channelName,
-          'is_video_call': isVideo,
-          'at': FieldValue.serverTimestamp(),
-        }
-      }, SetOptions(merge: true));
-      delivered = true;
-    } catch (e) {
-      debugPrint('incoming_call badge failed: $e');
-    }
-
-    return delivered;
+    return done.future.timeout(const Duration(seconds: 10), onTimeout: () => false);
   }
 
   void _listenForSignals() {
@@ -826,8 +853,8 @@ class _CallScreenState extends State<CallScreen>
           // Caller hung up while it was still ringing
           _ending = true;
           _timeoutTimer?.cancel();
-          _saveMissedCallLog(widget.incomingSignal!);
-          Navigator.of(context).pop();
+          unawaited(_saveMissedCallLog(widget.incomingSignal!));
+          _closeCallScreen();
         } else {
           _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled', notifyPeer: false);
         }
@@ -851,7 +878,10 @@ class _CallScreenState extends State<CallScreen>
     _connectTimer?.cancel();
     _connectTimer = Timer(const Duration(seconds: 35), () {
       if (mounted && !_ending && _phase != _Phase.connected) {
-        _endWith("Couldn't connect");
+        _endWith("Couldn't connect",
+            detail: _tokenFailed
+                ? 'Call server unreachable (no token)'
+                : (_lastAgoraError ?? 'The other phone never joined'));
       }
     });
   }
@@ -880,16 +910,17 @@ class _CallScreenState extends State<CallScreen>
     unawaited(_loadPeerProfile());
     unawaited(_initAgora());
 
-    try {
-      await CallSignalingService.answerCall(
-        callerId: signal.callerId!,
-        callId: signal.callId!,
-        accepted: true,
-        channelName: signal.channelName!,
-      );
-    } catch (e) {
+    unawaited(CallSignalingService.answerCall(
+      callerId: signal.callerId!,
+      callId: signal.callId!,
+      accepted: true,
+      channelName: signal.channelName!,
+    ).timeout(const Duration(seconds: 8)).catchError((e) {
       debugPrint('answerCall failed: $e');
-    }
+    }));
+    try {
+      CallNotificationService().cancelCallNotification();
+    } catch (_) {}
   }
 
   Future<void> _declineCall() async {
@@ -898,17 +929,17 @@ class _CallScreenState extends State<CallScreen>
     _timeoutTimer?.cancel();
     final signal = widget.incomingSignal!;
 
+    unawaited(CallSignalingService.answerCall(
+      callerId: signal.callerId!,
+      callId: signal.callId!,
+      accepted: false,
+      channelName: signal.channelName!,
+    ).timeout(const Duration(seconds: 8)).catchError((_) {}));
+    unawaited(_saveMissedCallLog(signal));
     try {
-      await CallSignalingService.answerCall(
-        callerId: signal.callerId!,
-        callId: signal.callId!,
-        accepted: false,
-        channelName: signal.channelName!,
-      );
+      CallNotificationService().cancelCallNotification();
     } catch (_) {}
-
-    await _saveMissedCallLog(signal);
-    if (mounted) Navigator.pop(context);
+    _closeCallScreen();
   }
 
   Future<void> _saveMissedCallLog(CallSignal signal) async {
@@ -924,7 +955,7 @@ class _CallScreenState extends State<CallScreen>
         'duration_seconds': 0,
         'status': 'missed',
         'created_at': FieldValue.serverTimestamp(),
-      });
+      }).timeout(const Duration(seconds: 8));
     } catch (e) {
       debugPrint('Error saving missed call log: $e');
     }
@@ -964,6 +995,7 @@ class _CallScreenState extends State<CallScreen>
 
       final channel = _channelName!;
       final token = await _fetchToken(channel);
+      _tokenFailed = token.isEmpty;
       if (!mounted || _ending) return;
 
       final engine = _isVideoActive
@@ -1017,10 +1049,16 @@ class _CallScreenState extends State<CallScreen>
           } else if (state == ConnectionStateType.connectionStateConnected) {
             setState(() => _reconnecting = false);
           } else if (state == ConnectionStateType.connectionStateFailed) {
-            _endWith("Couldn't connect");
+            _endWith("Couldn't connect",
+                detail: _tokenFailed
+                    ? 'Call server unreachable (no token)'
+                    : 'Agora: ${reason.name}');
           }
         },
-        onError: (err, msg) => debugPrint('Agora error: $err $msg'),
+        onError: (err, msg) {
+          _lastAgoraError = '$err $msg';
+          debugPrint('Agora error: $err $msg');
+        },
         onTokenPrivilegeWillExpire: (connection, token) async {
           final fresh = await _fetchToken(channel);
           if (fresh.isNotEmpty) {
@@ -1073,7 +1111,7 @@ class _CallScreenState extends State<CallScreen>
       if (mounted) setState(() => _initialized = true);
     } catch (e) {
       debugPrint('Agora init failed: $e');
-      _endWith("Couldn't connect");
+      _endWith("Couldn't connect", detail: e.toString());
     }
   }
 
@@ -1250,17 +1288,75 @@ class _CallScreenState extends State<CallScreen>
   // ── ending ──
   Future<void> _saveCallLog() async {
     if (!_isCaller || _isGroup || _myId == null || widget.targetUserId == null) return;
+    final connected = _callDurationSeconds > 0;
+    final kind = _isVideoActive ? 'video' : 'voice';
     try {
       await FirebaseFirestore.instance.collection('call_logs').add({
         'caller_id': _myId,
         'receiver_id': widget.targetUserId,
-        'call_type': _isVideoActive ? 'video' : 'voice',
+        'call_type': kind,
         'duration_seconds': _callDurationSeconds,
-        'status': _callDurationSeconds > 0 ? 'connected' : 'missed',
+        'status': connected ? 'connected' : 'missed',
         'created_at': FieldValue.serverTimestamp(),
-      });
+      }).timeout(const Duration(seconds: 8));
     } catch (e) {
       debugPrint('Save call log failed: $e');
+    }
+    await _postCallMessageToChat(
+      text: connected
+          ? '📞 ${kind == 'video' ? 'Video' : 'Voice'} call • ${_formatDuration(_callDurationSeconds)}'
+          : '📞 Missed $kind call',
+      kind: kind,
+      connected: connected,
+    );
+  }
+
+  /// Puts "Missed voice call" / "Voice call • 02:15" into the chat between the two people.
+  Future<void> _postCallMessageToChat({
+    required String text,
+    required String kind,
+    required bool connected,
+  }) async {
+    final me = _myId;
+    final peer = widget.targetUserId;
+    if (me == null || peer == null) return;
+    try {
+      final chats = await FirebaseFirestore.instance
+          .collection('chats')
+          .where('participants', arrayContains: me)
+          .get()
+          .timeout(const Duration(seconds: 8));
+
+      String? chatId;
+      for (final d in chats.docs) {
+        final p = d.data()['participants'];
+        if (p is List && p.length == 2 && p.contains(peer)) {
+          chatId = d.id;
+          break;
+        }
+      }
+      if (chatId == null) {
+        debugPrint('Call message: no chat found with $peer');
+        return;
+      }
+
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(chatId)
+          .collection('messages')
+          .add({
+        'sender_id': me,
+        'text': text,
+        'type': 'text',
+        'is_call_log': true,
+        'call_type': kind,
+        'call_status': connected ? 'connected' : 'missed',
+        'duration_seconds': _callDurationSeconds,
+        'created_at': FieldValue.serverTimestamp(),
+        'timestamp': FieldValue.serverTimestamp(),
+      }).timeout(const Duration(seconds: 8));
+    } catch (e) {
+      debugPrint('Call message failed: $e');
     }
   }
 
@@ -1271,16 +1367,18 @@ class _CallScreenState extends State<CallScreen>
     _engine = null;
     if (e == null) return;
     try {
-      await e.leaveChannel();
+      await e.leaveChannel().timeout(const Duration(seconds: 3));
     } catch (_) {}
     try {
-      await e.release();
+      await e.release().timeout(const Duration(seconds: 3));
     } catch (_) {}
   }
 
   /// One exit for every way a call can finish (hang up, cancel, declined,
-  /// no answer, failed). Shows the reason on screen, then closes.
-  Future<void> _endWith(String reason, {bool notifyPeer = true}) async {
+  /// no answer, failed). The reason shows on screen, network work runs in the
+  /// background with timeouts, and the screen ALWAYS closes. It never waits on
+  /// the network (that is what used to leave it stuck).
+  Future<void> _endWith(String reason, {bool notifyPeer = true, String? detail}) async {
     if (_ending) return;
     _ending = true;
     _timeoutTimer?.cancel();
@@ -1291,27 +1389,42 @@ class _CallScreenState extends State<CallScreen>
       setState(() {
         _phase = _Phase.ended;
         _endedReason = reason;
+        _endedDetail = detail;
       });
     }
 
     if (notifyPeer && _peerId != null && _callId != null) {
-      try {
-        await CallSignalingService.endCall(targetUserId: _peerId!, callId: _callId!);
-      } catch (_) {}
+      unawaited(CallSignalingService.endCall(targetUserId: _peerId!, callId: _callId!)
+          .timeout(const Duration(seconds: 8))
+          .catchError((_) {}));
     }
-    await _saveCallLog();
-    await _releaseEngine();
+    unawaited(_saveCallLog());
+    unawaited(_releaseEngine());
+    try {
+      CallNotificationService().cancelCallNotification();
+    } catch (_) {}
 
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (!mounted) return;
-    if (reason != 'Call ended' && reason != 'Call cancelled') {
+    // Leave the reason on screen a little longer when something went wrong
+    final failed = detail != null;
+    await Future.delayed(Duration(milliseconds: failed ? 2500 : 900));
+    _closeCallScreen(reason);
+  }
+
+  void _closeCallScreen([String? reason]) {
+    if (!mounted || _closed) return;
+    _closed = true;
+    if (reason != null && reason != 'Call ended' && reason != 'Call cancelled') {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
     }
-    Navigator.of(context).pop();
+    final nav = Navigator.of(context);
+    if (nav.canPop()) nav.pop();
   }
 
   Future<bool> _onBackPressed() async {
-    if (_ending) return false;
+    if (_ending) {
+      _closeCallScreen(); // already over: just leave
+      return false;
+    }
     if (_callState != CallState.outgoing && _callState != CallState.active) return true;
 
     final leave = await showDialog<bool>(
@@ -1683,6 +1796,16 @@ class _CallScreenState extends State<CallScreen>
                 ),
               ),
             ),
+            if (_phase == _Phase.ended && _endedDetail != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _endedDetail!,
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white38, fontSize: 12),
+              ),
+            ],
             if (_isGroup && _channelName != null) ...[
               const SizedBox(height: 10),
               Text('Code: $_channelName',
@@ -1917,7 +2040,13 @@ class _CallScreenState extends State<CallScreen>
   Widget _endCtl() {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled'),
+      onTap: () {
+        if (_ending) {
+          _closeCallScreen();
+        } else {
+          _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled');
+        }
+      },
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
