@@ -183,91 +183,76 @@ class CallSignalingService {
     });
   }
 
+  /// Runs every route at the same time, each with a timeout. A write to Realtime
+  /// Database or Firestore can hang forever without a connection, so routes must
+  /// never wait on each other. Throws only if ALL of them failed.
+  static Future<void> _anyRoute(String label, List<Future<void> Function()> routes) async {
+    final results = await Future.wait(routes.map((route) {
+      return route()
+          .timeout(const Duration(seconds: 6))
+          .then((_) => true)
+          .catchError((Object e) {
+        debugPrint('$label route failed: $e');
+        return false;
+      });
+    }));
+    if (!results.contains(true)) throw Exception('$label failed on every route');
+  }
+
   static Future<void> answerCall({
     required String callerId,
     required String callId,
     required bool accepted,
     required String channelName,
   }) async {
-    var sent = false;
-
-    // Route 1: Realtime Database
-    try {
-      final ref = FirebaseDatabase.instance.ref('call_signals/$callerId').push();
-      await ref.set({
-        'type': 'call_answered',
-        'call_id': callId,
-        'accepted': accepted,
-        'channel_name': channelName,
-        'timestamp': DateTime.now().toIso8601String(),
-      });
-      sent = true;
-    } catch (e) {
-      debugPrint('answerCall RTDB failed: $e');
-    }
-
-    // Route 2: Firestore, on the caller's doc
-    try {
-      await FirebaseFirestore.instance.collection('users').doc(callerId).set({
-        'call_response': {
-          'call_id': callId,
-          'accepted': accepted,
-          'channel_name': channelName,
-          'at': FieldValue.serverTimestamp(),
-        },
-      }, SetOptions(merge: true));
-      sent = true;
-    } catch (e) {
-      debugPrint('answerCall Firestore failed: $e');
-    }
-
-    // Stop the ringing badge on MY OWN doc (it was wrongly cleared on the caller's doc before,
-    // so it stayed for 40s and could pop the incoming screen up again during the call).
+    // Stop the ringing badge on MY OWN doc (it used to be cleared on the caller's doc,
+    // so it stayed for 40s and could pop the incoming screen up again during the call)
     final me = _listeningUserId;
-    if (me != null) {
-      try {
-        await FirebaseFirestore.instance.collection('users').doc(me).set({
-          'incoming_call': FieldValue.delete(),
-        }, SetOptions(merge: true));
-      } catch (_) {}
-    }
 
-    if (!sent) throw Exception('Could not send the answer');
+    await _anyRoute('answerCall', [
+      // Route 1: Realtime Database
+      () => FirebaseDatabase.instance.ref('call_signals/$callerId').push().set({
+            'type': 'call_answered',
+            'call_id': callId,
+            'accepted': accepted,
+            'channel_name': channelName,
+            'timestamp': DateTime.now().toIso8601String(),
+          }),
+      // Route 2: Firestore, on the caller's doc
+      () => FirebaseFirestore.instance.collection('users').doc(callerId).set({
+            'call_response': {
+              'call_id': callId,
+              'accepted': accepted,
+              'channel_name': channelName,
+              'at': FieldValue.serverTimestamp(),
+            },
+          }, SetOptions(merge: true)),
+      if (me != null)
+        () => FirebaseFirestore.instance.collection('users').doc(me).set({
+              'incoming_call': FieldValue.delete(),
+            }, SetOptions(merge: true)),
+    ]);
   }
 
   static Future<void> endCall({
     required String targetUserId,
     required String callId,
   }) async {
-    var sent = false;
-
-    try {
-      final ref = FirebaseDatabase.instance.ref('call_signals/$targetUserId').push();
-      await ref.set({
-        'type': 'call_ended',
-        'call_id': callId,
-        'timestamp': DateTime.now().toIso8601String(),
-      });
-      sent = true;
-    } catch (e) {
-      debugPrint('endCall RTDB failed: $e');
-    }
-
-    // Firestore route + remove the other person's ringing badge (caller cancelled)
-    try {
-      await FirebaseFirestore.instance.collection('users').doc(targetUserId).set({
-        'call_end': {
-          'call_id': callId,
-          'at': FieldValue.serverTimestamp(),
-        },
-        'incoming_call': FieldValue.delete(),
-      }, SetOptions(merge: true));
-      sent = true;
-    } catch (e) {
-      debugPrint('endCall Firestore failed: $e');
-    }
-
-    if (!sent) throw Exception('Could not send the end signal');
+    await _anyRoute('endCall', [
+      () => FirebaseDatabase.instance.ref('call_signals/$targetUserId').push().set({
+            'type': 'call_ended',
+            'call_id': callId,
+            'timestamp': DateTime.now().toIso8601String(),
+          }),
+      // Firestore route + remove the other person's ringing badge (caller cancelled)
+      () => FirebaseFirestore.instance.collection('users').doc(targetUserId).set({
+            'call_end': {
+              'call_id': callId,
+              'at': FieldValue.serverTimestamp(),
+            },
+            'incoming_call': FieldValue.delete(),
+          }, SetOptions(merge: true)),
+    ]);
   }
 
   static void dispose() {
