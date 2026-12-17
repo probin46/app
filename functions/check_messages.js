@@ -29,12 +29,15 @@ async function claimDoc(docRef) {
   }
 }
 
-function isStale(data) {
+// A call that is more than a minute old is over. Never ring for it.
+const CALL_STALE_MS = 60 * 1000;
+
+function isStale(data, limitMs = STALE_MS) {
   const created = data.created_at;
   if (!created) return false;
   const ms = created._seconds ? created._seconds * 1000 : created.seconds ? created.seconds * 1000 : null;
   if (!ms) return false;
-  return Date.now() - ms > STALE_MS;
+  return Date.now() - ms > limitMs;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -175,7 +178,8 @@ async function processCallSignals() {
   for (const doc of callsSnap.docs) {
     const c = doc.data();
 
-    if (isStale(c)) {
+    // Old, or the caller already hung up: mark as handled and never send
+    if (isStale(c, CALL_STALE_MS) || c.cancelled === true) {
       await doc.ref.update({ sent_to_fcm: true }).catch(() => {});
       continue;
     }
@@ -215,10 +219,7 @@ async function processCallSignals() {
           },
           android: {
             priority: 'high',
-            notification: {
-              channelId: 'aura_call_channel',
-              sound: 'default',
-            },
+            ttl: 30000, // an undelivered call push expires after 30 seconds
           },
         });
         console.log(`Call FCM sent: ${targetUid} → ${tokens.length} devices`);
