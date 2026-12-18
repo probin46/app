@@ -66,6 +66,7 @@ import 'services/notification_service.dart';
 import 'services/push_notification_service.dart';
 import 'services/call_notification_service.dart';
 import 'services/online_status_service.dart';
+import 'services/call_server.dart';
 import 'services/call_service.dart';
 import 'services/call_signaling_service.dart';
 import 'services/luma_notifications.dart'; // NEW: grouped notifications + quick reply
@@ -90,6 +91,16 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final data = message.data;
   final type = data['type'] as String?;
 
+  if (type == 'call_cancel') {
+    try {
+      await CallNotificationService().initialize();
+      await CallNotificationService().cancelCallNotification();
+    } catch (e) {
+      debugPrint('Call cancel error: $e');
+    }
+    return;
+  }
+
   if (type == 'call') {
     try {
       final callService = CallNotificationService();
@@ -97,12 +108,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
       final signal = CallSignal(
         type: CallSignalType.incoming,
-        callId: data['call_id'],
-        callerId: data['caller_id'],
-        callerName: data['caller_name'],
-        callerAvatar: data['caller_avatar'],
-        channelName: data['channel_name'],
-        isVideoCall: data['is_video_call'] == 'true',
+        callId: data['call_id']?.toString(),
+        callerId: data['caller_id']?.toString(),
+        callerName: data['caller_name']?.toString(),
+        callerAvatar: data['caller_avatar']?.toString(),
+        channelName: data['channel_name']?.toString(),
+        isVideoCall: data['is_video_call']?.toString() == 'true',
       );
 
       await callService.showIncomingCallNotification(signal);
@@ -186,7 +197,13 @@ void main() async {
     }
 
     try {
-      CallService.initialize('8a2cea909f994b0d9e61146e99710277');
+      CallServer.startKeepAlive(); // keeps the call server awake so calls connect fast
+    } catch (e) {
+      debugPrint('⚠️ CallServer keep-alive failed (non-fatal): $e');
+    }
+
+    try {
+      CallService.initialize(CallServer.appId); // set the App ID in call_server.dart
     } catch (e) {
       debugPrint('⚠️ CallService failed (non-fatal): $e');
     }
@@ -354,9 +371,13 @@ class _AuthRouterState extends State<AuthRouter> {
   void _maybeHandleLaunch() {
     if (_launchHandled || !_splashDone || _targetScreen is! MainAppScreen) return;
     _launchHandled = true;
-    if (!kEnableLumaNotifications) return;
+    if (!kEnableLumaNotifications) {
+      CallNotificationService().handleLaunch();
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       LumaNotifications.instance.handleInitialLaunch();
+      CallNotificationService().handleLaunch(); // app was opened from a call notification
     });
   }
 
@@ -467,10 +488,64 @@ class CallListener extends StatefulWidget {
 
 class _CallListenerState extends State<CallListener> {
   StreamSubscription<CallSignal>? _callSub;
+  String? _registeredUid;
+
+  @override
+  void initState() {
+    super.initState();
+    // Tap / Accept on a call notification (also from a closed app) → open the call screen
+    CallNotificationService().onIncomingCall =
+        (signal, autoAccept) => _openIncoming(signal, autoAccept: autoAccept);
+  }
 
   void _ensureListening(String userId) {
     CallSignalingService.startListening(userId); // restarts if the user changed
     _callSub ??= CallSignalingService.onCallSignal.listen(_onCallSignal);
+    _registerPushFor(userId);
+  }
+
+  /// Makes sure THIS phone is on the push list of the account that is signed in now.
+  /// This covers logins without a Firebase user and account switching (before this, the
+  /// phone only registered at app start, so calls never reached a newly logged-in account).
+  Future<void> _registerPushFor(String userId) async {
+    if (_registeredUid == userId) return;
+    final previous = _registeredUid;
+    _registeredUid = userId;
+    try {
+      if (previous != null) {
+        // The previous account must stop ringing on this phone
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token != null) {
+          FirebaseFirestore.instance
+              .collection('users')
+              .doc(previous)
+              .collection('devices')
+              .doc(token)
+              .delete()
+              .catchError((_) {});
+        }
+      }
+      if (kEnableLumaNotifications) await LumaNotifications.instance.onLogin(userId);
+    } catch (e) {
+      debugPrint('Push registration error: $e');
+    }
+  }
+
+  void _openIncoming(CallSignal signal, {bool autoAccept = false}) {
+    final id = signal.callId;
+    if (id == null) return;
+    if (!CallNotificationService.openedCallIds.add(id)) return; // already on screen
+    final nav = navigatorKey.currentState;
+    if (nav == null) {
+      CallNotificationService.openedCallIds.remove(id);
+      return;
+    }
+    nav.push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => CallScreen.incoming(incomingSignal: signal, autoAccept: autoAccept),
+      ),
+    );
   }
 
   void _onCallSignal(CallSignal signal) {
@@ -483,12 +558,7 @@ class _CallListenerState extends State<CallListener> {
               .showIncomingCallNotification(signal)
               .catchError((e) => debugPrint('Call notification error: $e'));
         }
-        navigatorKey.currentState?.push(
-          MaterialPageRoute(
-            fullscreenDialog: true,
-            builder: (_) => CallScreen.incoming(incomingSignal: signal),
-          ),
-        );
+        _openIncoming(signal);
       } else if (signal.type == CallSignalType.ended) {
         // Caller hung up before we answered: stop the notification
         CallNotificationService().cancelCallNotification();
@@ -504,7 +574,11 @@ class _CallListenerState extends State<CallListener> {
     try {
       final authProvider = Provider.of<LumaAuthProvider>(context);
       final userId = authProvider.currentUserId;
-      if (userId != null) _ensureListening(userId);
+      if (userId != null) {
+        _ensureListening(userId);
+      } else {
+        _registeredUid = null; // logged out: register again at the next login
+      }
     } catch (_) {}
   }
 
@@ -674,6 +748,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
 
   void _handleBackground() async {
     try {
+      CallServer.stopKeepAlive();
       OnlineStatusService.setOffline();
       final settingsProvider = Provider.of<SettingsProvider>(context, listen: false);
       settingsProvider.stopForegroundTimer();
@@ -685,6 +760,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
 
   void _handleResume() async {
     try {
+      CallServer.startKeepAlive();
       await OnlineStatusService.setOnline();
       if (kEnableLumaNotifications) LumaNotifications.instance.resetBadge();
       final authProvider = Provider.of<LumaAuthProvider>(context, listen: false);
