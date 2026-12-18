@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
 import '../../services/online_status_service.dart';
+import '../chat/chat_screen.dart';
+import '../chat/group_chat_screen.dart';
 
 class GlobalSearchScreen extends StatefulWidget {
   const GlobalSearchScreen({super.key});
@@ -18,22 +20,39 @@ class GlobalSearchScreen extends StatefulWidget {
 class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
-  bool _isLoading = false;
-  List<Map<String, dynamic>> _users = [];
-  List<Map<String, dynamic>> _groups = [];
-  List<Map<String, dynamic>> _channels = [];
-  String? _error;
+
+  String _myUid = '';
+
+  // ── Data sources (all searched locally = no Firestore composite indexes) ──
+  List<Map<String, dynamic>> _allUsers = [];
+  Map<String, Map<String, dynamic>> _usersById = {};
+  List<Map<String, dynamic>> _myChats = [];
+  List<Map<String, dynamic>> _publicChats = []; // every group/channel (lazy)
+  bool _publicLoaded = false;
+  bool _publicLoading = false;
+
+  // ── Results ──
+  List<Map<String, dynamic>> _chatResults = []; // chats/groups/channels I'm in
+  List<Map<String, dynamic>> _userResults = []; // people I have no chat with
+  List<Map<String, dynamic>> _discoverResults = []; // groups/channels to join
+
+  bool _usersFailed = false;
+  bool _usersLoaded = false;
+
   List<String> _recentSearches = [];
   final String _recentSearchesKey = 'global_search_recent';
-  StreamSubscription? _onlineStatusSubscription;
+  StreamSubscription? _usersSub;
+  StreamSubscription? _chatsSub;
   Map<String, bool> _onlineStatus = {};
   Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    _myUid = auth.user?.uid ?? auth.mockUserId ?? '';
     _loadRecentSearches();
-    _subscribeToOnlineStatus();
+    _subscribe();
   }
 
   @override
@@ -41,7 +60,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     _debounce?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
-    _onlineStatusSubscription?.cancel();
+    _usersSub?.cancel();
+    _chatsSub?.cancel();
     super.dispose();
   }
 
@@ -62,8 +82,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   }
 
   Future<void> _addRecentSearch(String query) async {
-    if (query.trim().isEmpty) return;
     final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
     setState(() {
       _recentSearches.remove(trimmed);
       _recentSearches.insert(0, trimmed);
@@ -86,350 +106,416 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // ONLINE STATUS
+  // LIVE DATA (users + my chats)
   // ═══════════════════════════════════════════════════════════════════════
-  void _subscribeToOnlineStatus() {
-    _onlineStatusSubscription = FirebaseFirestore.instance
+  void _subscribe() {
+    _usersSub?.cancel();
+    _chatsSub?.cancel();
+    setState(() => _usersFailed = false);
+
+    _usersSub = FirebaseFirestore.instance
         .collection('users')
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
-      final updated = <String, bool>{};
+      final online = <String, bool>{};
+      final list = <Map<String, dynamic>>[];
+      final byId = <String, Map<String, dynamic>>{};
       for (final doc in snapshot.docs) {
         final data = doc.data();
-        final lastSeen = data['last_seen'] as Timestamp?;
-        updated[doc.id] = OnlineStatusService.isUserOnline(lastSeen);
+        data['id'] = doc.id;
+        list.add(data);
+        byId[doc.id] = data;
+        online[doc.id] =
+            OnlineStatusService.isUserOnline(data['last_seen'] as Timestamp?);
       }
-      setState(() => _onlineStatus = updated);
+      setState(() {
+        _allUsers = list;
+        _usersById = byId;
+        _onlineStatus = online;
+        _usersLoaded = true;
+        _usersFailed = false;
+      });
+      _runLocalSearch();
+    }, onError: (e) {
+      debugPrint('Search: users stream error: $e');
+      if (!mounted) return;
+      setState(() => _usersFailed = true);
     });
+
+    if (_myUid.isNotEmpty) {
+      _chatsSub = FirebaseFirestore.instance
+          .collection('chats')
+          .where('participants', arrayContains: _myUid)
+          .snapshots()
+          .listen((snap) {
+        if (!mounted) return;
+        _myChats = snap.docs
+            .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+            .toList();
+        _runLocalSearch();
+      }, onError: (e) {
+        debugPrint('Search: chats stream error: $e');
+      });
+    }
+  }
+
+  /// Loads every group/channel once (single-field query → no index needed).
+  Future<void> _loadPublicChats() async {
+    if (_publicLoaded || _publicLoading) return;
+    _publicLoading = true;
+    final found = <Map<String, dynamic>>[];
+    for (final type in const ['group', 'channel']) {
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('chats')
+            .where('type', isEqualTo: type)
+            .limit(500)
+            .get();
+        for (final d in snap.docs) {
+          found.add(<String, dynamic>{'id': d.id, ...d.data()});
+        }
+      } catch (e) {
+        // One failing type must not break the whole search.
+        debugPrint('Search: could not load public $type chats: $e');
+      }
+    }
+    _publicChats = found;
+    _publicLoaded = true;
+    _publicLoading = false;
+    if (mounted) _runLocalSearch();
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // SEARCH
+  // SEARCH (all matching is done locally, case-insensitive)
   // ═══════════════════════════════════════════════════════════════════════
+  String get _query {
+    var q = _searchController.text.trim();
+    if (q.startsWith('@')) q = q.substring(1);
+    return q.toLowerCase();
+  }
+
+  /// 0 = no match, 3 = starts with, 2 = a word starts with, 1 = contains.
+  int _score(String q, Iterable<dynamic> fields) {
+    var best = 0;
+    for (final f in fields) {
+      if (f == null) continue;
+      var s = f.toString().toLowerCase();
+      if (s.startsWith('@')) s = s.substring(1);
+      if (s.isEmpty) continue;
+      int sc = 0;
+      if (s.startsWith(q)) {
+        sc = 3;
+      } else if (s.contains(' $q')) {
+        sc = 2;
+      } else if (s.contains(q)) {
+        sc = 1;
+      }
+      if (sc > best) best = sc;
+    }
+    return best;
+  }
+
+  int _scoreUser(String q, Map<String, dynamic> u) {
+    var s = _score(q, [u['username'], u['display_name'], u['name']]);
+    final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
+    if (s == 0 && digits.length >= 4) {
+      final phone =
+          (u['phone_number'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+      if (phone.isNotEmpty && phone.contains(digits)) s = 1;
+    }
+    return s;
+  }
+
+  int _ms(Map<String, dynamic> c) {
+    for (final k in const ['last_message_at', 'updated_at', 'created_at']) {
+      final v = c[k];
+      if (v is Timestamp) return v.millisecondsSinceEpoch;
+    }
+    return 0;
+  }
+
   void _onSearchChanged(String value) {
     setState(() {});
     _debounce?.cancel();
-    if (value.trim().isEmpty) {
+    if (_query.isEmpty) {
       setState(() {
-        _users = [];
-        _groups = [];
-        _channels = [];
-        _error = null;
-        _isLoading = false;
+        _chatResults = [];
+        _userResults = [];
+        _discoverResults = [];
       });
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 400), () {
-      _searchUsers(value);
+    _runLocalSearch(); // instant for users + my chats
+    _debounce = Timer(const Duration(milliseconds: 250), () {
+      if (!_publicLoaded) _loadPublicChats();
     });
   }
 
-  Future<void> _searchUsers(String query) async {
-    String trimmed = query.trim();
-    if (trimmed.isEmpty) return;
-
-    // Silently handle '@' for usernames (Telegram style)
-    if (trimmed.startsWith('@')) {
-      trimmed = trimmed.substring(1);
+  void _runLocalSearch() {
+    if (!mounted) return;
+    final q = _query;
+    if (q.isEmpty) {
+      setState(() {
+        _chatResults = [];
+        _userResults = [];
+        _discoverResults = [];
+      });
+      return;
     }
 
-    HapticFeedback.lightImpact();
+    // ── 1. Chats I'm already in (direct + groups + channels) ──
+    final scoredChats = <MapEntry<int, Map<String, dynamic>>>[];
+    final usersWithChat = <String>{};
 
-    setState(() {
-      _isLoading = true;
-      _error = null;
+    for (final c in _myChats) {
+      final type = (c['type'] as String?) ?? 'direct';
+      if (type == 'direct' || type == 'bot') {
+        final parts = List<String>.from(c['participants'] ?? const []);
+        final other = parts.firstWhere((id) => id != _myUid, orElse: () => '');
+        if (other.isEmpty) continue;
+        usersWithChat.add(other);
+        final u = _usersById[other];
+        if (u == null) continue;
+        final s = _scoreUser(q, u);
+        if (s == 0) continue;
+        scoredChats.add(MapEntry(s, {
+          'id': c['id'],
+          'type': 'direct',
+          'name': u['display_name'] ?? u['username'] ?? 'Chat',
+          'avatar': u['avatar_url'],
+          'otherUserId': other,
+          'email': u['email'],
+          'subtitle': u['username'] != null && '${u['username']}'.isNotEmpty
+              ? '@${u['username']}'
+              : '${c['last_message'] ?? ''}',
+          'last': _ms(c),
+        }));
+      } else {
+        final name = (c['name'] ?? c['title'] ?? '').toString();
+        final s = _score(q, [name]);
+        if (s == 0) continue;
+        final members = c['member_count'] ?? (c['participants'] as List?)?.length ?? 0;
+        scoredChats.add(MapEntry(s, {
+          'id': c['id'],
+          'type': type,
+          'name': name.isEmpty ? 'Unknown' : name,
+          'avatar': c['avatar_url'],
+          'otherUserId': null,
+          'subtitle': '$members ${type == 'channel' ? 'subscriber' : 'member'}${members == 1 ? '' : 's'}',
+          'last': _ms(c),
+        }));
+      }
+    }
+    scoredChats.sort((a, b) {
+      final byScore = b.key.compareTo(a.key);
+      return byScore != 0 ? byScore : (b.value['last'] as int).compareTo(a.value['last'] as int);
     });
 
-    try {
-      final firestore = FirebaseFirestore.instance;
-      final authProvider =
-          Provider.of<LumaAuthProvider>(context, listen: false);
-      final currentUserId =
-          authProvider.user?.uid ?? authProvider.mockUserId;
-
-      final searchTerm = trimmed.toLowerCase();
-      final searchEnd = '$searchTerm\uf8ff';
-
-      final results = <String, Map<String, dynamic>>{};
-
-      // 1. Search Username
-      final usernameSnap = await firestore
-          .collection('users')
-          .where('username', isGreaterThanOrEqualTo: searchTerm)
-          .where('username', isLessThanOrEqualTo: searchEnd)
-          .limit(20)
-          .get();
-
-      for (final doc in usernameSnap.docs) {
-        final data = doc.data();
-        data['id'] = doc.id;
-        results[doc.id] = data;
-      }
-
-      // 2. Search Display Name
-      final displayNameSnap = await firestore
-          .collection('users')
-          .where('display_name', isGreaterThanOrEqualTo: searchTerm)
-          .where('display_name', isLessThanOrEqualTo: searchEnd)
-          .limit(20)
-          .get();
-
-      for (final doc in displayNameSnap.docs) {
-        final data = doc.data();
-        data['id'] = doc.id;
-        results[doc.id] = data;
-      }
-
-      // 3. Silently Search Phone Number (Exact Match)
-      // Users often type +123456789
-      if (RegExp(r'^\+?[0-9\s\-]+$').hasMatch(trimmed)) {
-        final phoneSnap = await firestore
-            .collection('users')
-            .where('phone_number', isEqualTo: trimmed)
-            .limit(5)
-            .get();
-
-        for (final doc in phoneSnap.docs) {
-          final data = doc.data();
-          data['id'] = doc.id;
-          results[doc.id] = data;
-        }
-      }
-
-      final filtered = results.values
-          .where((u) => u['id'] != currentUserId)
-          .toList();
-
-      // ── Groups ──
-      final groupsSnap = await firestore
-          .collection('chats')
-          .where('type', isEqualTo: 'group')
-          .where('name', isGreaterThanOrEqualTo: searchTerm)
-          .where('name', isLessThanOrEqualTo: searchEnd)
-          .limit(10)
-          .get();
-
-      final groups = groupsSnap.docs
-          .map((doc) => {'id': doc.id, ...doc.data()})
-          .toList();
-
-      // ── Channels ──
-      final channelsSnap = await firestore
-          .collection('chats')
-          .where('type', isEqualTo: 'channel')
-          .where('name', isGreaterThanOrEqualTo: searchTerm)
-          .where('name', isLessThanOrEqualTo: searchEnd)
-          .limit(10)
-          .get();
-
-      final channels = channelsSnap.docs
-          .map((doc) => {'id': doc.id, ...doc.data()})
-          .toList();
-
-      if (!mounted) return;
-      setState(() {
-        _users = filtered;
-        _groups = groups;
-        _channels = channels;
-        _isLoading = false;
-      });
-
-      await _addRecentSearch(trimmed);
-    } catch (e) {
-      debugPrint('Search error: $e');
-      if (!mounted) return;
-      setState(() {
-        _error = 'Search failed. Try again.';
-        _isLoading = false;
-      });
+    // ── 2. People (username OR name) I don't have a chat with yet ──
+    final scoredUsers = <MapEntry<int, Map<String, dynamic>>>[];
+    for (final u in _allUsers) {
+      final id = u['id'] as String;
+      if (id == _myUid || usersWithChat.contains(id)) continue;
+      final s = _scoreUser(q, u);
+      if (s > 0) scoredUsers.add(MapEntry(s, u));
     }
+    scoredUsers.sort((a, b) {
+      final byScore = b.key.compareTo(a.key);
+      if (byScore != 0) return byScore;
+      return '${a.value['display_name'] ?? a.value['username'] ?? ''}'
+          .toLowerCase()
+          .compareTo('${b.value['display_name'] ?? b.value['username'] ?? ''}'.toLowerCase());
+    });
+
+    // ── 3. Groups / channels I'm not in yet ──
+    final myChatIds = _myChats.map((c) => c['id']).toSet();
+    final scoredPublic = <MapEntry<int, Map<String, dynamic>>>[];
+    for (final c in _publicChats) {
+      if (myChatIds.contains(c['id'])) continue;
+      if (List.from(c['participants'] ?? const []).contains(_myUid)) continue;
+      if (c['is_private'] == true) continue;
+      final s = _score(q, [c['name'], c['username']]);
+      if (s > 0) scoredPublic.add(MapEntry(s, c));
+    }
+    scoredPublic.sort((a, b) => b.key.compareTo(a.key));
+
+    setState(() {
+      _chatResults = scoredChats.take(30).map((e) => e.value).toList();
+      _userResults = scoredUsers.take(30).map((e) => e.value).toList();
+      _discoverResults = scoredPublic.take(20).map((e) => e.value).toList();
+    });
   }
 
   // ═══════════════════════════════════════════════════════════════════════
   // ACTIONS
   // ═══════════════════════════════════════════════════════════════════════
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  Future<void> _openDirect({
+    required String chatId,
+    required String name,
+    required String? avatar,
+    required String otherUserId,
+  }) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          chatId: chatId,
+          chatName: name,
+          chatAvatar: avatar,
+          otherUserId: otherUserId,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGroup(String id, String name, String? avatar) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GroupChatScreen(chatId: id, chatName: name, chatAvatar: avatar),
+      ),
+    );
+  }
+
+  Future<void> _openChannel(String id, String name) async {
+    await Navigator.pushNamed(
+      context,
+      '/channel',
+      arguments: {'channelId': id, 'channelName': name},
+    );
+  }
+
+  /// Tap on a chat/group/channel I'm already in.
+  Future<void> _openExisting(Map<String, dynamic> item) async {
+    HapticFeedback.selectionClick();
+    _addRecentSearch(_searchController.text);
+    final type = item['type'] as String;
+    final id = item['id'] as String;
+    final name = item['name'] as String;
+    final avatar = item['avatar'] as String?;
+    if (type == 'channel') {
+      await _openChannel(id, name);
+    } else if (type == 'group') {
+      await _openGroup(id, name, avatar);
+    } else {
+      await _openDirect(
+        chatId: id,
+        name: name,
+        avatar: avatar,
+        otherUserId: item['otherUserId'] as String,
+      );
+    }
+  }
+
   Future<void> _startChat(Map<String, dynamic> user) async {
-    setState(() => _isLoading = true);
+    if (_myUid.isEmpty) {
+      _toast('Could not start chat');
+      return;
+    }
+    HapticFeedback.selectionClick();
+    _addRecentSearch(_searchController.text);
+
+    final targetUserId = user['id'] as String;
+    final name = (user['display_name'] ?? user['username'] ?? 'Chat').toString();
+    final avatar = user['avatar_url'] as String?;
 
     try {
-      final firestore = FirebaseFirestore.instance;
-      final authProvider =
-          Provider.of<LumaAuthProvider>(context, listen: false);
-      final currentUserId =
-          authProvider.user?.uid ?? authProvider.mockUserId;
-      if (currentUserId == null) throw Exception('Not authenticated');
-
-      final targetUserId = user['id'] as String;
-
-      final chatSnap = await firestore
-          .collection('chats')
-          .where('type', isEqualTo: 'direct')
-          .where('participants', arrayContains: currentUserId)
-          .get();
-
-      String? existingChatId;
-      for (final doc in chatSnap.docs) {
-        final participants = doc.data()['participants'] as List<dynamic>;
-        if (participants.contains(targetUserId)) {
-          existingChatId = doc.id;
-          break;
+      // Reuse an existing direct chat (uses the already-loaded list, no index)
+      for (final c in _myChats) {
+        if ((c['type'] ?? 'direct') != 'direct') continue;
+        final parts = List<String>.from(c['participants'] ?? const []);
+        if (parts.contains(targetUserId)) {
+          if (!mounted) return;
+          await _openDirect(
+            chatId: c['id'] as String,
+            name: name,
+            avatar: avatar,
+            otherUserId: targetUserId,
+          );
+          return;
         }
       }
 
-      if (!mounted) return;
-
-      if (existingChatId != null) {
-        Navigator.pushNamed(
-          context,
-          '/chat',
-          arguments: {
-            'chatId': existingChatId,
-            'chatName':
-                user['display_name'] ?? user['username'] ?? 'Chat',
-            'chatAvatar': user['avatar_url'],
-            'isGroup': false,
-            'otherUserId': targetUserId,
-          },
-        );
-        return;
-      }
-
+      final firestore = FirebaseFirestore.instance;
       final chatRef = firestore.collection('chats').doc();
-      final chatId = chatRef.id;
-
       await chatRef.set({
-        'id': chatId,
+        'id': chatRef.id,
         'name': null,
         'type': 'direct',
-        'participants': [currentUserId, targetUserId],
+        'participants': [_myUid, targetUserId],
         'participants_data': {
-          currentUserId: {
-            'role': 'member',
-            'joined_at': FieldValue.serverTimestamp()
-          },
-          targetUserId: {
-            'role': 'member',
-            'joined_at': FieldValue.serverTimestamp()
-          },
+          _myUid: {'role': 'member', 'joined_at': FieldValue.serverTimestamp()},
+          targetUserId: {'role': 'member', 'joined_at': FieldValue.serverTimestamp()},
         },
-        'created_by': currentUserId,
+        'created_by': _myUid,
         'created_at': FieldValue.serverTimestamp(),
         'updated_at': FieldValue.serverTimestamp(),
         'last_message_at': FieldValue.serverTimestamp(),
       });
 
       if (!mounted) return;
-      Navigator.pushNamed(
-        context,
-        '/chat',
-        arguments: {
-          'chatId': chatId,
-          'chatName':
-              user['display_name'] ?? user['username'] ?? 'Chat',
-          'chatAvatar': user['avatar_url'],
-          'isGroup': false,
-          'otherUserId': targetUserId,
-        },
+      await _openDirect(
+        chatId: chatRef.id,
+        name: name,
+        avatar: avatar,
+        otherUserId: targetUserId,
       );
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not start chat'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+      debugPrint('Start chat error: $e');
+      _toast('Could not start chat');
     }
   }
 
-  Future<void> _joinGroup(Map<String, dynamic> group) async {
-    final authProvider =
-        Provider.of<LumaAuthProvider>(context, listen: false);
-    final userId = authProvider.user?.uid ?? authProvider.mockUserId;
-    if (userId == null) return;
+  Future<void> _join(Map<String, dynamic> item, {required bool isGroup}) async {
+    if (_myUid.isEmpty) return;
+    HapticFeedback.selectionClick();
+    final id = item['id'] as String;
+    final name = (item['name'] ?? (isGroup ? 'group' : 'channel')).toString();
+    final avatar = item['avatar_url'] as String?;
 
     try {
       final firestore = FirebaseFirestore.instance;
-      final groupId = group['id'];
-
-      await firestore.collection('chats').doc(groupId).update({
-        'participants': FieldValue.arrayUnion([userId]),
-        'participants_data.$userId': {
-          'role': 'member',
+      await firestore.collection('chats').doc(id).update({
+        'participants': FieldValue.arrayUnion([_myUid]),
+        'participants_data.$_myUid': {
+          'role': isGroup ? 'member' : 'subscriber',
           'joined_at': FieldValue.serverTimestamp(),
         },
         'member_count': FieldValue.increment(1),
       });
 
-      await firestore
-          .collection('chats')
-          .doc(groupId)
-          .collection('messages')
-          .add({
-        'type': 'system',
-        'content': 'A new member joined',
-        'created_at': FieldValue.serverTimestamp(),
-      });
+      if (isGroup) {
+        await firestore.collection('chats').doc(id).collection('messages').add({
+          'type': 'system',
+          'content': 'A new member joined',
+          'created_at': FieldValue.serverTimestamp(),
+        });
+      }
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Joined ${group['name'] ?? 'group'}'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _toast(isGroup ? 'Joined $name' : 'Subscribed to $name');
+      _addRecentSearch(_searchController.text);
+      if (isGroup) {
+        await _openGroup(id, name, avatar);
+      } else {
+        await _openChannel(id, name);
+      }
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not join'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  Future<void> _joinChannel(Map<String, dynamic> channel) async {
-    final authProvider =
-        Provider.of<LumaAuthProvider>(context, listen: false);
-    final userId = authProvider.user?.uid ?? authProvider.mockUserId;
-    if (userId == null) return;
-
-    try {
-      final firestore = FirebaseFirestore.instance;
-      final channelId = channel['id'];
-
-      await firestore.collection('chats').doc(channelId).update({
-        'participants': FieldValue.arrayUnion([userId]),
-        'participants_data.$userId': {
-          'role': 'subscriber',
-          'joined_at': FieldValue.serverTimestamp(),
-        },
-        'member_count': FieldValue.increment(1),
-      });
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Subscribed to ${channel['name'] ?? 'channel'}'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not subscribe'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      debugPrint('Join error: $e');
+      _toast(isGroup ? 'Could not join' : 'Could not subscribe');
     }
   }
 
   void _viewPublicProfile(Map<String, dynamic> user) {
+    _addRecentSearch(_searchController.text);
     Navigator.pushNamed(
       context,
       '/public_profile',
@@ -447,10 +533,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   void _clearSearch() {
     _searchController.clear();
     setState(() {
-      _users = [];
-      _groups = [];
-      _channels = [];
-      _error = null;
+      _chatResults = [];
+      _userResults = [];
+      _discoverResults = [];
     });
   }
 
@@ -487,25 +572,27 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
               controller: _searchController,
               focusNode: _searchFocusNode,
               autofocus: true,
+              textInputAction: TextInputAction.search,
               style: TextStyle(
                 color: theme.colorScheme.onSurface,
                 fontSize: 16,
               ),
               onChanged: _onSearchChanged,
+              onSubmitted: (v) => _addRecentSearch(v),
               decoration: InputDecoration(
-                hintText: 'Search',
+                hintText: 'Search chats, people, groups, channels',
                 hintStyle: TextStyle(
                   color: theme.colorScheme.onSurface.withOpacity(0.5),
                   fontSize: 16,
                 ),
-                prefixIcon: Icon(
-                  Icons.search, 
-                  size: 20, 
-                  color: theme.colorScheme.onSurface.withOpacity(0.5)
-                ),
+                prefixIcon: Icon(Icons.search,
+                    size: 20,
+                    color: theme.colorScheme.onSurface.withOpacity(0.5)),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
-                        icon: Icon(Icons.close, size: 18, color: theme.colorScheme.onSurface.withOpacity(0.5)),
+                        icon: Icon(Icons.close,
+                            size: 18,
+                            color: theme.colorScheme.onSurface.withOpacity(0.5)),
                         onPressed: _clearSearch,
                       )
                     : null,
@@ -524,18 +611,13 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   }
 
   Widget _buildBody(ThemeData theme) {
-    // Loading
-    if (_isLoading &&
-        _users.isEmpty &&
-        _searchController.text.isNotEmpty) {
-      return Center(
-        child: CircularProgressIndicator(
-            color: theme.colorScheme.primary),
-      );
-    }
+    final hasQuery = _query.isNotEmpty;
 
-    // Error
-    if (_error != null) {
+    // Empty state (no query)
+    if (!hasQuery) return _buildEmptyState(theme);
+
+    // Users stream failed (e.g. no network / permission) and nothing loaded
+    if (_usersFailed && !_usersLoaded) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -543,20 +625,22 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(Icons.error_outline,
-                  size: 48,
-                  color: theme.colorScheme.error.withOpacity(0.7)),
+                  size: 48, color: theme.colorScheme.error.withOpacity(0.7)),
               const SizedBox(height: 16),
               Text(
-                _error!,
+                'Search failed. Try again.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color:
-                      theme.colorScheme.onSurface.withOpacity(0.6),
+                  color: theme.colorScheme.onSurface.withOpacity(0.6),
                 ),
               ),
               const SizedBox(height: 20),
               TextButton.icon(
-                onPressed: () => _searchUsers(_searchController.text),
+                onPressed: () {
+                  _subscribe();
+                  _publicLoaded = false;
+                  _loadPublicChats();
+                },
                 icon: const Icon(Icons.refresh),
                 label: const Text('Retry'),
               ),
@@ -566,13 +650,19 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       );
     }
 
-    // Empty state (no query)
-    if (_searchController.text.isEmpty) {
-      return _buildEmptyState(theme);
+    final nothing = _chatResults.isEmpty &&
+        _userResults.isEmpty &&
+        _discoverResults.isEmpty;
+
+    // Still loading the very first data
+    if (nothing && (!_usersLoaded || _publicLoading)) {
+      return Center(
+        child: CircularProgressIndicator(color: theme.colorScheme.primary),
+      );
     }
 
     // No results
-    if (_users.isEmpty && _groups.isEmpty && _channels.isEmpty) {
+    if (nothing) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -581,21 +671,18 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
             children: [
               Icon(Icons.person_search_outlined,
                   size: 60,
-                  color:
-                      theme.colorScheme.onSurface.withOpacity(0.2)),
+                  color: theme.colorScheme.onSurface.withOpacity(0.2)),
               const SizedBox(height: 16),
               Text(
                 'No results found',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 6),
               Text(
-                'Try a different search term',
+                'Try a different name or username',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color:
-                      theme.colorScheme.onSurface.withOpacity(0.5),
+                  color: theme.colorScheme.onSurface.withOpacity(0.5),
                 ),
               ),
             ],
@@ -606,21 +693,33 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 
     // Results
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        if (_users.isNotEmpty) ...[
-          _sectionHeader(theme, 'USERS'),
-          ..._users.map((u) => _userTile(theme, u)),
+        if (_chatResults.isNotEmpty) ...[
+          _sectionHeader(theme, 'YOUR CHATS'),
+          ..._chatResults.map((c) => _chatTile(theme, c)),
         ],
-        if (_groups.isNotEmpty) ...[
-          _sectionHeader(theme, 'GROUPS'),
-          ..._groups.map((g) => _groupChannelTile(theme, g, isGroup: true)),
+        if (_userResults.isNotEmpty) ...[
+          _sectionHeader(theme, 'PEOPLE'),
+          ..._userResults.map((u) => _userTile(theme, u)),
         ],
-        if (_channels.isNotEmpty) ...[
-          _sectionHeader(theme, 'CHANNELS'),
-          ..._channels.map(
-              (c) => _groupChannelTile(theme, c, isGroup: false)),
+        if (_discoverResults.isNotEmpty) ...[
+          _sectionHeader(theme, 'GROUPS & CHANNELS'),
+          ..._discoverResults.map((c) =>
+              _discoverTile(theme, c, isGroup: c['type'] != 'channel')),
         ],
+        if (_publicLoading)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -640,72 +739,89 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     );
   }
 
-  Widget _userTile(ThemeData theme, Map<String, dynamic> user) {
-    final userId = user['id'] as String? ?? '';
-    final username = user['username'] as String? ?? 'Unknown';
-    final displayName =
-        user['display_name'] as String? ?? username;
-    final avatarUrl = user['avatar_url'] as String?;
-    final bio = user['bio'] as String?;
-    final email = user['email'] as String?;
-    final isOnline = _isUserOnline(userId);
-
-    return ListTile(
-      onTap: () => _viewPublicProfile(user),
-      leading: Stack(
-        children: [
-          CircleAvatar(
-            radius: 24,
-            backgroundColor:
-                theme.colorScheme.primary.withOpacity(0.15),
-            backgroundImage:
-                (avatarUrl != null && avatarUrl.isNotEmpty)
-                    ? NetworkImage(avatarUrl)
-                    : null,
-            child: (avatarUrl == null || avatarUrl.isEmpty)
-                ? Text(
-                    displayName.isNotEmpty
-                        ? displayName[0].toUpperCase()
-                        : '?',
-                    style: TextStyle(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 18,
-                    ),
-                  )
-                : null,
-          ),
-          if (isOnline)
-            Positioned(
-              right: 0,
-              bottom: 0,
-              child: Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF4FAE4F),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: theme.scaffoldBackgroundColor,
-                    width: 2,
-                  ),
-                ),
+  Widget _avatar(ThemeData theme, String? url, String fallbackText,
+      {IconData? icon, bool online = false}) {
+    final hasUrl = url != null && url.isNotEmpty;
+    return Stack(
+      children: [
+        CircleAvatar(
+          radius: 24,
+          backgroundColor: theme.colorScheme.primary.withOpacity(0.15),
+          backgroundImage: hasUrl ? NetworkImage(url) : null,
+          child: hasUrl
+              ? null
+              : (icon != null
+                  ? Icon(icon, color: theme.colorScheme.primary, size: 24)
+                  : Text(
+                      fallbackText.isNotEmpty ? fallbackText[0].toUpperCase() : '?',
+                      style: TextStyle(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 18,
+                      ),
+                    )),
+        ),
+        if (online)
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                color: const Color(0xFF4FAE4F),
+                shape: BoxShape.circle,
+                border: Border.all(color: theme.scaffoldBackgroundColor, width: 2),
               ),
             ),
-        ],
+          ),
+      ],
+    );
+  }
+
+  /// A chat / group / channel I already have — tap to enter.
+  Widget _chatTile(ThemeData theme, Map<String, dynamic> item) {
+    final type = item['type'] as String;
+    final name = item['name'] as String;
+    final isDirect = type == 'direct';
+    final otherId = item['otherUserId'] as String?;
+
+    return ListTile(
+      onTap: () => _openExisting(item),
+      leading: _avatar(
+        theme,
+        item['avatar'] as String?,
+        name,
+        icon: isDirect ? null : (type == 'channel' ? Icons.campaign : Icons.group),
+        online: isDirect && otherId != null && _isUserOnline(otherId),
       ),
-      title: VerifiedUsername(
-        username: displayName,
-        email: email,
-        style: const TextStyle(
-          fontWeight: FontWeight.w500,
-          fontSize: 15,
-        ),
-        badgeSize: 14,
-        spacing: 4,
-      ),
+      title: isDirect
+          ? VerifiedUsername(
+              username: name,
+              email: item['email'] as String?,
+              style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15),
+              badgeSize: 14,
+              spacing: 4,
+            )
+          : Row(
+              children: [
+                Icon(
+                  type == 'channel' ? Icons.campaign : Icons.group,
+                  size: 15,
+                  color: theme.colorScheme.onSurface.withOpacity(0.55),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15),
+                  ),
+                ),
+              ],
+            ),
       subtitle: Text(
-        bio != null && bio.isNotEmpty ? bio : '@$username',
+        item['subtitle'] as String? ?? '',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
@@ -713,60 +829,69 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
           fontSize: 13,
         ),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.person_outline, size: 20),
-            color: theme.colorScheme.onSurface.withOpacity(0.6),
-            tooltip: 'View profile',
-            onPressed: () => _viewPublicProfile(user),
-          ),
-          IconButton(
-            icon: const Icon(Icons.chat_bubble_outline, size: 20),
-            color: theme.colorScheme.primary,
-            tooltip: 'Start chat',
-            onPressed: () => _startChat(user),
-          ),
-        ],
+    );
+  }
+
+  /// A person I have no chat with yet — tap to start one.
+  Widget _userTile(ThemeData theme, Map<String, dynamic> user) {
+    final userId = user['id'] as String? ?? '';
+    final username = user['username'] as String? ?? '';
+    final displayName = (user['display_name'] as String?)?.trim().isNotEmpty == true
+        ? user['display_name'] as String
+        : (username.isNotEmpty ? username : 'Unknown');
+    final bio = user['bio'] as String?;
+    final email = user['email'] as String?;
+
+    final sub = username.isNotEmpty
+        ? (bio != null && bio.isNotEmpty ? '@$username • $bio' : '@$username')
+        : (bio ?? '');
+
+    return ListTile(
+      onTap: () => _startChat(user),
+      leading: _avatar(theme, user['avatar_url'] as String?, displayName,
+          online: _isUserOnline(userId)),
+      title: VerifiedUsername(
+        username: displayName,
+        email: email,
+        style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15),
+        badgeSize: 14,
+        spacing: 4,
+      ),
+      subtitle: Text(
+        sub,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: theme.colorScheme.onSurface.withOpacity(0.55),
+          fontSize: 13,
+        ),
+      ),
+      trailing: IconButton(
+        icon: const Icon(Icons.person_outline, size: 20),
+        color: theme.colorScheme.onSurface.withOpacity(0.6),
+        tooltip: 'View profile',
+        onPressed: () => _viewPublicProfile(user),
       ),
     );
   }
 
-  Widget _groupChannelTile(
-    ThemeData theme,
-    Map<String, dynamic> item, {
-    required bool isGroup,
-  }) {
-    final name = item['name'] ?? 'Unknown';
-    final description = item['description'] ?? '';
-    final avatarUrl = item['avatar_url'] as String?;
-    final memberCount = item['member_count'] ??
-        (item['participants'] as List?)?.length ??
-        0;
+  /// A group / channel I'm not in yet — Join / Subscribe.
+  Widget _discoverTile(ThemeData theme, Map<String, dynamic> item,
+      {required bool isGroup}) {
+    final name = (item['name'] ?? 'Unknown').toString();
+    final description = (item['description'] ?? '').toString();
+    final memberCount =
+        item['member_count'] ?? (item['participants'] as List?)?.length ?? 0;
+    final noun = isGroup ? 'member' : 'subscriber';
+    final countText = '$memberCount $noun${memberCount == 1 ? '' : 's'}';
 
     return ListTile(
-      leading: CircleAvatar(
-        radius: 24,
-        backgroundColor:
-            theme.colorScheme.primary.withOpacity(0.15),
-        backgroundImage:
-            (avatarUrl != null && avatarUrl.isNotEmpty)
-                ? NetworkImage(avatarUrl)
-                : null,
-        child: (avatarUrl == null || avatarUrl.isEmpty)
-            ? Icon(
-                isGroup ? Icons.group : Icons.campaign,
-                color: theme.colorScheme.primary,
-                size: 24,
-              )
-            : null,
-      ),
+      leading: _avatar(theme, item['avatar_url'] as String?, name,
+          icon: isGroup ? Icons.group : Icons.campaign),
       title: Row(
         children: [
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
               color: theme.colorScheme.primary.withOpacity(0.15),
               borderRadius: BorderRadius.circular(4),
@@ -785,19 +910,14 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
           Expanded(
             child: Text(
               name,
-              style: const TextStyle(
-                fontWeight: FontWeight.w500,
-                fontSize: 15,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15),
               overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
       ),
       subtitle: Text(
-        description.isNotEmpty
-            ? '$memberCount member${memberCount == 1 ? '' : 's'} • $description'
-            : '$memberCount member${memberCount == 1 ? '' : 's'}',
+        description.isNotEmpty ? '$countText • $description' : countText,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
@@ -806,14 +926,10 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         ),
       ),
       trailing: TextButton(
-        onPressed: () =>
-            isGroup ? _joinGroup(item) : _joinChannel(item),
+        onPressed: () => _join(item, isGroup: isGroup),
         style: TextButton.styleFrom(
           foregroundColor: theme.colorScheme.primary,
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 13,
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
         ),
         child: Text(isGroup ? 'Join' : 'Subscribe'),
       ),
@@ -835,8 +951,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurface
-                        .withOpacity(0.55),
+                    color: theme.colorScheme.onSurface.withOpacity(0.55),
                     letterSpacing: 0.6,
                   ),
                 ),
@@ -845,9 +960,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                   style: TextButton.styleFrom(
                     foregroundColor: theme.colorScheme.primary,
                     textStyle: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
+                        fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   child: const Text('Clear all'),
                 ),
@@ -861,32 +974,29 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
               return GestureDetector(
                 onTap: () {
                   _searchController.text = search;
-                  _searchUsers(search);
+                  _searchController.selection = TextSelection.fromPosition(
+                      TextPosition(offset: search.length));
+                  _onSearchChanged(search);
                 },
                 onLongPress: () => _removeRecentSearch(search),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.onSurface
-                        .withOpacity(0.05),
+                    color: theme.colorScheme.onSurface.withOpacity(0.05),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Icons.history,
-                        size: 14,
-                        color: theme.colorScheme.onSurface
-                            .withOpacity(0.45),
-                      ),
+                      Icon(Icons.history,
+                          size: 14,
+                          color: theme.colorScheme.onSurface.withOpacity(0.45)),
                       const SizedBox(width: 6),
                       Text(
                         search,
                         style: TextStyle(
-                          color: theme.colorScheme.onSurface
-                              .withOpacity(0.75),
+                          color: theme.colorScheme.onSurface.withOpacity(0.75),
                           fontSize: 13,
                         ),
                       ),
@@ -898,26 +1008,20 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
           ),
           const SizedBox(height: 32),
         ],
-
-        // Hint
         Center(
           child: Padding(
             padding: const EdgeInsets.all(32),
             child: Column(
               children: [
-                Icon(
-                  Icons.search,
-                  size: 60,
-                  color: theme.colorScheme.onSurface
-                      .withOpacity(0.15),
-                ),
+                Icon(Icons.search,
+                    size: 60,
+                    color: theme.colorScheme.onSurface.withOpacity(0.15)),
                 const SizedBox(height: 16),
                 Text(
-                  'Search for messages, people, groups, and channels',
+                  'Search your chats, people, groups and channels',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurface
-                        .withOpacity(0.5),
+                    color: theme.colorScheme.onSurface.withOpacity(0.5),
                   ),
                 ),
               ],
