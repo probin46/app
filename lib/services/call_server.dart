@@ -33,10 +33,10 @@ class TokenResult {
 
 class CallServer {
   /// Agora console → your project → App ID. Main.dart uses this one too.
-  static const String appId = '8a2cea909f994b0d9e61146e99710277'; // ← replace with the NEW App ID
+  static const String appId = '2321bc5959704b50abeed4024f903497'; // ← replace with the NEW App ID
 
   /// Agora console → your project → Config → Primary certificate. '' = not used.
-  static const String appCertificate = '';
+  static const String appCertificate = '8ba11340868849a3a6bd6a7a35dfe15f';
 
   /// URL of the agoraToken Cloud Function (option B). '' = not used.
   static const String tokenUrl = '';
