@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:camera/camera.dart';
@@ -11,6 +12,7 @@ import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -36,10 +38,20 @@ import '../../services/cloudinary_service.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
 // ═══════════════════════════════════════════════════════════════════════════
-/// The GIPHY key is no longer hardcoded. Build with:
-///   flutter run --dart-define=GIPHY_API_KEY=your_new_key
-/// (rotate the old key that was committed in the source).
-const String _kGiphyApiKey = String.fromEnvironment('GIPHY_API_KEY');
+/// GIPHY key (same key the group screen uses). You can still override it at
+/// build time with `--dart-define=GIPHY_API_KEY=...`.
+const String _kGiphyApiKey = String.fromEnvironment(
+  'GIPHY_API_KEY',
+  defaultValue: '7tXB3cisPGymcszQX85JFOY6kp3Gz47T',
+);
+
+/// Base of the deep link used for "Share channel" / invite links.
+/// Change this to your real domain / scheme if you have one.
+const String _kLinkBase = 'lumachat://channel/';
+
+/// Consecutive photos/videos from the same admin that are posted within this
+/// many minutes of each other are shown together as one Telegram-style grid.
+const int _kMediaGroupMinutes = 2;
 
 // Field names in your Firestore `users` documents.
 const String _kUserNameField = 'display_name';
@@ -245,6 +257,415 @@ List<_MediaItem> _mediaItemsOf(Map<String, dynamic> m) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// SHARED HELPERS (hashing, Cloudinary transforms, waveforms, admin log, icons)
+// ═══════════════════════════════════════════════════════════════════════════
+int _stableHash(String s) {
+  var h = 0x811C9DC5;
+  for (final c in s.codeUnits) {
+    h ^= c;
+    h = (h * 0x01000193) & 0xFFFFFFFF;
+  }
+  return h;
+}
+
+bool _isCloudinary(String url) => url.contains('res.cloudinary.com') && url.contains('/upload/');
+
+String _cldInsert(String url, String transform) {
+  const k = '/upload/';
+  if (!_isCloudinary(url) || transform.isEmpty) return url;
+  final i = url.indexOf(k);
+  return '${url.substring(0, i + k.length)}$transform/${url.substring(i + k.length)}';
+}
+
+/// Cloudinary video transform for trim / mute / rotate / look.
+String _videoTransform(double start, double end, bool mute, {int turns = 0, int look = 0}) {
+  final parts = <String>[];
+  if (start > 0.05) parts.add('so_${start.toStringAsFixed(1)}');
+  if (end > 0.05) parts.add('eo_${end.toStringAsFixed(1)}');
+  if (mute) parts.add('ac_none');
+  if (turns % 4 != 0) parts.add('a_${(turns % 4) * 90}');
+  switch (look) {
+    case 1:
+      parts.add('e_saturation:50');
+      break;
+    case 2:
+      parts.add('e_grayscale');
+      break;
+    case 3:
+      parts.add('e_sepia:60');
+      break;
+    default:
+      break;
+  }
+  return parts.join(',');
+}
+
+/// Natural-looking pseudo waveform. Used for the live recording wave when the
+/// native recorder gives no amplitude, and for voice notes without a stored wave.
+List<double> _seedWave(String seed, {int n = 40}) {
+  final r = math.Random(_stableHash(seed));
+  final out = <double>[];
+  var prev = 0.5;
+  for (var i = 0; i < n; i++) {
+    prev = _c01(prev * 0.45 + r.nextDouble() * 0.75 + 0.06);
+    out.add(math.max(0.14, prev));
+  }
+  return out;
+}
+
+/// Telegram-style "forward" arrow (a mirrored curved reply arrow).
+class _ForwardIcon extends StatelessWidget {
+  final double size;
+  final Color? color;
+  const _ForwardIcon({this.size = 22, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.flip(
+      flipX: true,
+      child: Icon(Icons.reply_rounded, size: size, color: color),
+    );
+  }
+}
+
+/// Admin log entry (shown in channel info > Recent actions). Never throws.
+Future<void> _writeAdminLog(String chatId, String? adminId, String action, {String? target, String? detail}) async {
+  if (adminId == null) return;
+  try {
+    await FirebaseFirestore.instance.collection('chats').doc(chatId).collection('admin_log').add({
+      'admin_id': adminId,
+      'action': action,
+      if (target != null) 'target_id': target,
+      if (detail != null) 'detail': detail,
+      'created_at': FieldValue.serverTimestamp(),
+    });
+  } catch (_) {}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CUSTOM MESSAGE FORMATTING
+//   Posts store the PLAIN text plus a list of entities
+//     {'t': 'b'|'i'|'u'|'s'|'m'|'sp'|'q'|'l', 'o': offset, 'l': length, 'u': url?}
+//   so nothing like ** or __ is ever shown to the reader. Old posts that were
+//   written with markdown-style markers (no `entities` field) still render.
+// ═══════════════════════════════════════════════════════════════════════════
+class _FmtSpan {
+  int start;
+  int end;
+  final String type;
+  final String? url;
+  int ref = -1;
+  _FmtSpan(this.start, this.end, this.type, [this.url]);
+
+  Map<String, dynamic> toMap() => {'t': type, 'o': start, 'l': end - start, if (url != null) 'u': url};
+}
+
+List<_FmtSpan> _spansFromEntities(dynamic raw, int textLen) {
+  final out = <_FmtSpan>[];
+  if (raw is! List) return out;
+  for (final e in raw) {
+    if (e is! Map) continue;
+    final t = (e['t'] ?? '').toString();
+    final o = (e['o'] as num?)?.toInt();
+    final l = (e['l'] as num?)?.toInt();
+    if (t.isEmpty || o == null || l == null || l <= 0) continue;
+    final a = o.clamp(0, textLen).toInt();
+    final b = (o + l).clamp(0, textLen).toInt();
+    if (b <= a) continue;
+    final sp = _FmtSpan(a, b, t, e['u']?.toString());
+    sp.ref = out.length;
+    out.add(sp);
+  }
+  return out;
+}
+
+TextStyle _fmtStyle(Iterable<String> types, TextStyle base, {bool editor = false, Color? linkColor, Color? accent}) {
+  var s = base;
+  final deco = <TextDecoration>[];
+  final tint = (base.color ?? Colors.black);
+  for (final t in types) {
+    switch (t) {
+      case 'b':
+        s = s.copyWith(fontWeight: FontWeight.w800);
+        break;
+      case 'i':
+        s = s.copyWith(fontStyle: FontStyle.italic);
+        break;
+      case 'u':
+        deco.add(TextDecoration.underline);
+        break;
+      case 's':
+        deco.add(TextDecoration.lineThrough);
+        break;
+      case 'm':
+        s = s.copyWith(fontFamily: 'monospace', backgroundColor: tint.withOpacity(0.12));
+        break;
+      case 'sp':
+        if (editor) s = s.copyWith(backgroundColor: tint.withOpacity(0.2));
+        break;
+      case 'q':
+        if (editor) s = s.copyWith(color: accent ?? _kAccent);
+        break;
+      case 'l':
+        s = s.copyWith(color: linkColor ?? _kAccent);
+        deco.add(TextDecoration.underline);
+        break;
+    }
+  }
+  if (deco.isNotEmpty) s = s.copyWith(decoration: TextDecoration.combine(deco));
+  return s;
+}
+
+/// A text controller that renders its own formatting while you type
+/// (bold really looks bold in the composer — no markers).
+class _FormatController extends TextEditingController {
+  final List<_FmtSpan> spans = [];
+  final Set<String> active = {};
+  String _prev = '';
+  TextSelection _prevSel = const TextSelection.collapsed(offset: -1);
+  bool _silent = false;
+
+  _FormatController() {
+    addListener(_onChange);
+  }
+
+  void _onChange() {
+    final t = text;
+    if (_silent) {
+      _prev = t;
+      _prevSel = selection;
+      return;
+    }
+    if (t == _prev) {
+      if (selection != _prevSel) {
+        _prevSel = selection;
+        if (active.isNotEmpty && selection.isCollapsed) active.clear();
+      }
+      return;
+    }
+    final old = _prev;
+    _prev = t;
+    _prevSel = selection;
+    var p = 0;
+    final minLen = math.min(old.length, t.length);
+    while (p < minLen && old.codeUnitAt(p) == t.codeUnitAt(p)) {
+      p++;
+    }
+    var so = old.length;
+    var sn = t.length;
+    while (so > p && sn > p && old.codeUnitAt(so - 1) == t.codeUnitAt(sn - 1)) {
+      so--;
+      sn--;
+    }
+    final delta = sn - so;
+    for (final s in spans) {
+      s.start = s.start < p ? s.start : (s.start >= so ? s.start + delta : p);
+      s.end = s.end <= p ? s.end : (s.end >= so ? s.end + delta : p);
+    }
+    spans.removeWhere((s) => s.end <= s.start || s.start < 0);
+    if (sn > p && active.isNotEmpty) {
+      for (final a in active) {
+        spans.add(_FmtSpan(p, sn, a));
+      }
+    }
+    if (t.isEmpty) {
+      spans.clear();
+      active.clear();
+    }
+    _normalize();
+  }
+
+  void _normalize() {
+    if (spans.length < 2) return;
+    spans.sort((a, b) {
+      final c = '${a.type}|${a.url ?? ''}'.compareTo('${b.type}|${b.url ?? ''}');
+      return c != 0 ? c : a.start.compareTo(b.start);
+    });
+    final out = <_FmtSpan>[];
+    for (final s in spans) {
+      if (out.isNotEmpty) {
+        final l = out.last;
+        if (l.type == s.type && l.url == s.url && s.start <= l.end) {
+          if (s.end > l.end) l.end = s.end;
+          continue;
+        }
+      }
+      out.add(s);
+    }
+    spans
+      ..clear()
+      ..addAll(out);
+  }
+
+  /// Replaces text + formatting without treating it as a user edit (used for "Edit post").
+  void setFormatted(String newText, List<_FmtSpan> newSpans) {
+    _silent = true;
+    spans
+      ..clear()
+      ..addAll(newSpans);
+    active.clear();
+    value = TextEditingValue(text: newText, selection: TextSelection.collapsed(offset: newText.length));
+    _prev = newText;
+    _silent = false;
+    notifyListeners();
+  }
+
+  /// Old posts used ** __ ` || markers: turn them into real formatting when editing.
+  void setLegacy(String raw) {
+    final re = RegExp(r'\*\*(.+?)\*\*|__(.+?)__|`(.+?)`|\|\|(.+?)\|\|', dotAll: true);
+    final buf = StringBuffer();
+    final out = <_FmtSpan>[];
+    var last = 0;
+    for (final m in re.allMatches(raw)) {
+      buf.write(raw.substring(last, m.start));
+      final inner = (m.group(1) ?? m.group(2) ?? m.group(3) ?? m.group(4))!;
+      final type = m.group(1) != null ? 'b' : (m.group(2) != null ? 'i' : (m.group(3) != null ? 'm' : 'sp'));
+      final a = buf.length;
+      buf.write(inner);
+      out.add(_FmtSpan(a, buf.length, type));
+      last = m.end;
+    }
+    buf.write(raw.substring(last));
+    setFormatted(buf.toString(), out);
+  }
+
+  @override
+  void clear() {
+    _silent = true;
+    spans.clear();
+    active.clear();
+    super.clear();
+    _prev = '';
+    _silent = false;
+  }
+
+  bool _covered(int a, int b, String type) {
+    final list = spans.where((s) => s.type == type && s.end > a && s.start < b).toList()
+      ..sort((x, y) => x.start.compareTo(y.start));
+    var pos = a;
+    for (final s in list) {
+      if (s.start > pos) return false;
+      if (s.end > pos) pos = s.end;
+      if (pos >= b) return true;
+    }
+    return pos >= b;
+  }
+
+  bool isOn(String type) {
+    final sel = selection;
+    if (sel.isValid && !sel.isCollapsed) {
+      return _covered(math.min(sel.start, sel.end), math.max(sel.start, sel.end), type);
+    }
+    return active.contains(type);
+  }
+
+  String? linkUnderSelection() {
+    final sel = selection;
+    if (!sel.isValid) return null;
+    final a = math.min(sel.start, sel.end);
+    for (final s in spans) {
+      if (s.type == 'l' && s.start <= a && s.end > a) return s.url;
+    }
+    return null;
+  }
+
+  void _remove(int a, int b, String type) {
+    final out = <_FmtSpan>[];
+    for (final s in spans) {
+      if (s.type != type || s.end <= a || s.start >= b) {
+        out.add(s);
+        continue;
+      }
+      if (s.start < a) out.add(_FmtSpan(s.start, a, s.type, s.url));
+      if (s.end > b) out.add(_FmtSpan(b, s.end, s.type, s.url));
+    }
+    spans
+      ..clear()
+      ..addAll(out);
+  }
+
+  void toggle(String type, {String? url}) {
+    final sel = selection;
+    if (!sel.isValid || sel.isCollapsed) {
+      if (type == 'l' || type == 'q') return;
+      if (!active.remove(type)) active.add(type);
+      notifyListeners();
+      return;
+    }
+    var a = math.min(sel.start, sel.end);
+    var b = math.max(sel.start, sel.end);
+    final t = text;
+    if (type == 'q') {
+      final ls = t.lastIndexOf('\n', a - 1);
+      a = ls < 0 ? 0 : ls + 1;
+      final le = t.indexOf('\n', b);
+      b = le < 0 ? t.length : le;
+    }
+    if (type == 'l') {
+      _remove(a, b, 'l');
+      if (url != null && url.isNotEmpty) spans.add(_FmtSpan(a, b, 'l', url));
+    } else if (_covered(a, b, type)) {
+      _remove(a, b, type);
+    } else {
+      spans.add(_FmtSpan(a, b, type));
+    }
+    _normalize();
+    notifyListeners();
+  }
+
+  void clearFormatting() {
+    final sel = selection;
+    if (!sel.isValid || sel.isCollapsed) {
+      spans.clear();
+      active.clear();
+    } else {
+      final a = math.min(sel.start, sel.end);
+      final b = math.max(sel.start, sel.end);
+      for (final type in ['b', 'i', 'u', 's', 'm', 'sp', 'q', 'l']) {
+        _remove(a, b, type);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Entities for the trimmed text (offsets shifted by the trimmed leading whitespace).
+  List<Map<String, dynamic>> entities(int lead, int trimmedLen) {
+    final out = <Map<String, dynamic>>[];
+    final sorted = [...spans]..sort((a, b) => a.start.compareTo(b.start));
+    for (final s in sorted) {
+      final a = (s.start - lead).clamp(0, trimmedLen).toInt();
+      final b = (s.end - lead).clamp(0, trimmedLen).toInt();
+      if (b > a) out.add(_FmtSpan(a, b, s.type, s.url).toMap());
+    }
+    return out;
+  }
+
+  @override
+  TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
+    final t = text;
+    if (spans.isEmpty || t.isEmpty) {
+      return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
+    }
+    final base = style ?? const TextStyle();
+    final cuts = <int>{0, t.length};
+    for (final s in spans) {
+      cuts.add(s.start.clamp(0, t.length).toInt());
+      cuts.add(s.end.clamp(0, t.length).toInt());
+    }
+    final pts = cuts.toList()..sort();
+    final children = <InlineSpan>[];
+    for (var i = 0; i < pts.length - 1; i++) {
+      final a = pts[i];
+      final b = pts[i + 1];
+      if (a == b) continue;
+      final types = spans.where((s) => s.start <= a && s.end >= b).map((s) => s.type);
+      children.add(TextSpan(text: t.substring(a, b), style: _fmtStyle(types, base, editor: true)));
+    }
+    return TextSpan(style: base, children: children);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // NATIVE RECORDER (talks directly to MainActivity.kt)
 // ═══════════════════════════════════════════════════════════════════════════
 class _LocalRecorder {
@@ -341,7 +762,7 @@ class ChannelChatScreen extends StatefulWidget {
 
 class _ChannelChatScreenState extends State<ChannelChatScreen> {
   // Controllers
-  final _messageController = TextEditingController();
+  final _messageController = _FormatController();
   final _messageFocus = FocusNode();
   final _scrollController = ScrollController();
   final _picker = ImagePicker();
@@ -403,6 +824,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   String? _activePanel; // 'emoji' | 'gif' | 'sticker'
   bool _hasText = false;
   bool _hasSelection = false;
+  bool _fmtBarOpen = false;
   String? _editingId;
   bool _multiSelectMode = false;
   final Set<String> _selectedIds = {};
@@ -410,6 +832,12 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   final Map<String, GlobalKey> _msgKeys = {};
   final Map<String, Map<String, dynamic>> _userCache = {};
   final Map<String, int> _mediaRetry = {};
+
+  // Photos/videos posted close together are shown as one grid.
+  // lead id (oldest post of the group) -> members, oldest first
+  Map<String, List<Map<String, dynamic>>> _groups = {};
+  // any member id -> lead id
+  Map<String, String> _groupLeadOf = {};
 
   // Voice recording
   bool _isRecording = false;
@@ -420,6 +848,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   DateTime? _recStart;
   bool _ampSupported = true;
   final List<double> _ampSamples = [];
+  final math.Random _rnd = math.Random();
+  double _synthPrev = 0.4;
 
   // Audio playback
   String? _loadedAudioId;
@@ -445,6 +875,25 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   String get _role => (_channel?['participants_data']?[_me]?['role'] ?? 'subscriber').toString();
   bool get _isAdmin => _role == 'owner' || _role == 'admin';
   bool get _isOwner => _role == 'owner';
+
+  /// Fine-grained admin rights (owner: everything; admin: whatever the owner granted).
+  Map<String, dynamic> get _myPerms {
+    final p = _channel?['participants_data']?[_me]?['permissions'];
+    return p is Map ? Map<String, dynamic>.from(p) : <String, dynamic>{};
+  }
+
+  bool _can(String perm) {
+    if (_isOwner) return true;
+    if (!_isAdmin) return false;
+    final v = _myPerms[perm];
+    if (v is bool) return v;
+    return perm != 'add_admins';
+  }
+
+  bool get _isBanned {
+    final b = _channel?['banned_users'];
+    return b is List && b.map((e) => e.toString()).contains(_me);
+  }
   bool get _isMember {
     final p = _channel?['participants'];
     if (p is List) return p.map((e) => e.toString()).contains(_me);
@@ -459,6 +908,26 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   bool get _signaturesEnabled => _settings['signatures_enabled'] == true;
   bool get _commentsEnabled => _settings['comments_enabled'] != false;
   bool get _reactionsEnabled => _settings['reactions_enabled'] != false;
+
+  /// "Restrict saving content": subscribers can't copy / forward / save posts.
+  bool get _protected => _settings['protected_content'] == true && !_isAdmin;
+  List<String> get _allowedReactions {
+    final a = _settings['allowed_reactions'];
+    return a is List ? a.map((e) => e.toString()).toList() : <String>[];
+  }
+
+  List<String> get _quickReactions {
+    final a = _allowedReactions;
+    return a.isEmpty ? _kQuickReactions : a.take(6).toList();
+  }
+
+  /// Wallpaper set by the admins for everybody. It wins over a personal one.
+  String get _chWallpaper {
+    final w = _channel?['wallpaper_url'];
+    return (w is String) ? w : '';
+  }
+
+  String? get _effectiveWallpaper => _chWallpaper.isNotEmpty ? _chWallpaper : _wallpaper;
   int get _subscriberCount => (_channel?['participants'] as List?)?.length ?? 0;
   bool get _isMuted {
     final m = _channel?['muted_for'];
@@ -613,8 +1082,6 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       setState(() {
         _channelMissing = false;
         _channel = doc.data();
-        final w = _channel?['wallpaper_url'];
-        if (_wallpaper == null && w is String && w.isNotEmpty) _wallpaper = w;
       });
     }, onError: (e) {
       if (mounted) {
@@ -768,6 +1235,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     _visible = out;
     _scheduled = sched;
     _nextDue = nextDue;
+    _computeGroups();
 
     var c = 0;
     String? first;
@@ -781,6 +1249,104 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     }
     _unreadCount = c;
     _firstUnreadId = first;
+  }
+
+  // ─── Auto-grouping of photos / videos posted close together ───
+  bool _groupable(Map<String, dynamic> m) {
+    final t = (m['type'] ?? '').toString();
+    if (t != 'image' && t != 'video') return false;
+    if (m['forwarded_from'] != null) return false;
+    final u = m['media_url']?.toString();
+    return u != null && u.isNotEmpty;
+  }
+
+  void _computeGroups() {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    final leadOf = <String, String>{};
+    final chrono = _visible.reversed.toList(); // oldest first
+    var cur = <Map<String, dynamic>>[];
+    var curHasText = false;
+
+    void flush() {
+      if (cur.length >= 2) {
+        final lead = cur.first['id'].toString();
+        groups[lead] = List<Map<String, dynamic>>.from(cur);
+        for (final x in cur) {
+          leadOf[x['id'].toString()] = lead;
+        }
+      }
+      cur = <Map<String, dynamic>>[];
+      curHasText = false;
+    }
+
+    for (final m in chrono) {
+      if (!_groupable(m)) {
+        flush();
+        continue;
+      }
+      final hasText = (m['text'] ?? '').toString().trim().isNotEmpty;
+      if (cur.isNotEmpty) {
+        final last = cur.last;
+        final gap = _msgTime(m).difference(_msgTime(last)).inSeconds.abs();
+        final ok = m['sender_id'] == last['sender_id'] &&
+            (m['signature'] ?? '') == (last['signature'] ?? '') &&
+            gap <= _kMediaGroupMinutes * 60 &&
+            _sameDay(_msgTime(m), _msgTime(last)) &&
+            cur.length < _kAlbumMax &&
+            !(hasText && curHasText);
+        if (!ok) flush();
+      }
+      cur.add(m);
+      if (hasText) curHasText = true;
+    }
+    flush();
+    _groups = groups;
+    _groupLeadOf = leadOf;
+  }
+
+  /// One synthetic "album" post that stands for a whole group (its lead is the oldest member).
+  Map<String, dynamic> _groupMessage(Map<String, dynamic> lead, List<Map<String, dynamic>> members) {
+    final items = <Map<String, dynamic>>[
+      for (final x in members) {'url': x['media_url'].toString(), 'type': x['type'] == 'video' ? 'video' : 'image'},
+    ];
+    String text = '';
+    dynamic ents;
+    for (final x in members) {
+      final t = (x['text'] ?? '').toString();
+      if (t.trim().isNotEmpty) {
+        text = t;
+        ents = x['entities'];
+        break;
+      }
+    }
+    var views = 0;
+    var pending = false;
+    for (final x in members) {
+      views = math.max(views, (x['views'] as num?)?.toInt() ?? 0);
+      if (x['_pending'] == true) pending = true;
+    }
+    return {
+      ...lead,
+      'type': 'album',
+      'media_type': 'album',
+      'media_url': items.first['url'],
+      'album_items': items,
+      'text': text,
+      'entities': ents,
+      'views': views,
+      '_pending': pending,
+      '_group_ids': [for (final x in members) x['id'].toString()],
+    };
+  }
+
+  /// Ids of every real post behind a (possibly grouped) post.
+  List<String> _idsBehind(Map<String, dynamic> m) {
+    final g = m['_group_ids'];
+    if (g is List) return g.map((e) => e.toString()).toList();
+    final id = m['id'].toString();
+    final lead = _groupLeadOf[id];
+    if (lead != null && _groups[lead] != null) return _groups[lead]!.map((e) => e['id'].toString()).toList();
+    return [id];
   }
 
   void _markRead() {
@@ -901,6 +1467,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
 
   Future<void> _jumpToMessage(String? id, {int depth = 0}) async {
     if (id == null || !mounted) return;
+    id = _groupLeadOf[id] ?? id;
     final idx = _visible.indexWhere((m) => m['id'] == id);
     if (idx < 0) {
       if (depth < 8 && !_noMoreOlder) {
@@ -951,30 +1518,6 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     }
   }
 
-  void _wrapSelection(String open, [String? close]) {
-    close ??= open;
-    final t = _messageController.text;
-    final s = _messageController.selection;
-    if (!s.isValid || s.isCollapsed) return;
-    final a = math.min(s.start, s.end);
-    final b = math.max(s.start, s.end);
-    final hasBefore = a >= open.length && t.substring(a - open.length, a) == open;
-    final hasAfter = b + close.length <= t.length && t.substring(b, b + close.length) == close;
-    if (hasBefore && hasAfter) {
-      final nt = t.substring(0, a - open.length) + t.substring(a, b) + t.substring(b + close.length);
-      _messageController.value = TextEditingValue(
-        text: nt,
-        selection: TextSelection(baseOffset: a - open.length, extentOffset: b - open.length),
-      );
-      return;
-    }
-    final nt = t.replaceRange(a, b, '$open${t.substring(a, b)}$close');
-    _messageController.value = TextEditingValue(
-      text: nt,
-      selection: TextSelection(baseOffset: a + open.length, extentOffset: b + open.length),
-    );
-  }
-
   // ═══════════════════════════════════════════════════════════════════════
   // POSTING (admins only)
   // ═══════════════════════════════════════════════════════════════════════
@@ -982,10 +1525,12 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       {DateTime? scheduleAt, bool silent = false, bool system = false}) async {
     final me = _me;
     if (me == null) return null;
-    if (!_isAdmin) {
-      _showSnack('Only admins can post in this channel');
+    if (!system && !_can('post')) {
+      _showSnack(_isAdmin ? 'You do not have permission to post' : 'Only admins can post in this channel');
       return null;
     }
+    if (system && !_isAdmin) return null;
+    final silentPost = silent || _settings['silent_default'] == true;
     final msgId = const Uuid().v4();
     final payload = <String, dynamic>{
       'id': msgId,
@@ -994,7 +1539,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       if (scheduleAt != null) 'scheduled_at': Timestamp.fromDate(scheduleAt),
       'views': 0,
       'is_read': true,
-      if (silent) 'is_silent': true,
+      if (silentPost) 'is_silent': true,
       if (!system && _signaturesEnabled) 'signature': _mySignature,
       ...data,
     };
@@ -1014,26 +1559,34 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Future<void> _sendPost({bool silent = false, DateTime? scheduleAt}) async {
-    final text = _messageController.text.trim();
+    final raw = _messageController.text;
+    final text = raw.trim();
     if (text.isEmpty) return;
+    final lead = raw.length - raw.trimLeft().length;
+    final ents = _messageController.entities(lead, text.length);
     if (_editingId != null) {
-      await _commitEdit(text);
+      await _commitEdit(text, ents);
       return;
     }
     _messageController.clear();
-    final id = await _postMessage({'text': text, 'type': 'text', 'media_type': 'text'}, silent: silent, scheduleAt: scheduleAt);
+    final id = await _postMessage(
+      {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents},
+      silent: silent,
+      scheduleAt: scheduleAt,
+    );
     if (id != null && scheduleAt != null) {
       _showSnack('Post scheduled for ${DateFormat('MMM d, HH:mm').format(scheduleAt)}');
     }
   }
 
-  Future<void> _commitEdit(String text) async {
+  Future<void> _commitEdit(String text, List<Map<String, dynamic>> ents) async {
     final id = _editingId;
     if (id == null) return;
     _messageController.clear();
     setState(() => _editingId = null);
     try {
-      await _msgDoc(id).update({'text': text, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
+      await _msgDoc(id).update({'text': text, 'entities': ents, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
+      _writeAdminLog(widget.channelId, _me, 'edit_post', target: id);
       if (_visible.isNotEmpty && _visible.first['id'] == id) {
         _chatRef.update({'last_message': _stripFormatting(text)}).catchError((_) {});
       }
@@ -1045,11 +1598,13 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
 
   void _startEdit(Map<String, dynamic> m) {
     final text = (m['text'] ?? '').toString();
-    setState(() {
-      _editingId = m['id'].toString();
-      _messageController.text = text;
-      _messageController.selection = TextSelection.collapsed(offset: text.length);
-    });
+    setState(() => _editingId = m['id'].toString());
+    // New-style posts carry entities; old ones had ** / __ markers: show them as real formatting.
+    if (m['entities'] is List) {
+      _messageController.setFormatted(text, _spansFromEntities(m['entities'], text.length));
+    } else {
+      _messageController.setLegacy(text);
+    }
     _messageFocus.requestFocus();
   }
 
@@ -1137,19 +1692,121 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         await Future.delayed(const Duration(milliseconds: 300));
       }
       final XFile? photo = await _picker.pickImage(source: ImageSource.camera);
-      if (photo != null) {
-        _showSnack('Uploading...');
-        final url = await CloudinaryService.uploadImage(File(photo.path), 'luma/channels');
-        if (url != null && mounted) {
-          ScaffoldMessenger.of(context).hideCurrentSnackBar();
-          await _postMessage({'type': 'image', 'media_type': 'image', 'media_url': url});
-        } else {
-          _showSnack('Upload failed');
-        }
-      }
+      if (photo == null || !mounted) return;
+      await _editFilesAndSend([_EdSrc.file(File(photo.path))]);
     } catch (e) {
       _showSnack('Camera error: $e');
     }
+  }
+
+  Future<void> _editFilesAndSend(List<_EdSrc> srcs) async {
+    final res = await Navigator.push<List<_EditedMedia>>(
+      context,
+      MaterialPageRoute(fullscreenDialog: true, builder: (_) => _MediaEditorScreen(sources: srcs)),
+    );
+    if (res == null || res.isEmpty || !mounted) return;
+    await _sendEdited(res);
+  }
+
+  /// Opens the photo/video editor for gallery assets, then posts the result.
+  Future<void> _openEditor(List<AssetEntity> assets, int start) async {
+    if (assets.isEmpty) return;
+    final res = await Navigator.push<List<_EditedMedia>>(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _MediaEditorScreen(sources: [for (final a in assets) _EdSrc.asset(a)], initialIndex: start),
+      ),
+    );
+    if (res == null || res.isEmpty || !mounted) return;
+    _selectedAssets.clear();
+    Navigator.pop(context); // close the attachment sheet
+    await _sendEdited(res);
+  }
+
+  /// Uploads edited media. Several items become one album post (or separate posts if the
+  /// editor's "Separate posts" was chosen). The first caption becomes the post text.
+  Future<void> _sendEdited(List<_EditedMedia> list) async {
+    if (list.isEmpty) return;
+    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final items = <Map<String, dynamic>>[];
+    final caps = <String>[];
+    var failed = 0;
+    for (var i = 0; i < list.length; i++) {
+      final e = list[i];
+      try {
+        final size = await e.file.length();
+        if (size > limit) {
+          _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+          failed++;
+          continue;
+        }
+        _showSnack('Uploading ${i + 1}/${list.length}...');
+        var url = e.isVideo
+            ? await CloudinaryService.uploadVideo(e.file, 'luma/channels')
+            : await CloudinaryService.uploadImage(e.file, 'luma/channels');
+        if (url == null) {
+          failed++;
+          continue;
+        }
+        if (e.isVideo) {
+          final t = _videoTransform(e.trimStart, e.trimEnd, e.mute, turns: e.turns, look: e.look);
+          if (t.isNotEmpty) url = _cldInsert(url, t);
+        }
+        items.add({
+          'url': url,
+          'type': e.isVideo ? 'video' : 'image',
+          if (e.width > 0) 'width': e.width,
+          if (e.height > 0) 'height': e.height,
+        });
+        caps.add(e.caption.trim());
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (items.isEmpty) {
+      _showSnack('Upload failed');
+      return;
+    }
+    final asAlbum = list.first.album && items.length > 1;
+    if (!asAlbum) {
+      for (var i = 0; i < items.length; i++) {
+        final it = items[i];
+        await _postMessage({
+          'type': it['type'],
+          'media_type': it['type'],
+          'media_url': it['url'],
+          if (caps[i].isNotEmpty) 'text': caps[i],
+          'entities': <Map<String, dynamic>>[],
+        });
+      }
+    } else {
+      for (var i = 0; i < items.length; i += _kAlbumMax) {
+        final end = math.min(i + _kAlbumMax, items.length);
+        final chunk = items.sublist(i, end);
+        final cap = caps.sublist(i, end).firstWhere((c) => c.isNotEmpty, orElse: () => '');
+        if (chunk.length == 1) {
+          await _postMessage({
+            'type': chunk.first['type'],
+            'media_type': chunk.first['type'],
+            'media_url': chunk.first['url'],
+            if (cap.isNotEmpty) 'text': cap,
+            'entities': <Map<String, dynamic>>[],
+          });
+        } else {
+          await _postMessage({
+            'type': 'album',
+            'media_type': 'album',
+            'media_url': chunk.first['url'],
+            'album_items': chunk,
+            if (cap.isNotEmpty) 'text': cap,
+            'entities': <Map<String, dynamic>>[],
+          });
+        }
+      }
+    }
+    if (failed > 0) _showSnack('$failed item${failed == 1 ? '' : 's'} failed to upload');
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
@@ -1342,7 +1999,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   // VOICE POSTS
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _startRecording() async {
-    if (_isRecording || _recStarting || !_isAdmin) return;
+    if (_isRecording || _recStarting || !_can('post')) return;
     _recStarting = true;
     _recFinishEarly = false;
     try {
@@ -1369,12 +2026,16 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
         if (!_isRecording) return;
         final a = await _audioRecorder.amplitude();
+        double v;
         if (a == null) {
+          // The native recorder gives no amplitude: animate a natural-looking wave instead.
           _ampSupported = false;
-          _ampTimer?.cancel();
-          return;
+          _synthPrev = _c01(_synthPrev * 0.45 + _rnd.nextDouble() * 0.75 + 0.05);
+          v = math.max(0.12, _synthPrev);
+        } else {
+          v = math.sqrt(_c01(a / 32767.0));
         }
-        _ampSamples.add(math.sqrt(_c01(a / 32767.0)));
+        _ampSamples.add(v);
         if (mounted) setState(() {});
       });
     } catch (e) {
@@ -1389,7 +2050,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   List<int>? _buildWaveform() {
-    if (!_ampSupported || _ampSamples.length < 8) return null;
+    if (_ampSamples.length < 8) {
+      return _seedWave('rec${DateTime.now().millisecondsSinceEpoch}').map((e) => (e * 31).round()).toList();
+    }
     const bars = 40;
     final out = <int>[];
     for (var i = 0; i < bars; i++) {
@@ -1568,15 +2231,25 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Future<void> _openViewer(Map<String, dynamic> m, {int index = 0}) async {
     final items = _mediaItemsOf(m);
     if (items.isEmpty) return;
+    final who = (m['signature'] ?? '').toString();
+    final subtitle = [if (who.isNotEmpty) who, DateFormat('MMM d, HH:mm').format(_msgTime(m))].join(' · ');
     final res = await Navigator.push<String>(
       context,
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => _MediaViewerScreen(
+      PageRouteBuilder<String>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 200),
+        pageBuilder: (_, __, ___) => _MediaViewerScreen(
           items: items,
           initialIndex: index.clamp(0, items.length - 1),
           caption: (m['text'] ?? '').toString(),
+          subtitle: subtitle,
+          commentsEnabled: _commentsEnabled,
+          canSave: !_protected,
+          canForward: !_protected,
+          canSetPersonalWallpaper: _chWallpaper.isEmpty,
+          canSetChannelWallpaper: _can('change_info'),
         ),
+        transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
       ),
     );
     if (!mounted || res == null) return;
@@ -1584,15 +2257,26 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       _forwardMessages([m]);
     } else if (res == 'jump') {
       _jumpToMessage(m['id']?.toString());
+    } else if (res == 'comments') {
+      _openComments(m);
+    } else if (res.startsWith('wp_me:')) {
+      await _setWallpaper(res.substring(6));
+      _showSnack('Wallpaper set');
+    } else if (res.startsWith('wp_all:')) {
+      await _setChannelWallpaper(res.substring(7));
     }
   }
 
   Future<void> _saveFromPost(Map<String, dynamic> m) async {
     final items = _mediaItemsOf(m);
     if (items.isEmpty) return;
-    _showSnack('Saving…');
-    final err = await _saveMediaToGallery(items.first.url, items.first.isVideo);
-    _showSnack(err ?? 'Saved to gallery');
+    String? err;
+    for (var i = 0; i < items.length; i++) {
+      _showSnack(items.length > 1 ? 'Saving ${i + 1}/${items.length}…' : 'Saving…');
+      err = await _saveMediaToGallery(items[i].url, items[i].isVideo);
+      if (err != null) break;
+    }
+    _showSnack(err ?? (items.length > 1 ? 'Saved ${items.length} items to gallery' : 'Saved to gallery'));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -1617,6 +2301,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final id = m['id'].toString();
     final r = m['reactions'];
     final has = r is Map && r[emoji] is List && (r[emoji] as List).contains(me);
+    final allowed = _allowedReactions;
+    if (!has && allowed.isNotEmpty && !allowed.contains(emoji)) {
+      _showSnack('This reaction is not allowed in this channel');
+      return;
+    }
     try {
       await _msgDoc(id).update(<Object, Object?>{
         FieldPath(['reactions', emoji]): has ? FieldValue.arrayRemove([me]) : FieldValue.arrayUnion([me]),
@@ -1643,6 +2332,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         'system_kind': 'pin',
         'target_id': id,
       }, system: true);
+      _writeAdminLog(widget.channelId, _me, 'pin_post', target: id);
     } catch (e) {
       _showSnack('Could not pin: $e');
     }
@@ -1651,6 +2341,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Future<void> _unpin(String messageId) async {
     try {
       await _pinsRef.doc(messageId).delete();
+      _writeAdminLog(widget.channelId, _me, 'unpin_post', target: messageId);
     } catch (e) {
       _showSnack('Could not unpin: $e');
     }
@@ -1685,6 +2376,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       batch.update(_msgDoc(id), {'deleted_for_everyone': true, 'text': 'Deleted', 'comments_count': 0});
       await batch.commit();
       if (_pins.any((p) => p['message_id'] == id)) await _unpin(id);
+      _writeAdminLog(widget.channelId, _me, 'delete_post', target: id);
       _syncOlder(id);
     } catch (e) {
       _showSnack('Delete failed: $e');
@@ -1725,7 +2417,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Map<String, dynamic> _forwardPayload(Map<String, dynamic> m) {
     const keep = [
       'type', 'media_type', 'text', 'media_url', 'file_name', 'duration', 'waveform',
-      'latitude', 'longitude', 'accuracy', 'album_items',
+      'latitude', 'longitude', 'accuracy', 'album_items', 'entities',
     ];
     final out = <String, dynamic>{};
     for (final k in keep) {
@@ -1800,6 +2492,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Future<void> _joinChannel() async {
     final me = _me;
     if (me == null) return;
+    if (_isBanned) {
+      _showSnack('You were removed from this channel by an admin');
+      return;
+    }
     try {
       await _chatRef.update(<Object, Object?>{
         'participants': FieldValue.arrayUnion([me]),
@@ -1900,7 +2596,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
 
   // ─── Wallpaper ───
   Widget _wallpaperLayer(bool isDark) {
-    final w = _wallpaper;
+    final w = _effectiveWallpaper;
     if (w == null || w.isEmpty) return const SizedBox.shrink();
     try {
       if (w.startsWith('color:')) {
@@ -1966,8 +2662,33 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
+  /// Telegram-style info modal. Subscribers and admins get different content.
   void _openChannelInfo() {
-    Navigator.pushNamed(context, '/channel_info', arguments: {'channelId': widget.channelId});
+    final me = _me;
+    if (me == null || _channelMissing) return;
+    FocusScope.of(context).unfocus();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ChannelInfoSheet(
+        channelId: widget.channelId,
+        me: me,
+        fallbackName: widget.channelName,
+        fallbackAvatar: widget.channelAvatar,
+        pinnedCount: _pins.length,
+        scheduledCount: _scheduled.length,
+        onOpenMedia: (tab) => _openSearch(tab: tab),
+        onSearch: () => _openSearch(),
+        onPinned: _showPinnedList,
+        onScheduled: _showScheduledList,
+        onPersonalWallpaper: _showWallpaperSheet,
+        onChannelWallpaper: () => _showWallpaperSheet(forEveryone: true),
+        onClearHistory: _clearHistory,
+        onLeave: _leaveChannel,
+      ),
+    );
   }
 
   void _onBackPressed() {
@@ -2113,7 +2834,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                 ],
               ),
             ),
-            if (_isAdmin)
+            if (_can('pin'))
               IconButton(
                 tooltip: 'Unpin',
                 visualDensity: VisualDensity.compact,
@@ -2289,22 +3010,42 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Widget _buildItem(int i, List<Map<String, dynamic>> list, ThemeData theme, bool isDark) {
-    final m = list[i];
+    var m = list[i];
     final id = m['id'].toString();
+    // A photo/video that belongs to a grid is drawn inside the grid's lead post.
+    final leadId = _groupLeadOf[id];
+    if (leadId != null && leadId != id) return const SizedBox.shrink();
+    final grp = _groups[id];
+    if (grp != null) m = _groupMessage(m, grp);
+
     final older = i + 1 < list.length ? list[i + 1] : null;
     final t = _msgTime(m);
     final showDate = older == null || !_sameDay(t, _msgTime(older));
-    final showDivider = id == _dividerAnchorId;
+    final anchor = _dividerAnchorId;
+    final showDivider = anchor != null && id == (_groupLeadOf[anchor] ?? anchor);
+    final Widget body;
+    if (m['type'] == 'system') {
+      body = _systemRow(m, theme, isDark);
+    } else if (_isLoose(m)) {
+      body = _buildLoosePost(m, theme, isDark);
+    } else {
+      body = _buildPost(m, theme, isDark);
+    }
+    final shown = m;
     return KeyedSubtree(
       key: _keyFor(id),
       child: _ViewTracker(
-        enabled: _shouldTrackView(m),
-        onViewed: () => _countView(m),
+        enabled: _shouldTrackView(shown),
+        onViewed: () {
+          for (final x in (grp ?? [shown])) {
+            _countView(x);
+          }
+        },
         child: Column(
           children: [
             if (showDate) _dateChip(t, theme, isDark),
             if (showDivider) _unreadDivider(),
-            m['type'] == 'system' ? _systemRow(m, theme, isDark) : _buildPost(m, theme, isDark),
+            body,
           ],
         ),
       ),
@@ -2411,9 +3152,20 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
           if (forwarded)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
-              child: Text(
-                'Forwarded from ${m['forwarded_from']}',
-                style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: _kAccent, fontWeight: FontWeight.w600),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _ForwardIcon(size: 14, color: _kAccent),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      'Forwarded from ${m['forwarded_from']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: _kAccent, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
               ),
             ),
           if (media != null) Padding(padding: EdgeInsets.only(top: forwarded ? 4 : 0), child: media),
@@ -2480,10 +3232,209 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
           onLongPress: _multiSelectMode ? null : () => _showPostMenu(m),
           child: card,
         ),
-        if (!_multiSelectMode && !pending) Padding(padding: const EdgeInsets.only(left: 6), child: _forwardChip(m, isDark)),
+        if (!_multiSelectMode && !pending && !_protected) Padding(padding: const EdgeInsets.only(left: 6), child: _forwardChip(m, isDark)),
       ],
     );
 
+    return Padding(padding: const EdgeInsets.only(bottom: 8), child: row);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // STICKERS & GIFs: no card background, icon-only comment button
+  // ═══════════════════════════════════════════════════════════════════════
+  bool _isLoose(Map<String, dynamic> m) {
+    final t = (m['type'] ?? '').toString();
+    return (t == 'sticker' || t == 'gif') &&
+        (m['media_url']?.toString().isNotEmpty ?? false) &&
+        (m['text'] ?? '').toString().trim().isEmpty;
+  }
+
+  Widget _sideChip({required Widget child, required String tooltip, required VoidCallback onTap, bool isDark = false}) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: isDark ? const Color(0xCC1F2C34) : Colors.white.withOpacity(0.9),
+        shape: const CircleBorder(),
+        elevation: 1,
+        child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 40, height: 40, child: Center(child: child))),
+      ),
+    );
+  }
+
+  Widget _commentIconChip(Map<String, dynamic> m, int count, bool isDark) {
+    final col = Theme.of(context).colorScheme.onSurface.withOpacity(0.65);
+    return Semantics(
+      button: true,
+      label: count == 0 ? 'Comments' : '$count comments',
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          _sideChip(
+            isDark: isDark,
+            tooltip: 'Comments',
+            onTap: () => _openComments(m),
+            child: Icon(Icons.mode_comment_outlined, size: 20, color: col),
+          ),
+          if (count > 0)
+            Positioned(
+              top: -3,
+              right: -3,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                constraints: const BoxConstraints(minWidth: 17),
+                decoration: BoxDecoration(color: _kAccent, borderRadius: BorderRadius.circular(9)),
+                child: Text(count > 99 ? '99+' : '$count', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoosePost(Map<String, dynamic> m, ThemeData theme, bool isDark) {
+    final id = m['id'].toString();
+    final selected = _selectedIds.contains(id);
+    final hl = selected || _highlightId == id;
+    final type = (m['type'] ?? '').toString();
+    final url = m['media_url'].toString();
+    final pending = m['_pending'] == true;
+    final reactions = m['reactions'];
+    final hasReactions = _reactionsEnabled && reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
+    final canReact = _reactionsEnabled && _isMember;
+    final commentsCount = (m['comments_count'] as num?)?.toInt() ?? 0;
+    final views = (m['views'] as num?)?.toInt() ?? 0;
+    final signature = m['signature']?.toString();
+    final forwarded = m['forwarded_from'] != null;
+    final screenW = MediaQuery.of(context).size.width;
+    final sideW = 52 + (_multiSelectMode ? 30 : 0);
+    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 190.0 : 280.0);
+
+    Widget media;
+    if (type == 'sticker') {
+      media = CachedNetworkImage(
+        key: ValueKey('$url#${_mediaRetry[url] ?? 0}'),
+        imageUrl: url,
+        width: maxW,
+        fit: BoxFit.contain,
+        placeholder: (_, __) => SizedBox(width: maxW, height: maxW, child: const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))),
+        errorWidget: (_, __, ___) => SizedBox(width: maxW, child: _failedMedia(url, height: 110)),
+      );
+    } else {
+      media = ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxW, maxHeight: 320),
+          child: CachedNetworkImage(
+            key: ValueKey('$url#${_mediaRetry[url] ?? 0}'),
+            imageUrl: url,
+            width: maxW,
+            fit: BoxFit.cover,
+            placeholder: (_, __) => Container(width: maxW, height: 180, color: Colors.black12),
+            errorWidget: (_, __, ___) => SizedBox(width: maxW, child: _failedMedia(url, height: 120)),
+          ),
+        ),
+      );
+    }
+
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(color: Colors.black.withOpacity(0.4), borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (signature != null && signature.isNotEmpty) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 80),
+              child: Text(signature, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(width: 5),
+          ],
+          if (pending)
+            const Icon(Icons.access_time, size: 11, color: Colors.white70)
+          else ...[
+            const Icon(Icons.remove_red_eye_outlined, size: 11, color: Colors.white70),
+            const SizedBox(width: 3),
+            Text(_formatViews(views), style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+          ],
+          const SizedBox(width: 5),
+          Text(DateFormat('HH:mm').format(_msgTime(m)), style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+        ],
+      ),
+    );
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (forwarded)
+          Container(
+            margin: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: Colors.black.withOpacity(0.4), borderRadius: BorderRadius.circular(10)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const _ForwardIcon(size: 12, color: Colors.white),
+                const SizedBox(width: 4),
+                Text('Forwarded from ${m['forwarded_from']}', style: const TextStyle(color: Colors.white, fontSize: 11, fontStyle: FontStyle.italic)),
+              ],
+            ),
+          ),
+        Stack(children: [media, Positioned(right: 6, bottom: 6, child: pill)]),
+        if (hasReactions) _reactionsRow(m),
+      ],
+    );
+
+    final sideButtons = <Widget>[
+      if (canReact && !hasReactions && !pending)
+        _sideChip(isDark: isDark, tooltip: 'Add reaction', onTap: () => _showReactionPicker(m), child: Icon(Icons.add_reaction_outlined, size: 20, color: theme.colorScheme.onSurface.withOpacity(0.65))),
+      if (_commentsEnabled && !pending) _commentIconChip(m, commentsCount, isDark),
+      if (!_multiSelectMode && !pending && !_protected) _forwardChip(m, isDark),
+    ];
+
+    final row = Row(
+      mainAxisAlignment: MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (_multiSelectMode)
+          Padding(
+            padding: const EdgeInsets.only(right: 6, left: 2),
+            child: Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked, color: selected ? _kAccent : Colors.grey, size: 22),
+          ),
+        GestureDetector(
+          onTap: _multiSelectMode
+              ? () => setState(() {
+                    selected ? _selectedIds.remove(id) : _selectedIds.add(id);
+                    if (_selectedIds.isEmpty) _multiSelectMode = false;
+                  })
+              : (type == 'gif' ? () => _openViewer(m) : null),
+          onDoubleTap: (_multiSelectMode || !_reactionsEnabled) ? null : () => _toggleReaction(m, '❤️'),
+          onLongPress: _multiSelectMode ? null : () => _showPostMenu(m),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            padding: EdgeInsets.all(hl ? 3 : 0),
+            decoration: BoxDecoration(
+              color: hl ? _kAccent.withOpacity(0.3) : Colors.transparent,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: content,
+          ),
+        ),
+        if (sideButtons.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < sideButtons.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  sideButtons[i],
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
     return Padding(padding: const EdgeInsets.only(bottom: 8), child: row);
   }
 
@@ -2500,7 +3451,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
           child: SizedBox(
             width: 40,
             height: 40,
-            child: Icon(Icons.forward, size: 19, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65)),
+            child: Center(child: _ForwardIcon(size: 21, color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65))),
           ),
         ),
       ),
@@ -2705,6 +3656,31 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
+  /// Telegram-like mosaic: how many tiles go in each row for an album of n items.
+  List<int> _albumPlan(int n) {
+    const known = <int, List<int>>{
+      2: [2],
+      3: [1, 2],
+      4: [2, 2],
+      5: [2, 3],
+      6: [3, 3],
+      7: [1, 3, 3],
+      8: [2, 3, 3],
+      9: [3, 3, 3],
+      10: [1, 3, 3, 3],
+    };
+    final k = known[n];
+    if (k != null) return k;
+    final rows = <int>[];
+    var left = n;
+    while (left > 0) {
+      final t = left >= 3 ? 3 : left;
+      rows.add(t);
+      left -= t;
+    }
+    return rows;
+  }
+
   Widget _albumBlock(Map<String, dynamic> m) {
     final items = _mediaItemsOf(m);
     final n = items.length;
@@ -2712,54 +3688,29 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     return LayoutBuilder(builder: (context, c) {
       final w = c.maxWidth;
       if (n == 1) return SizedBox(width: w, height: w * 0.75, child: _mediaTile(m, items, 0));
-      if (n == 2) {
-        return SizedBox(
-          width: w,
-          height: w / 2,
-          child: Row(children: [
-            Expanded(child: _mediaTile(m, items, 0)),
-            const SizedBox(width: gap),
-            Expanded(child: _mediaTile(m, items, 1)),
-          ]),
-        );
+      final plan = _albumPlan(n);
+      var idx = 0;
+      final rows = <Widget>[];
+      for (var r = 0; r < plan.length; r++) {
+        final cols = plan[r];
+        final h = cols == 1 ? w * 0.62 : (w - gap * (cols - 1)) / cols;
+        final start = idx;
+        rows.add(Padding(
+          padding: EdgeInsets.only(top: r == 0 ? 0 : gap),
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: Row(children: [
+              for (var k = 0; k < cols; k++) ...[
+                if (k > 0) const SizedBox(width: gap),
+                Expanded(child: _mediaTile(m, items, start + k)),
+              ],
+            ]),
+          ),
+        ));
+        idx += cols;
       }
-      if (n == 3) {
-        return SizedBox(
-          width: w,
-          height: w * 0.9,
-          child: Column(children: [
-            Expanded(flex: 3, child: SizedBox(width: w, child: _mediaTile(m, items, 0))),
-            const SizedBox(height: gap),
-            Expanded(
-              flex: 2,
-              child: Row(children: [
-                Expanded(child: _mediaTile(m, items, 1)),
-                const SizedBox(width: gap),
-                Expanded(child: _mediaTile(m, items, 2)),
-              ]),
-            ),
-          ]),
-        );
-      }
-      final rows = (n / 2).ceil();
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var r = 0; r < rows; r++)
-            Padding(
-              padding: EdgeInsets.only(top: r == 0 ? 0 : gap),
-              child: SizedBox(
-                width: w,
-                height: w * 0.5,
-                child: Row(children: [
-                  Expanded(child: _mediaTile(m, items, 2 * r)),
-                  const SizedBox(width: gap),
-                  Expanded(child: 2 * r + 1 < n ? _mediaTile(m, items, 2 * r + 1) : const SizedBox.shrink()),
-                ]),
-              ),
-            ),
-        ],
-      );
+      return Column(mainAxisSize: MainAxisSize.min, children: rows);
     });
   }
 
@@ -2862,6 +3813,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 6),
         child: _CollapsibleText(
           text: text,
+          entities: m['entities'] is List ? _spansFromEntities(m['entities'], text.length) : null,
           style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15.5, height: 1.3),
           accent: _kAccent,
         ),
@@ -2899,9 +3851,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Widget _buildAudioBubble(Map<String, dynamic> m, ThemeData theme) {
     final id = m['id'].toString();
     final isVoice = m['file_name'] == null;
-    final wf = (m['waveform'] is List)
+    final stored = (m['waveform'] is List)
         ? (m['waveform'] as List).map((e) => (e is num ? e.toDouble() : 0.0) / 31.0).toList()
-        : null;
+        : <double>[];
+    final wf = stored.isNotEmpty ? stored : _seedWave(id);
     final total = Duration(seconds: (m['duration'] as num?)?.toInt() ?? 0);
     final loaded = _loadedAudioId == id;
     final inactive = theme.colorScheme.onSurface.withOpacity(0.25);
@@ -2991,10 +3944,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   // ═══════════════════════════════════════════════════════════════════════
   // POST MENU / REACTIONS
   // ═══════════════════════════════════════════════════════════════════════
-  Widget _menuTile(IconData icon, String label, VoidCallback onTap, {Color? color}) {
+  Widget _menuTile(IconData icon, String label, VoidCallback onTap, {Color? color, Widget? leading}) {
     return ListTile(
       dense: true,
-      leading: Icon(icon, color: color),
+      leading: leading ?? Icon(icon, color: color),
       title: Text(label, style: TextStyle(color: color)),
       onTap: onTap,
     );
@@ -3031,7 +3984,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          for (final e in _kQuickReactions)
+                          for (final e in _quickReactions)
                             GestureDetector(
                               onTap: () {
                                 close();
@@ -3061,27 +4014,28 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       close();
                       _openComments(m);
                     }),
-                  if (text.isNotEmpty && type != 'system')
+                  if (text.isNotEmpty && type != 'system' && !_protected)
                     _menuTile(Icons.copy, 'Copy text', () {
                       close();
                       Clipboard.setData(ClipboardData(text: text));
                       _showSnack('Copied');
                     }),
-                  _menuTile(Icons.forward, 'Forward', () {
-                    close();
-                    _forwardMessages([m]);
-                  }),
-                  if (_isAdmin)
+                  if (!_protected)
+                    _menuTile(Icons.reply_rounded, 'Forward', () {
+                      close();
+                      _forwardMessages([m]);
+                    }, leading: const _ForwardIcon(size: 24)),
+                  if (_can('pin'))
                     _menuTile(pinned ? Icons.push_pin_outlined : Icons.push_pin, pinned ? 'Unpin' : 'Pin', () {
                       close();
                       pinned ? _unpin(id) : _pinPost(m);
                     }),
-                  if (_isAdmin && type == 'text')
+                  if (_can('edit') && type == 'text')
                     _menuTile(Icons.edit, 'Edit', () {
                       close();
                       _startEdit(m);
                     }),
-                  if (hasDownload)
+                  if (hasDownload && !_protected)
                     _menuTile(
                       type == 'album' ? Icons.photo_library_outlined : Icons.download,
                       type == 'album' ? 'View album' : (isMedia ? 'Save to gallery' : 'Download'),
@@ -3096,6 +4050,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                         }
                       },
                     ),
+                  if (_protected && type == 'album')
+                    _menuTile(Icons.photo_library_outlined, 'View album', () {
+                      close();
+                      _openViewer(m);
+                    }),
                   if (type == 'location' || type == 'live_location')
                     _menuTile(Icons.map_outlined, 'Open in maps', () {
                       close();
@@ -3115,10 +4074,16 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       _selectedIds.add(id);
                     });
                   }),
-                  if (_isAdmin)
+                  if (_can('delete'))
                     _menuTile(Icons.delete, 'Delete', () async {
                       close();
-                      if (await _confirm('Delete post?', 'This removes it and its comments for all subscribers.')) _deletePost(id);
+                      final ids = _idsBehind(m);
+                      final many = ids.length > 1;
+                      if (await _confirm(many ? 'Delete ${ids.length} posts?' : 'Delete post?', 'This removes ${many ? 'them' : 'it'} and the comments for all subscribers.')) {
+                        for (final x in ids) {
+                          await _deletePost(x);
+                        }
+                      }
                     }, color: Colors.red),
                   const SizedBox(height: 6),
                 ],
@@ -3269,10 +4234,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       close();
                       _toggleMute();
                     }),
-                  _menuTile(Icons.wallpaper, 'Change wallpaper', () {
-                    close();
-                    _showWallpaperSheet();
-                  }),
+                  if (_chWallpaper.isEmpty)
+                    _menuTile(Icons.wallpaper, 'Change wallpaper', () {
+                      close();
+                      _showWallpaperSheet();
+                    }),
                   _menuTile(Icons.check_circle_outline, 'Select posts', () {
                     close();
                     setState(() => _multiSelectMode = true);
@@ -3283,19 +4249,19 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       _showScheduledList();
                     }),
                   if (_isAdmin)
-                    _menuTile(Icons.edit_outlined, 'Edit channel', () {
+                    _menuTile(Icons.admin_panel_settings_outlined, 'Manage channel', () {
                       close();
-                      Navigator.pushNamed(context, '/edit_channel', arguments: {'channelId': widget.channelId});
+                      _openChannelInfo();
                     }),
                   if (_isAdmin && _subscriberCount >= 500)
                     _menuTile(Icons.bar_chart, 'Statistics', () {
                       close();
                       Navigator.pushNamed(context, '/channel_stats', arguments: {'channelId': widget.channelId});
                     }),
-                  if (_isAdmin && _isMePremium)
-                    _menuTile(Icons.image_outlined, 'Set wallpaper for everyone', () {
+                  if (_can('change_info'))
+                    _menuTile(Icons.wallpaper, 'Channel wallpaper (for everyone)', () {
                       close();
-                      _setChannelWallpaper();
+                      _showWallpaperSheet(forEveryone: true);
                     }),
                   _menuTile(Icons.cleaning_services_outlined, 'Clear history', () {
                     close();
@@ -3364,7 +4330,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: _isAdmin
+                  trailing: _can('pin')
                       ? IconButton(
                           tooltip: 'Unpin',
                           icon: const Icon(Icons.close, size: 18),
@@ -3386,6 +4352,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
+  /// Personal wallpaper (only for me). Ignored while the admins have set one for everybody.
   Future<void> _setWallpaper(String? value) async {
     final me = _me;
     if (me == null) return;
@@ -3399,37 +4366,50 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     }
   }
 
-  Future<void> _pickWallpaperFromGallery() async {
+  Future<String?> _pickAndUploadWallpaper(String folder) async {
     final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
+    if (x == null) return null;
     _showSnack('Uploading wallpaper...');
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/wallpapers');
+    final url = await CloudinaryService.uploadImage(File(x.path), folder);
     if (url == null) {
       _showSnack('Upload failed');
-      return;
+      return null;
     }
     if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await _setWallpaper(url);
+    return url;
   }
 
-  Future<void> _setChannelWallpaper() async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
-    _showSnack('Uploading wallpaper...');
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/channel_walls');
-    if (url == null) {
-      _showSnack('Upload failed');
+  Future<void> _pickWallpaperFromGallery() async {
+    final url = await _pickAndUploadWallpaper('luma/wallpapers');
+    if (url != null) await _setWallpaper(url);
+  }
+
+  /// Admin wallpaper: stored on the channel document, so EVERY subscriber sees it.
+  /// [value] is a preset ('color:…' / 'grad:…'), an image url, or null to remove it.
+  Future<void> _setChannelWallpaper(String? value) async {
+    if (!_can('change_info')) {
+      _showSnack('You do not have permission to change the channel wallpaper');
       return;
     }
     try {
-      await _chatRef.update({'wallpaper_url': url});
-      _showSnack('Wallpaper updated for everyone');
+      await _chatRef.update({
+        'wallpaper_url': value ?? FieldValue.delete(),
+        'wallpaper_updated_by': _me,
+        'wallpaper_updated_at': FieldValue.serverTimestamp(),
+      });
+      _writeAdminLog(widget.channelId, _me, value == null ? 'wallpaper_removed' : 'wallpaper_set');
+      _showSnack(value == null ? 'Channel wallpaper removed' : 'Wallpaper updated for everyone');
     } catch (e) {
       _showSnack('Could not update: $e');
     }
   }
 
-  Widget _wallpaperSwatch(String value) {
+  Future<void> _pickChannelWallpaperFromGallery() async {
+    final url = await _pickAndUploadWallpaper('luma/channel_walls');
+    if (url != null) await _setChannelWallpaper(url);
+  }
+
+  Widget _wallpaperSwatch(String value, {required bool selected, required VoidCallback onTap}) {
     BoxDecoration deco;
     try {
       if (value.startsWith('color:')) {
@@ -3444,12 +4424,8 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     } catch (_) {
       deco = BoxDecoration(color: Colors.grey, borderRadius: BorderRadius.circular(12));
     }
-    final selected = _wallpaper == value;
     return GestureDetector(
-      onTap: () {
-        Navigator.pop(context);
-        _setWallpaper(value);
-      },
+      onTap: onTap,
       child: Container(
         decoration: deco.copyWith(border: Border.all(color: selected ? _kAccent : Colors.black12, width: selected ? 3 : 1)),
         child: selected ? const Center(child: Icon(Icons.check, color: Colors.white)) : null,
@@ -3457,8 +4433,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  void _showWallpaperSheet() {
+  /// [forEveryone] = true: admin sheet (writes to the channel). false: personal sheet.
+  void _showWallpaperSheet({bool forEveryone = false}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final current = forEveryone ? (_chWallpaper.isEmpty ? null : _chWallpaper) : _wallpaper;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -3472,7 +4450,14 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Wallpaper (only for you)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              Text(forEveryone ? 'Channel wallpaper' : 'Wallpaper (only for you)',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              if (forEveryone)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text('Every subscriber will see this wallpaper in the channel.',
+                      style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.onSurface.withOpacity(0.55))),
+                ),
               const SizedBox(height: 12),
               SizedBox(
                 height: 150,
@@ -3481,7 +4466,13 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                   mainAxisSpacing: 8,
                   crossAxisSpacing: 8,
                   physics: const NeverScrollableScrollPhysics(),
-                  children: _kWallpaperPresets.map(_wallpaperSwatch).toList(),
+                  children: [
+                    for (final v in _kWallpaperPresets)
+                      _wallpaperSwatch(v, selected: current == v, onTap: () {
+                        Navigator.pop(ctx);
+                        forEveryone ? _setChannelWallpaper(v) : _setWallpaper(v);
+                      }),
+                  ],
                 ),
               ),
               const SizedBox(height: 8),
@@ -3491,17 +4482,17 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                 title: const Text('Choose from gallery'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pickWallpaperFromGallery();
+                  forEveryone ? _pickChannelWallpaperFromGallery() : _pickWallpaperFromGallery();
                 },
               ),
-              if (_wallpaper != null)
+              if (current != null)
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
                   title: const Text('Remove wallpaper', style: TextStyle(color: Colors.red)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _setWallpaper(null);
+                    forEveryone ? _setChannelWallpaper(null) : _setWallpaper(null);
                   },
                 ),
             ],
@@ -3518,25 +4509,25 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     Widget main;
     if (_multiSelectMode) {
       main = _buildMultiSelectBar(theme, isDark);
-    } else if (_isAdmin) {
+    } else if (_can('post')) {
       main = _buildComposer(theme, isDark);
     } else {
       main = _buildSubscriberFooter(theme, isDark);
     }
-    final showBars = !_multiSelectMode && _isAdmin;
+    final showBars = !_multiSelectMode && _can('post');
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (showBars && _editingId != null) _buildEditBar(theme, isDark),
-        if (showBars && _hasSelection) _buildFormatBar(theme, isDark),
+        if (showBars && (_hasSelection || _fmtBarOpen)) _buildFormatBar(theme, isDark),
         if (showBars && _signaturesEnabled) _buildSignatureBanner(),
         SafeArea(
           top: false,
           bottom: _activePanel == null,
           child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 8), child: main),
         ),
-        if (_activePanel != null && _isAdmin) _buildPanel(theme, isDark),
+        if (_activePanel != null && _can('post')) _buildPanel(theme, isDark),
       ],
     );
   }
@@ -3596,33 +4587,86 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     );
   }
 
-  Widget _buildFormatBar(ThemeData theme, bool isDark) {
-    Widget btn(String label, String tip, VoidCallback onTap, {TextStyle? style}) {
-      return Expanded(
-        child: Tooltip(
-          message: tip,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Center(child: Text(label, style: style ?? const TextStyle(fontSize: 15))),
-            ),
-          ),
-        ),
-      );
+  Future<void> _editLink() async {
+    final c = _messageController;
+    final sel = c.selection;
+    if (!sel.isValid || sel.isCollapsed) {
+      _showSnack('Select the text you want to turn into a link');
+      return;
     }
+    final ctrl = TextEditingController(text: c.linkUnderSelection() ?? '');
+    final had = c.linkUnderSelection() != null;
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add link'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(hintText: 'https://example.com'),
+        ),
+        actions: [
+          if (had) TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Remove', style: TextStyle(color: Colors.red))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (res == null) return;
+    c.selection = sel;
+    c.toggle('l', url: res);
+    _messageFocus.requestFocus();
+  }
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: _headerDecoration(isDark, radius: 16),
-      child: Row(children: [
-        btn('B', 'Bold', () => _wrapSelection('**'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-        btn('I', 'Italic', () => _wrapSelection('__'), style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 16)),
-        btn('Mono', 'Monospace', () => _wrapSelection('`'), style: const TextStyle(fontFamily: 'monospace', fontSize: 14)),
-        btn('Spoiler', 'Spoiler', () => _wrapSelection('||'), style: const TextStyle(fontSize: 14)),
-      ]),
+  /// Our own formatting toolbar: it formats the text for real (no ** or __ ever shows up).
+  Widget _buildFormatBar(ThemeData theme, bool isDark) {
+    return AnimatedBuilder(
+      animation: _messageController,
+      builder: (context, _) {
+        final c = _messageController;
+        Widget btn(IconData icon, String tip, String type, {VoidCallback? onTap}) {
+          final on = type.isNotEmpty && c.isOn(type);
+          return Tooltip(
+            message: tip,
+            child: InkWell(
+              onTap: onTap ?? () => c.toggle(type),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: 42,
+                height: 38,
+                margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                decoration: BoxDecoration(
+                  color: on ? _kAccent.withOpacity(0.18) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, size: 21, color: on ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.75)),
+              ),
+            ),
+          );
+        }
+
+        return Container(
+          margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+          decoration: _headerDecoration(isDark, radius: 16),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(children: [
+              btn(Icons.format_bold, 'Bold', 'b'),
+              btn(Icons.format_italic, 'Italic', 'i'),
+              btn(Icons.format_underlined, 'Underline', 'u'),
+              btn(Icons.format_strikethrough, 'Strikethrough', 's'),
+              btn(Icons.code, 'Monospace', 'm'),
+              btn(Icons.visibility_off_outlined, 'Spoiler', 'sp'),
+              btn(Icons.format_quote, 'Quote', 'q'),
+              btn(Icons.link, 'Link', 'l', onTap: _editLink),
+              btn(Icons.format_clear, 'Clear formatting', '', onTap: c.clearFormatting),
+            ]),
+          ),
+        );
+      },
     );
   }
 
@@ -3638,7 +4682,13 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Widget _buildMultiSelectBar(ThemeData theme, bool isDark) {
-    final selected = _visible.where((m) => _selectedIds.contains(m['id'])).toList();
+    final selected = <Map<String, dynamic>>[];
+    for (final m in _visible) {
+      final id = m['id'].toString();
+      if (!_selectedIds.contains(id)) continue;
+      final g = _groups[id];
+      selected.add(g != null ? _groupMessage(m, g) : m);
+    }
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -3657,7 +4707,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         IconButton(
           tooltip: 'Copy text',
           icon: const Icon(Icons.copy),
-          onPressed: selected.isEmpty
+          onPressed: (selected.isEmpty || _protected)
               ? null
               : () {
                   final list = [...selected]..sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
@@ -3675,10 +4725,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         ),
         IconButton(
           tooltip: 'Forward',
-          icon: const Icon(Icons.forward),
-          onPressed: selected.isEmpty ? null : () => _forwardMessages(selected),
+          icon: const _ForwardIcon(size: 24),
+          onPressed: (selected.isEmpty || _protected) ? null : () => _forwardMessages(selected),
         ),
-        if (_isAdmin)
+        if (_can('delete'))
           IconButton(
             tooltip: 'Delete',
             icon: const Icon(Icons.delete, color: Colors.red),
@@ -3688,7 +4738,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                     final ok = await _confirm('Delete ${selected.length} post${selected.length == 1 ? '' : 's'}?', 'They will be removed for all subscribers.');
                     if (!ok) return;
                     for (final m in selected) {
-                      await _deletePost(m['id'].toString());
+                      for (final x in _idsBehind(m)) {
+                        await _deletePost(x);
+                      }
                     }
                     if (mounted) {
                       setState(() {
@@ -3761,6 +4813,16 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                             filled: false,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 14),
                           ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 40,
+                        height: 48,
+                        child: IconButton(
+                          tooltip: 'Text formatting',
+                          padding: EdgeInsets.zero,
+                          icon: Icon(Icons.text_fields, color: _fmtBarOpen ? _kAccent : iconColor),
+                          onPressed: () => setState(() => _fmtBarOpen = !_fmtBarOpen),
                         ),
                       ),
                       SizedBox(
@@ -3844,24 +4906,30 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = _ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples;
+    final bars = List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples);
+    final blink = (_ampSamples.length ~/ 6).isEven;
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedOpacity(
+            duration: const Duration(milliseconds: 250),
+            opacity: blink ? 1 : 0.25,
+            child: const Icon(Icons.circle, size: 10, color: Colors.red),
+          ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
             child: _recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
-                : (_ampSupported && bars.isNotEmpty
+                : (bars.isNotEmpty
                     ? SizedBox(
-                        height: 26,
+                        height: 30,
                         child: CustomPaint(
-                          painter: _WavePainter(bars: bars, progress: 1.0, active: Colors.red, inactive: Colors.red),
+                          // newest sample on the right, older bars scroll to the left
+                          painter: _WavePainter(bars: bars, progress: 1.0, active: _kAccent, inactive: _kAccent, rightAlign: true, maxBars: 44),
                           size: Size.infinite,
                         ),
                       )
@@ -4006,14 +5074,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                               shape: const StadiumBorder(),
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                             ),
-                            icon: const Icon(Icons.send, size: 18),
-                            label: Text(_selectedAssets.length > 1 ? 'Post album (${_selectedAssets.length})' : 'Post 1'),
-                            onPressed: () {
-                              final list = List<AssetEntity>.from(_selectedAssets);
-                              _selectedAssets.clear();
-                              Navigator.pop(ctx);
-                              _sendAssets(list);
-                            },
+                            icon: const Icon(Icons.auto_fix_high, size: 18),
+                            label: Text(_selectedAssets.length > 1 ? 'Edit & post (${_selectedAssets.length})' : 'Edit & post'),
+                            onPressed: () => _openEditor(List<AssetEntity>.from(_selectedAssets), 0),
                           ),
                         ),
                       Positioned(
@@ -4083,17 +5146,28 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             if (i == 0) return _CameraPreviewTile(onTap: () => _pickFromCamera(closeSheet: true));
             final a = assets[i - 1];
             final selIndex = _selectedAssets.indexWhere((e) => e.id == a.id);
+            void toggle() => setModalState(() {
+                  if (selIndex >= 0) {
+                    _selectedAssets.removeAt(selIndex);
+                  } else {
+                    _selectedAssets.add(a);
+                  }
+                });
             return _AssetThumb(
               key: ValueKey(a.id),
               entity: a,
               selectedIndex: selIndex,
-              onTap: () => setModalState(() {
-                if (selIndex >= 0) {
-                  _selectedAssets.removeAt(selIndex);
+              onSelect: toggle,
+              // Tapping the picture opens the editor; with a selection running it adds to it instead.
+              onTap: () {
+                if (_selectedAssets.isNotEmpty && selIndex < 0) {
+                  toggle();
+                } else if (selIndex >= 0) {
+                  _openEditor(List<AssetEntity>.from(_selectedAssets), selIndex);
                 } else {
-                  _selectedAssets.add(a);
+                  _openEditor([a], 0);
                 }
-              }),
+              },
             );
           },
         );
@@ -4122,25 +5196,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             await _uploadAndSendFile(File(result.files.single.path!), result.files.single.name);
           }
         }),
-        _buildListTile(Icons.videocam, Colors.orange, 'Video', 'Pick a video from your gallery', onTap: () async {
+        _buildListTile(Icons.videocam, Colors.orange, 'Video', 'Pick a video and trim / edit it', onTap: () async {
           Navigator.pop(context);
           final x = await _picker.pickVideo(source: ImageSource.gallery);
-          if (x == null) return;
-          final file = File(x.path);
-          final size = await file.length();
-          final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
-          if (size > limit) {
-            _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
-            return;
-          }
-          _showSnack('Uploading...');
-          final url = await CloudinaryService.uploadVideo(file, 'luma/channels');
-          if (url == null) {
-            _showSnack('Upload failed');
-            return;
-          }
-          if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-          await _postMessage({'type': 'video', 'media_type': 'video', 'media_url': url});
+          if (x == null || !mounted) return;
+          await _editFilesAndSend([_EdSrc.file(File(x.path), isVideo: true)]);
         }),
       ],
     );
@@ -4801,6 +5861,9 @@ class _RichMessageText extends StatefulWidget {
   final Color linkColor;
   final int? maxLines;
 
+  /// null = old post that used ** __ ` || markers. Non-null = formatted with entities.
+  final List<_FmtSpan>? entities;
+
   const _RichMessageText({
     required this.text,
     required this.style,
@@ -4808,6 +5871,7 @@ class _RichMessageText extends StatefulWidget {
     required this.mentionColor,
     required this.linkColor,
     this.maxLines,
+    this.entities,
   });
 
   @override
@@ -4841,6 +5905,128 @@ class _RichMessageTextState extends State<_RichMessageText> {
     return out;
   }
 
+  /// Plain text with tappable links.
+  List<InlineSpan> _linkSpans(String s, TextStyle base) {
+    final out = <InlineSpan>[];
+    var last = 0;
+    for (final m in RegExp(r'https?://[^\s]+').allMatches(s)) {
+      if (m.start > last) out.addAll(_mentionSpans(s.substring(last, m.start), base));
+      var url = m.group(0)!;
+      var trail = '';
+      while (url.isNotEmpty && '.,;:!?)'.contains(url[url.length - 1])) {
+        trail = url[url.length - 1] + trail;
+        url = url.substring(0, url.length - 1);
+      }
+      final target = url;
+      final rec = TapGestureRecognizer()..onTap = () => _openUrl(target);
+      _recs.add(rec);
+      out.add(TextSpan(text: url, style: base.copyWith(color: widget.linkColor, decoration: TextDecoration.underline), recognizer: rec));
+      if (trail.isNotEmpty) out.add(TextSpan(text: trail, style: base));
+      last = m.end;
+    }
+    if (last < s.length) out.addAll(_mentionSpans(s.substring(last), base));
+    return out;
+  }
+
+  // ───── entity mode ─────
+  List<InlineSpan> _entitySpans(String text, List<_FmtSpan> ents, TextStyle base) {
+    final cuts = <int>{0, text.length};
+    for (final e in ents) {
+      cuts.add(e.start.clamp(0, text.length).toInt());
+      cuts.add(e.end.clamp(0, text.length).toInt());
+    }
+    final pts = cuts.toList()..sort();
+    final out = <InlineSpan>[];
+    for (var i = 0; i < pts.length - 1; i++) {
+      final a = pts[i];
+      final b = pts[i + 1];
+      if (a == b) continue;
+      final covering = ents.where((e) => e.start <= a && e.end >= b).toList();
+      final types = covering.map((e) => e.type).toSet();
+      final piece = text.substring(a, b);
+      var st = _fmtStyle(types, base, linkColor: widget.linkColor);
+      final link = covering.where((e) => e.type == 'l').toList();
+      final spoiler = covering.where((e) => e.type == 'sp').toList();
+      if (spoiler.isNotEmpty) {
+        final ref = spoiler.first.ref;
+        final revealed = _revealed.contains(ref);
+        if (!revealed) {
+          final rec = TapGestureRecognizer()..onTap = () => setState(() => _revealed.add(ref));
+          _recs.add(rec);
+          out.add(TextSpan(
+            text: piece,
+            style: st.copyWith(color: Colors.transparent, backgroundColor: (base.color ?? Colors.black).withOpacity(0.5), decoration: TextDecoration.none),
+            recognizer: rec,
+          ));
+          continue;
+        }
+      }
+      if (link.isNotEmpty && link.first.url != null) {
+        final target = link.first.url!;
+        final rec = TapGestureRecognizer()..onTap = () => _openUrl(target.contains('://') ? target : 'https://$target');
+        _recs.add(rec);
+        out.add(TextSpan(text: piece, style: st, recognizer: rec));
+      } else if (types.contains('m')) {
+        out.add(TextSpan(text: piece, style: st));
+      } else {
+        out.addAll(_linkSpans(piece, st));
+      }
+    }
+    return out;
+  }
+
+  Widget _entityBody(String text, List<_FmtSpan> ents) {
+    final quotes = ents.where((e) => e.type == 'q').toList()..sort((a, b) => a.start.compareTo(b.start));
+    final inline = ents.where((e) => e.type != 'q').toList();
+    if (quotes.isEmpty) {
+      return Text.rich(
+        TextSpan(children: _entitySpans(text, inline, widget.style)),
+        maxLines: widget.maxLines,
+        overflow: widget.maxLines == null ? TextOverflow.clip : TextOverflow.ellipsis,
+      );
+    }
+    final parts = <Widget>[];
+    void seg(int a, int b, bool quote, {bool prevQuote = false, bool nextQuote = false}) {
+      if (!quote) {
+        if (prevQuote && a < b && text[a] == '\n') a++;
+        if (nextQuote && b > a && text[b - 1] == '\n') b--;
+      }
+      if (a >= b) return;
+      final sub = <_FmtSpan>[];
+      for (final e in inline) {
+        if (e.end > a && e.start < b) {
+          final c = _FmtSpan(math.max(e.start, a) - a, math.min(e.end, b) - a, e.type, e.url)..ref = e.ref;
+          sub.add(c);
+        }
+      }
+      final w = Text.rich(TextSpan(children: _entitySpans(text.substring(a, b), sub, widget.style)));
+      if (quote) {
+        parts.add(Container(
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          padding: const EdgeInsets.fromLTRB(9, 4, 8, 4),
+          decoration: BoxDecoration(
+            color: widget.linkColor.withOpacity(0.08),
+            border: Border(left: BorderSide(color: widget.linkColor, width: 3)),
+          ),
+          child: w,
+        ));
+      } else {
+        parts.add(w);
+      }
+    }
+
+    var pos = 0;
+    for (final q in quotes) {
+      if (q.start < pos) continue;
+      seg(pos, q.start, false, prevQuote: pos > 0, nextQuote: true);
+      seg(q.start, q.end, true);
+      pos = q.end;
+    }
+    seg(pos, text.length, false, prevQuote: true);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: parts);
+  }
+
+  // ───── legacy mode (old posts with ** __ ` || markers) ─────
   List<InlineSpan> _parse(String text, TextStyle base) {
     final spans = <InlineSpan>[];
     final re = RegExp(r'\*\*(.+?)\*\*|__(.+?)__|`(.+?)`|\|\|(.+?)\|\||(https?://[^\s]+)', dotAll: true);
@@ -4898,6 +6084,8 @@ class _RichMessageTextState extends State<_RichMessageText> {
       r.dispose();
     }
     _recs.clear();
+    final ents = widget.entities;
+    if (ents != null) return _entityBody(widget.text, ents);
     return Text.rich(
       TextSpan(children: _parse(widget.text, widget.style)),
       maxLines: widget.maxLines,
@@ -4911,7 +6099,8 @@ class _CollapsibleText extends StatefulWidget {
   final String text;
   final TextStyle style;
   final Color accent;
-  const _CollapsibleText({required this.text, required this.style, required this.accent});
+  final List<_FmtSpan>? entities;
+  const _CollapsibleText({required this.text, required this.style, required this.accent, this.entities});
 
   @override
   State<_CollapsibleText> createState() => _CollapsibleTextState();
@@ -4921,7 +6110,8 @@ class _CollapsibleTextState extends State<_CollapsibleText> {
   static const int _lines = 12;
   bool _expanded = false;
 
-  bool get _long => widget.text.length > 500 || '\n'.allMatches(widget.text).length >= _lines;
+  bool get _hasQuote => widget.entities?.any((e) => e.type == 'q') ?? false;
+  bool get _long => !_hasQuote && (widget.text.length > 500 || '\n'.allMatches(widget.text).length >= _lines);
 
   @override
   Widget build(BuildContext context) {
@@ -4932,6 +6122,7 @@ class _CollapsibleTextState extends State<_CollapsibleText> {
       children: [
         _RichMessageText(
           text: widget.text,
+          entities: widget.entities,
           style: widget.style,
           mentionNames: const [],
           mentionColor: widget.accent,
@@ -5256,8 +6447,17 @@ class _WavePainter extends CustomPainter {
   final double progress;
   final Color active;
   final Color inactive;
+  final bool rightAlign;
+  final int maxBars;
 
-  _WavePainter({required this.bars, required this.progress, required this.active, required this.inactive});
+  _WavePainter({
+    required this.bars,
+    required this.progress,
+    required this.active,
+    required this.inactive,
+    this.rightAlign = false,
+    this.maxBars = 0,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -5280,10 +6480,12 @@ class _WavePainter extends CustomPainter {
     }
     final n = b.length;
     const gap = 2.0;
-    final w = math.max(1.0, (size.width - gap * (n - 1)) / n);
+    final slots = (rightAlign && maxBars > n) ? maxBars : n;
+    final w = math.max(1.5, (size.width - gap * (slots - 1)) / slots);
+    final offset = rightAlign ? (slots - n) * (w + gap) : 0.0;
     for (var i = 0; i < n; i++) {
-      final h = math.max(3.0, _c01(b[i]) * size.height);
-      final x = i * (w + gap);
+      final h = math.max(4.0, _c01(b[i]) * size.height);
+      final x = offset + i * (w + gap);
       final played = (i + 0.5) / n <= pr;
       canvas.drawRRect(
         RRect.fromRectAndRadius(Rect.fromLTWH(x, (size.height - h) / 2, w, h), Radius.circular(w / 2)),
@@ -5294,7 +6496,7 @@ class _WavePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WavePainter o) =>
-      o.progress != progress || o.bars != bars || o.active != active || o.inactive != inactive;
+      o.progress != progress || o.bars != bars || o.active != active || o.inactive != inactive || o.rightAlign != rightAlign;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -5452,7 +6654,9 @@ class _AssetThumb extends StatefulWidget {
   final AssetEntity entity;
   final int selectedIndex;
   final VoidCallback onTap;
-  const _AssetThumb({super.key, required this.entity, required this.selectedIndex, required this.onTap});
+  final VoidCallback? onSelect;
+  final bool showCircle;
+  const _AssetThumb({super.key, required this.entity, required this.selectedIndex, required this.onTap, this.onSelect, this.showCircle = true});
 
   @override
   State<_AssetThumb> createState() => _AssetThumbState();
@@ -5487,23 +6691,31 @@ class _AssetThumbState extends State<_AssetThumb> {
                 child: Text(_fmtDur(widget.entity.duration), style: const TextStyle(color: Colors.white, fontSize: 11)),
               ),
             ),
-          Positioned(
-            top: 6,
-            right: 6,
-            child: Container(
-              width: 24,
-              height: 24,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected ? _kAccent : Colors.black26,
-                border: Border.all(color: Colors.white, width: 2),
+          if (widget.showCircle)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onSelect ?? widget.onTap,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected ? _kAccent : Colors.black26,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: selected
+                        ? Text('${widget.selectedIndex + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))
+                        : null,
+                  ),
+                ),
               ),
-              child: selected
-                  ? Text('${widget.selectedIndex + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold))
-                  : null,
             ),
-          ),
         ],
       ),
     );
@@ -5699,12 +6911,28 @@ class _LocationViewerScreenState extends State<_LocationViewerScreen> {
 // ═══════════════════════════════════════════════════════════════════════════
 // FULL-SCREEN MEDIA VIEWER (photos, videos, GIFs, albums)
 // ═══════════════════════════════════════════════════════════════════════════
-/// Pops with 'forward' or 'jump' when the user picks those actions.
+/// Pops with one of: 'forward' · 'jump' · 'comments' · 'wp_me:<url>' · 'wp_all:<url>'.
 class _MediaViewerScreen extends StatefulWidget {
   final List<_MediaItem> items;
   final int initialIndex;
   final String caption;
-  const _MediaViewerScreen({required this.items, required this.initialIndex, required this.caption});
+  final String subtitle;
+  final bool commentsEnabled;
+  final bool canSave;
+  final bool canForward;
+  final bool canSetPersonalWallpaper;
+  final bool canSetChannelWallpaper;
+  const _MediaViewerScreen({
+    required this.items,
+    required this.initialIndex,
+    required this.caption,
+    this.subtitle = '',
+    this.commentsEnabled = false,
+    this.canSave = true,
+    this.canForward = true,
+    this.canSetPersonalWallpaper = false,
+    this.canSetChannelWallpaper = false,
+  });
 
   @override
   State<_MediaViewerScreen> createState() => _MediaViewerScreenState();
@@ -5716,9 +6944,16 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
   bool _chrome = true;
   bool _zoomed = false;
   bool _saving = false;
+  double _dy = 0;
+  late final List<int> _turns = List<int>.filled(widget.items.length, 0);
+  bool _slideshow = false;
+  Timer? _slideTimer;
+
+  bool get _isVideo => widget.items[_index].isVideo;
 
   @override
   void dispose() {
+    _slideTimer?.cancel();
     _pc.dispose();
     super.dispose();
   }
@@ -5750,43 +6985,212 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
     }
   }
 
+  void _toggleSlideshow() {
+    if (_slideshow) {
+      _slideTimer?.cancel();
+      setState(() => _slideshow = false);
+      return;
+    }
+    setState(() {
+      _slideshow = true;
+      _chrome = false;
+    });
+    _slideTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || !_pc.hasClients) return;
+      if (widget.items[_index].isVideo) return; // let videos finish
+      final next = (_index + 1) % widget.items.length;
+      _pc.animateToPage(next, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+    });
+  }
+
+  void _stopSlideshow() {
+    if (!_slideshow) return;
+    _slideTimer?.cancel();
+    setState(() => _slideshow = false);
+  }
+
+  void _showDetails() {
+    final it = widget.items[_index];
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF17212B),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) {
+        Widget row(String k, String v) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 84, child: Text(k, style: const TextStyle(color: Colors.white54, fontSize: 13))),
+                Expanded(child: Text(v, style: const TextStyle(color: Colors.white, fontSize: 13.5))),
+              ]),
+            );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Details', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                row('Type', it.isVideo ? 'Video' : (it.url.toLowerCase().contains('.gif') ? 'GIF' : 'Photo')),
+                row('Item', '${_index + 1} of ${widget.items.length}'),
+                if (widget.subtitle.isNotEmpty) row('Posted', widget.subtitle),
+                if (widget.caption.trim().isNotEmpty) row('Caption', widget.caption.trim()),
+                row('Link', it.url),
+                const SizedBox(height: 6),
+                Row(children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: it.url));
+                      Navigator.pop(ctx);
+                      _snack('Link copied');
+                    },
+                    icon: const Icon(Icons.link, size: 18),
+                    label: const Text('Copy link'),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  double get _bottomChromeHeight {
+    var h = 68.0;
+    if (widget.items.length > 1) h += 58;
+    if (widget.caption.trim().isNotEmpty) h += 56;
+    return h;
+  }
+
+  Widget _actionBtn(IconData? icon, String label, VoidCallback? onTap, {Widget? custom, bool on = false}) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              custom ?? Icon(icon, color: onTap == null ? Colors.white30 : (on ? _kAccent : Colors.white), size: 23),
+              const SizedBox(height: 3),
+              Text(label, style: TextStyle(color: onTap == null ? Colors.white30 : (on ? _kAccent : Colors.white70), fontSize: 10.5)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _thumbStrip() {
+    return SizedBox(
+      height: 54,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        itemCount: widget.items.length,
+        itemBuilder: (_, i) {
+          final it = widget.items[i];
+          final sel = i == _index;
+          final src = it.isVideo ? _videoThumb(it.url) : it.url;
+          return GestureDetector(
+            onTap: () => _pc.animateToPage(i, duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              width: 44,
+              height: 44,
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: sel ? _kAccent : Colors.transparent, width: 2),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (src == null)
+                      const ColoredBox(color: Colors.black54)
+                    else
+                      CachedNetworkImage(imageUrl: src, fit: BoxFit.cover, errorWidget: (_, __, ___) => const ColoredBox(color: Colors.black54)),
+                    if (it.isVideo) const Center(child: Icon(Icons.play_arrow, color: Colors.white, size: 18)),
+                    if (!sel) const ColoredBox(color: Colors.black38),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final n = widget.items.length;
     final hasCaption = widget.caption.trim().isNotEmpty;
+    final fade = (1 - (_dy.abs() / 380)).clamp(0.25, 1.0).toDouble();
+    final url = widget.items[_index].url;
+
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: Colors.black.withOpacity(fade),
       body: Stack(
         children: [
-          PageView.builder(
-            controller: _pc,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
-            itemCount: n,
-            onPageChanged: (i) => setState(() {
-              _index = i;
-              _zoomed = false;
-            }),
-            itemBuilder: (context, i) {
-              final it = widget.items[i];
-              if (it.isVideo) {
-                return _ViewerVideo(
-                  key: ValueKey('v_${it.url}'),
-                  url: it.url,
-                  active: i == _index,
-                  bottomInset: hasCaption ? 90 : 0,
-                  onTap: () => setState(() => _chrome = !_chrome),
-                );
-              }
-              return _ZoomableImage(
-                key: ValueKey('i_${it.url}'),
-                url: it.url,
-                onTap: () => setState(() => _chrome = !_chrome),
-                onZoomChanged: (z) {
-                  if (i == _index && z != _zoomed) setState(() => _zoomed = z);
+          GestureDetector(
+            onVerticalDragUpdate: _zoomed ? null : (d) => setState(() => _dy += d.delta.dy),
+            onVerticalDragEnd: _zoomed
+                ? null
+                : (d) {
+                    if (_dy.abs() > 130 || d.velocity.pixelsPerSecond.dy.abs() > 900) {
+                      Navigator.pop(context);
+                    } else {
+                      setState(() => _dy = 0);
+                    }
+                  },
+            child: Transform.translate(
+              offset: Offset(0, _dy),
+              child: PageView.builder(
+                controller: _pc,
+                physics: _zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+                itemCount: n,
+                onPageChanged: (i) => setState(() {
+                  _index = i;
+                  _zoomed = false;
+                }),
+                itemBuilder: (context, i) {
+                  final it = widget.items[i];
+                  Widget child;
+                  if (it.isVideo) {
+                    child = _ViewerVideo(
+                      key: ValueKey('v_${it.url}'),
+                      url: it.url,
+                      active: i == _index,
+                      bottomInset: _chrome ? _bottomChromeHeight : 0,
+                      onTap: () {
+                        _stopSlideshow();
+                        setState(() => _chrome = !_chrome);
+                      },
+                    );
+                  } else {
+                    child = _ZoomableImage(
+                      key: ValueKey('i_${it.url}'),
+                      url: it.url,
+                      onTap: () {
+                        _stopSlideshow();
+                        setState(() => _chrome = !_chrome);
+                      },
+                      onZoomChanged: (z) {
+                        if (i == _index && z != _zoomed) setState(() => _zoomed = z);
+                      },
+                    );
+                  }
+                  return RotatedBox(quarterTurns: _turns[i], child: child);
                 },
-              );
-            },
+              ),
+            ),
           ),
+          // ─── top bar ───
           Positioned(
             top: 0,
             left: 0,
@@ -5795,7 +7199,7 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
               ignoring: !_chrome,
               child: AnimatedOpacity(
                 duration: const Duration(milliseconds: 180),
-                opacity: _chrome ? 1 : 0,
+                opacity: _chrome ? fade : 0,
                 child: Container(
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.black87, Colors.transparent]),
@@ -5805,25 +7209,114 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
                     child: Row(
                       children: [
                         IconButton(tooltip: 'Close', icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
-                        if (n > 1) Text('${_index + 1} / $n', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: 'Save to gallery',
-                          icon: _saving
-                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : const Icon(Icons.download, color: Colors.white),
-                          onPressed: _save,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (n > 1) Text('${_index + 1} of $n', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                              if (widget.subtitle.isNotEmpty)
+                                Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                            ],
+                          ),
                         ),
-                        IconButton(tooltip: 'Forward', icon: const Icon(Icons.forward, color: Colors.white), onPressed: () => Navigator.pop(context, 'forward')),
+                        if (n > 1)
+                          IconButton(
+                            tooltip: _slideshow ? 'Stop slideshow' : 'Slideshow',
+                            icon: Icon(_slideshow ? Icons.pause_circle_outline : Icons.slideshow, color: Colors.white),
+                            onPressed: _toggleSlideshow,
+                          ),
                         PopupMenuButton<String>(
                           icon: const Icon(Icons.more_vert, color: Colors.white),
+                          color: const Color(0xFF1F2C34),
                           onSelected: (v) {
-                            if (v == 'open') _openWith();
-                            if (v == 'jump') Navigator.pop(context, 'jump');
+                            switch (v) {
+                              case 'open':
+                                _openWith();
+                                break;
+                              case 'jump':
+                                Navigator.pop(context, 'jump');
+                                break;
+                              case 'link':
+                                Clipboard.setData(ClipboardData(text: url));
+                                _snack('Link copied');
+                                break;
+                              case 'info':
+                                _showDetails();
+                                break;
+                              case 'wp_me':
+                                Navigator.pop(context, 'wp_me:$url');
+                                break;
+                              case 'wp_all':
+                                Navigator.pop(context, 'wp_all:$url');
+                                break;
+                            }
                           },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'open', child: Text('Open with…')),
-                            PopupMenuItem(value: 'jump', child: Text('Go to post')),
+                          itemBuilder: (_) {
+                            PopupMenuItem<String> item(String v, IconData i, String t) => PopupMenuItem(
+                                  value: v,
+                                  child: Row(children: [Icon(i, size: 19, color: Colors.white70), const SizedBox(width: 12), Text(t, style: const TextStyle(color: Colors.white))]),
+                                );
+                            return [
+                              item('info', Icons.info_outline, 'Details'),
+                              if (widget.canSave) item('link', Icons.link, 'Copy link'),
+                              if (widget.canSave) item('open', Icons.open_in_new, 'Open with…'),
+                              if (!_isVideo && widget.canSetPersonalWallpaper) item('wp_me', Icons.wallpaper, 'Set as my wallpaper'),
+                              if (!_isVideo && widget.canSetChannelWallpaper) item('wp_all', Icons.wallpaper_outlined, 'Set as channel wallpaper'),
+                              item('jump', Icons.my_location, 'Go to post'),
+                            ];
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // ─── bottom: caption + thumbnails + actions ───
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !_chrome,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 180),
+                opacity: _chrome ? fade : 0,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black87]),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasCaption)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 22, 16, 6),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(widget.caption, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5)),
+                            ),
+                          ),
+                        if (n > 1) _thumbStrip(),
+                        Row(
+                          children: [
+                            _actionBtn(
+                              Icons.download_rounded,
+                              'Save',
+                              widget.canSave ? _save : null,
+                              custom: _saving ? const SizedBox(width: 23, height: 23, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : null,
+                            ),
+                            _actionBtn(null, 'Forward', widget.canForward ? () => Navigator.pop(context, 'forward') : null,
+                                custom: _ForwardIcon(size: 25, color: widget.canForward ? Colors.white : Colors.white30)),
+                            if (widget.commentsEnabled) _actionBtn(Icons.mode_comment_outlined, 'Comments', () => Navigator.pop(context, 'comments')),
+                            _actionBtn(Icons.rotate_right, 'Rotate', () => setState(() {
+                                  _turns[_index] = (_turns[_index] + 1) % 4;
+                                  _zoomed = false;
+                                })),
+                            _actionBtn(Icons.info_outline, 'Details', _showDetails),
                           ],
                         ),
                       ],
@@ -5833,26 +7326,6 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
               ),
             ),
           ),
-          if (hasCaption)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: IgnorePointer(
-                ignoring: !_chrome,
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 180),
-                  opacity: _chrome ? 1 : 0,
-                  child: Container(
-                    padding: EdgeInsets.fromLTRB(16, 24, 16, 12 + MediaQuery.of(context).padding.bottom),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black87]),
-                    ),
-                    child: Text(widget.caption, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5)),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -5884,7 +7357,7 @@ class _ZoomableImageState extends State<_ZoomableImage> {
   void _notify() {
     final z = _tc.value.getMaxScaleOnAxis() > 1.02;
     if (z != _zoomed) {
-      _zoomed = z;
+      setState(() => _zoomed = z);
       widget.onZoomChanged(z);
     }
   }
@@ -5911,6 +7384,7 @@ class _ZoomableImageState extends State<_ZoomableImage> {
         transformationController: _tc,
         minScale: 1,
         maxScale: 5,
+        panEnabled: _zoomed,
         onInteractionUpdate: (_) => _notify(),
         onInteractionEnd: (_) => _notify(),
         child: CachedNetworkImage(
@@ -5952,6 +7426,8 @@ class _ViewerVideoState extends State<_ViewerVideo> {
   bool _initializing = false;
   bool _error = false;
   bool _muted = false;
+  bool _loop = false;
+  double _speed = 1.0;
 
   @override
   void initState() {
@@ -5998,6 +7474,14 @@ class _ViewerVideoState extends State<_ViewerVideo> {
     c.setVolume(_muted ? 0 : 1);
   }
 
+  void _skip(int seconds) {
+    final c = _c;
+    if (c == null) return;
+    final total = c.value.duration.inMilliseconds;
+    final target = (c.value.position.inMilliseconds + seconds * 1000).clamp(0, total).toInt();
+    c.seekTo(Duration(milliseconds: target));
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = _c;
@@ -6034,37 +7518,76 @@ class _ViewerVideoState extends State<_ViewerVideo> {
               final total = v.duration.inMilliseconds;
               final pos = v.position.inMilliseconds.clamp(0, total > 0 ? total : 1).toDouble();
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(24)),
-                child: Row(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(22)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: v.isPlaying ? 'Pause' : 'Play',
-                      icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
-                      onPressed: () {
-                        if (v.isPlaying) {
-                          c.pause();
-                        } else {
-                          if (total > 0 && v.position >= v.duration) c.seekTo(Duration.zero);
-                          c.play();
-                        }
-                      },
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          tooltip: _loop ? 'Loop on' : 'Loop off',
+                          icon: Icon(Icons.repeat, color: _loop ? _kAccent : Colors.white70, size: 20),
+                          onPressed: () {
+                            setState(() => _loop = !_loop);
+                            c.setLooping(_loop);
+                          },
+                        ),
+                        IconButton(tooltip: 'Back 10 seconds', icon: const Icon(Icons.replay_10, color: Colors.white), onPressed: () => _skip(-10)),
+                        IconButton(
+                          tooltip: v.isPlaying ? 'Pause' : 'Play',
+                          iconSize: 34,
+                          icon: Icon(v.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill, color: Colors.white),
+                          onPressed: () {
+                            if (v.isPlaying) {
+                              c.pause();
+                            } else {
+                              if (total > 0 && v.position >= v.duration) c.seekTo(Duration.zero);
+                              c.play();
+                            }
+                          },
+                        ),
+                        IconButton(tooltip: 'Skip 10 seconds', icon: const Icon(Icons.forward_10, color: Colors.white), onPressed: () => _skip(10)),
+                        PopupMenuButton<double>(
+                          tooltip: 'Playback speed',
+                          color: const Color(0xFF1F2C34),
+                          initialValue: _speed,
+                          onSelected: (x) {
+                            setState(() => _speed = x);
+                            c.setPlaybackSpeed(x);
+                          },
+                          itemBuilder: (_) => [
+                            for (final x in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                              PopupMenuItem(value: x, child: Text('${x}x', style: TextStyle(color: x == _speed ? _kAccent : Colors.white))),
+                          ],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            child: Text('${_speed}x', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(_fmtDur(v.position.inSeconds), style: const TextStyle(color: Colors.white, fontSize: 12)),
-                    Expanded(
-                      child: Slider(
-                        value: pos,
-                        max: total > 0 ? total.toDouble() : 1,
-                        activeColor: _kAccent,
-                        inactiveColor: Colors.white24,
-                        onChanged: total > 0 ? (x) => c.seekTo(Duration(milliseconds: x.round())) : null,
-                      ),
-                    ),
-                    Text(_fmtDur(v.duration.inSeconds), style: const TextStyle(color: Colors.white, fontSize: 12)),
-                    IconButton(
-                      tooltip: _muted ? 'Unmute' : 'Mute',
-                      icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, color: Colors.white, size: 20),
-                      onPressed: _toggleMute,
+                    Row(
+                      children: [
+                        const SizedBox(width: 8),
+                        Text(_fmtDur(v.position.inSeconds), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                        Expanded(
+                          child: Slider(
+                            value: pos,
+                            max: total > 0 ? total.toDouble() : 1,
+                            activeColor: _kAccent,
+                            inactiveColor: Colors.white24,
+                            onChanged: total > 0 ? (x) => c.seekTo(Duration(milliseconds: x.round())) : null,
+                          ),
+                        ),
+                        Text(_fmtDur(v.duration.inSeconds), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                        IconButton(
+                          tooltip: _muted ? 'Unmute' : 'Mute',
+                          icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, color: Colors.white, size: 20),
+                          onPressed: _toggleMute,
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -6120,7 +7643,7 @@ class _GiphyPanelState extends State<_GiphyPanel> {
     if (widget.apiKey.isEmpty) {
       setState(() {
         _loading = false;
-        _error = 'GIPHY key missing. Build with --dart-define=GIPHY_API_KEY=...';
+        _error = 'GIPHY API key is missing';
       });
       return;
     }
@@ -6154,7 +7677,7 @@ class _GiphyPanelState extends State<_GiphyPanel> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not load ${widget.isSticker ? 'stickers' : 'GIFs'}';
+        _error = 'Could not load ${widget.isSticker ? 'stickers' : 'GIFs'}. Check your connection and try again.';
       });
     }
   }
@@ -6224,3 +7747,2610 @@ class _GiphyPanelState extends State<_GiphyPanel> {
     );
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MEDIA EDITOR  (photos: crop/rotate/flip, filters, adjust, draw, text, emoji;
+//                videos: trim + mute; sticker mode; avatar mode)
+// ═══════════════════════════════════════════════════════════════════════════
+const List<Color> _kEdColors = [
+  Colors.white,
+  Colors.black,
+  Color(0xFFFF3B30),
+  Color(0xFFFF9500),
+  Color(0xFFFFCC00),
+  Color(0xFF34C759),
+  Color(0xFF32ADE6),
+  Color(0xFF3390EC),
+  Color(0xFFAF52DE),
+  Color(0xFFFF2D92),
+];
+const List<String> _kFilterNames = ['Original', 'Vivid', 'Warm', 'Cool', 'B&W', 'Sepia', 'Fade', 'Noir', 'Vintage'];
+const List<String> _kVideoLooks = ['Original', 'Vivid', 'B&W', 'Sepia'];
+const List<double> _kIdentityCm = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+
+/// Result handed back by the editor.
+class _EditedMedia {
+  final File file;
+  final bool isVideo;
+  final String caption;
+  final int width;
+  final int height;
+  final double trimStart;
+  final double trimEnd; // 0 = not trimmed
+  final double duration;
+  final bool mute;
+  final String emoji;
+  final int turns;
+  final int look;
+  final bool album;
+  _EditedMedia({
+    required this.file,
+    required this.isVideo,
+    this.caption = '',
+    this.width = 0,
+    this.height = 0,
+    this.trimStart = 0,
+    this.trimEnd = 0,
+    this.duration = 0,
+    this.mute = false,
+    this.emoji = '',
+    this.turns = 0,
+    this.look = 0,
+    this.album = true,
+  });
+}
+
+class _EdStroke {
+  final Color color;
+  final double width;
+  final bool erase;
+  final int kind; // 0 pen · 1 marker · 2 neon
+  final List<Offset> pts = [];
+  _EdStroke(this.color, this.width, this.erase, [this.kind = 0]);
+}
+
+class _EdOverlay {
+  String text;
+  Color color;
+  double fontSize;
+  bool bg;
+  bool outline;
+  bool emoji;
+  Offset pos;
+  double scale;
+  double rot;
+  _EdOverlay({
+    required this.text,
+    required this.color,
+    this.fontSize = 34,
+    this.bg = false,
+    this.outline = false,
+    this.emoji = false,
+    this.pos = const Offset(0.5, 0.5),
+    this.scale = 1,
+    this.rot = 0,
+  });
+}
+
+class _EdItem {
+  final AssetEntity? asset;
+  final bool isVideo;
+  File? file;
+  ui.Image? img;
+  VideoPlayerController? vc;
+  bool failed = false;
+  String caption = '';
+  double aspect = 0; // 0 = original
+  int turns = 0;
+  bool flipX = false;
+  bool flipY = false;
+  double warm = 0;
+  double fade = 0;
+  double vignette = 0;
+  int look = 0; // video look (Cloudinary effect)
+  double zoom = 1;
+  Offset pan = Offset.zero;
+  int filter = 0;
+  double bright = 0;
+  double contrast = 0;
+  double sat = 0;
+  final List<_EdStroke> strokes = [];
+  final List<_EdOverlay> overlays = [];
+  double trimStart = 0;
+  double trimEnd = 0;
+  double duration = 0;
+  bool mute = false;
+
+  _EdItem(this.asset, {File? src, bool video = false})
+      : file = src,
+        isVideo = asset != null ? asset!.type == AssetType.video : video;
+
+  int get srcW => asset?.orientatedWidth ?? 0;
+  int get srcH => asset?.orientatedHeight ?? 0;
+
+  double get imgAspect {
+    final i = img;
+    if (i != null) {
+      return turns.isOdd ? i.height / i.width : i.width / i.height;
+    }
+    final c = vc;
+    if (c != null && c.value.isInitialized && c.value.aspectRatio > 0) return c.value.aspectRatio;
+    return 1;
+  }
+
+  bool get edited =>
+      aspect != 0 ||
+      turns != 0 ||
+      flipX ||
+      flipY ||
+      warm != 0 ||
+      fade != 0 ||
+      vignette != 0 ||
+      zoom != 1 ||
+      filter != 0 ||
+      bright != 0 ||
+      contrast != 0 ||
+      sat != 0 ||
+      strokes.isNotEmpty ||
+      overlays.isNotEmpty;
+}
+
+List<double> _cmMul(List<double> a, List<double> b) {
+  // result = b applied after a (4x5 colour matrices)
+  final r = List<double>.filled(20, 0);
+  for (var i = 0; i < 4; i++) {
+    for (var j = 0; j < 5; j++) {
+      var v = 0.0;
+      for (var k = 0; k < 4; k++) {
+        v += b[i * 5 + k] * a[k * 5 + j];
+      }
+      if (j == 4) v += b[i * 5 + 4];
+      r[i * 5 + j] = v;
+    }
+  }
+  return r;
+}
+
+List<double> _satCm(double s) {
+  const lr = 0.3086, lg = 0.6094, lb = 0.0820;
+  final i = 1 - s;
+  return <double>[
+    i * lr + s, i * lg, i * lb, 0, 0, //
+    i * lr, i * lg + s, i * lb, 0, 0, //
+    i * lr, i * lg, i * lb + s, 0, 0, //
+    0, 0, 0, 1, 0,
+  ];
+}
+
+List<double> _contrastCm(double c) {
+  final o = 128.0 * (1 - c);
+  return <double>[c, 0, 0, 0, o, 0, c, 0, 0, o, 0, 0, c, 0, o, 0, 0, 0, 1, 0];
+}
+
+List<double> _brightCm(double b) => <double>[1, 0, 0, 0, b, 0, 1, 0, 0, b, 0, 0, 1, 0, b, 0, 0, 0, 1, 0];
+
+List<double> _filterCm(int i) {
+  switch (i) {
+    case 1:
+      return _cmMul(_satCm(1.5), _contrastCm(1.1));
+    case 2:
+      return <double>[1.1, 0, 0, 0, 10, 0, 1.0, 0, 0, 0, 0, 0, 0.88, 0, -8, 0, 0, 0, 1, 0];
+    case 3:
+      return <double>[0.9, 0, 0, 0, -6, 0, 1.0, 0, 0, 0, 0, 0, 1.12, 0, 12, 0, 0, 0, 1, 0];
+    case 4:
+      return _satCm(0);
+    case 5:
+      return <double>[0.393, 0.769, 0.189, 0, 0, 0.349, 0.686, 0.168, 0, 0, 0.272, 0.534, 0.131, 0, 0, 0, 0, 0, 1, 0];
+    case 6:
+      return _cmMul(_cmMul(_satCm(0.8), _contrastCm(0.85)), _brightCm(22));
+    case 7:
+      return _cmMul(_satCm(0), _contrastCm(1.35));
+    case 8:
+      return <double>[0.9, 0.1, 0, 0, 10, 0.05, 0.85, 0.05, 0, 5, 0, 0.1, 0.75, 0, 10, 0, 0, 0, 1, 0];
+    default:
+      return List<double>.from(_kIdentityCm);
+  }
+}
+
+List<double> _warmCm(double w) =>
+    <double>[1, 0, 0, 0, w * 28, 0, 1, 0, 0, w * 6, 0, 0, 1, 0, -w * 28, 0, 0, 0, 1, 0];
+
+List<double> _itemCm(_EdItem it) {
+  var m = _filterCm(it.filter);
+  if (it.warm != 0) m = _cmMul(m, _warmCm(it.warm));
+  if (it.fade != 0) m = _cmMul(m, _cmMul(_contrastCm(1 - 0.3 * it.fade), _brightCm(it.fade * 30)));
+  if (it.bright != 0) m = _cmMul(m, _brightCm(it.bright * 90));
+  if (it.contrast != 0) m = _cmMul(m, _contrastCm(1 + it.contrast * 0.6));
+  if (it.sat != 0) m = _cmMul(m, _satCm(1 + it.sat));
+  return m;
+}
+
+class _StrokePainter extends CustomPainter {
+  final List<_EdStroke> strokes;
+  final _EdStroke? live;
+  _StrokePainter(this.strokes, this.live);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.saveLayer(Offset.zero & size, Paint());
+    final all = <_EdStroke>[...strokes];
+    if (live != null) all.add(live!);
+    for (final s in all) {
+      if (s.pts.isEmpty) continue;
+      final paint = Paint()
+        ..color = s.kind == 1 ? s.color.withOpacity(0.45) : s.color
+        ..strokeWidth = s.kind == 1 ? s.width * 2.2 : s.width
+        ..strokeCap = s.kind == 1 ? StrokeCap.square : StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke
+        ..isAntiAlias = true;
+      if (s.erase) paint.blendMode = BlendMode.clear;
+      if (s.kind == 2 && !s.erase) paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+      Offset pt(int i) => Offset(s.pts[i].dx * size.width, s.pts[i].dy * size.height);
+      if (s.pts.length == 1) {
+        canvas.drawCircle(pt(0), s.width / 2, paint..style = PaintingStyle.fill);
+        continue;
+      }
+      final path = ui.Path()..moveTo(pt(0).dx, pt(0).dy);
+      for (var i = 1; i < s.pts.length; i++) {
+        final p = pt(i);
+        final prev = pt(i - 1);
+        path.quadraticBezierTo(prev.dx, prev.dy, (prev.dx + p.dx) / 2, (prev.dy + p.dy) / 2);
+      }
+      path.lineTo(pt(s.pts.length - 1).dx, pt(s.pts.length - 1).dy);
+      canvas.drawPath(path, paint);
+      if (s.kind == 2 && !s.erase) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = Colors.white
+            ..strokeWidth = math.max(1.5, s.width * 0.38)
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..style = PaintingStyle.stroke
+            ..isAntiAlias = true,
+        );
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StrokePainter old) => true;
+}
+
+/// A picture/video to edit: either a gallery asset or a plain file (camera shot, picked video).
+class _EdSrc {
+  final AssetEntity? asset;
+  final File? file;
+  final bool video;
+  const _EdSrc.asset(AssetEntity a)
+      : asset = a,
+        file = null,
+        video = false;
+  const _EdSrc.file(File f, {bool isVideo = false})
+      : asset = null,
+        file = f,
+        video = isVideo;
+}
+
+class _MediaEditorScreen extends StatefulWidget {
+  final List<_EdSrc> sources;
+  final int initialIndex;
+  final String mode; // 'media' | 'sticker' | 'avatar'
+  const _MediaEditorScreen({required this.sources, this.initialIndex = 0, this.mode = 'media'});
+
+  @override
+  State<_MediaEditorScreen> createState() => _MediaEditorScreenState();
+}
+
+class _MediaEditorScreenState extends State<_MediaEditorScreen> {
+  final List<_EdItem> _items = [];
+  int _cur = 0;
+  String _tool = ''; // '' | crop | filter | adjust | draw
+  final GlobalKey _boundaryKey = GlobalKey();
+  final TextEditingController _caption = TextEditingController();
+  Size _canvas = const Size(300, 300);
+  bool _busy = false;
+  bool _album = true;
+  int _brush = 0; // 0 pen · 1 marker · 2 neon
+  double _textSize = 34;
+
+  Color _drawColor = Colors.white;
+  double _drawW = 6;
+  bool _erase = false;
+  _EdStroke? _live;
+
+  _EdOverlay? _drag;
+  Offset _dragOff = Offset.zero;
+  double _baseScale = 1;
+  double _baseRot = 0;
+  bool _overTrash = false;
+  Offset _focalStart = Offset.zero;
+  Offset _panStart = Offset.zero;
+  double _zoomStart = 1;
+  String _emoji = '😀';
+
+  bool get _isMedia => widget.mode == 'media';
+  bool get _isSticker => widget.mode == 'sticker';
+  _EdItem get _it => _items[_cur];
+
+  @override
+  void initState() {
+    super.initState();
+    for (final a in widget.sources) {
+      _items.add(a.asset != null ? _EdItem(a.asset) : _EdItem(null, src: a.file, video: a.video));
+    }
+    _cur = widget.initialIndex.clamp(0, math.max(0, _items.length - 1)).toInt();
+    for (final it in _items) {
+      _loadItem(it);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final it in _items) {
+      it.vc?.dispose();
+    }
+    _caption.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadItem(_EdItem it) async {
+    try {
+      final f = it.file ?? await it.asset?.file;
+      if (f == null) throw Exception('no file');
+      it.file = f;
+      if (it.isVideo) {
+        final c = VideoPlayerController.file(f);
+        await c.initialize();
+        it.vc = c;
+        it.duration = c.value.duration.inMilliseconds / 1000.0;
+        it.trimStart = 0;
+        it.trimEnd = it.duration;
+        await c.setLooping(true);
+        c.addListener(() {
+          if (it.trimEnd > 0 && c.value.isInitialized && c.value.position.inMilliseconds / 1000.0 >= it.trimEnd) {
+            c.seekTo(Duration(milliseconds: (it.trimStart * 1000).round()));
+          }
+        });
+        if (_items.indexOf(it) == _cur) await c.play();
+      } else {
+        final provider = ResizeImage(FileImage(f), width: 2048, policy: ResizeImagePolicy.fit);
+        final completer = Completer<ui.Image>();
+        final stream = provider.resolve(ImageConfiguration.empty);
+        late ImageStreamListener l;
+        l = ImageStreamListener((info, _) {
+          if (!completer.isCompleted) completer.complete(info.clone().image);
+          stream.removeListener(l);
+        }, onError: (e, s) {
+          if (!completer.isCompleted) completer.completeError(e);
+          stream.removeListener(l);
+        });
+        stream.addListener(l);
+        it.img = await completer.future;
+      }
+    } catch (_) {
+      it.failed = true;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _switchTo(int i) {
+    if (i == _cur || i < 0 || i >= _items.length) return;
+    _it.caption = _caption.text;
+    _it.vc?.pause();
+    setState(() {
+      _cur = i;
+      _tool = '';
+      _caption.text = _it.caption;
+    });
+    _it.vc?.play();
+  }
+
+  // ───────── geometry helpers ─────────
+  Size _fit(_EdItem it, double cw, double ch) {
+    final ia = it.imgAspect;
+    if (ia > cw / ch) return Size(ch * ia, ch);
+    return Size(cw, cw / ia);
+  }
+
+  Offset _clampPan(_EdItem it, Offset p, double cw, double ch) {
+    final s = _fit(it, cw, ch);
+    final mx = math.max(0.0, (s.width * it.zoom - cw) / 2) / cw;
+    final my = math.max(0.0, (s.height * it.zoom - ch) / 2) / ch;
+    return Offset(p.dx.clamp(-mx, mx).toDouble(), p.dy.clamp(-my, my).toDouble());
+  }
+
+  _EdOverlay? _hitOverlay(_EdItem it, Offset p, double cw, double ch) {
+    for (final o in it.overlays.reversed) {
+      final c = Offset(o.pos.dx * cw, o.pos.dy * ch);
+      final lines = o.text.split('\n');
+      final longest = lines.fold<int>(1, (a, b) => math.max(a, b.length));
+      final w = (o.emoji ? o.fontSize * 1.3 : longest * o.fontSize * 0.6 + 16) * o.scale;
+      final h = o.fontSize * 1.5 * lines.length * o.scale;
+      if ((p.dx - c.dx).abs() < w / 2 + 12 && (p.dy - c.dy).abs() < h / 2 + 12) return o;
+    }
+    return null;
+  }
+
+  // ───────── gestures ─────────
+  void _onScaleStart(ScaleStartDetails d, _EdItem it, double cw, double ch) {
+    final p = d.localFocalPoint;
+    if (_tool == 'draw') {
+      final s = _EdStroke(_erase ? Colors.black : _drawColor, _drawW, _erase, _brush)..pts.add(Offset(_c01(p.dx / cw), _c01(p.dy / ch)));
+      setState(() => _live = s);
+      return;
+    }
+    if (_tool == 'crop') {
+      _focalStart = p;
+      _panStart = it.pan;
+      _zoomStart = it.zoom;
+      return;
+    }
+    final o = _hitOverlay(it, p, cw, ch);
+    if (o != null) {
+      it.overlays.remove(o);
+      it.overlays.add(o);
+      _drag = o;
+      _dragOff = Offset(o.pos.dx * cw, o.pos.dy * ch) - p;
+      _baseScale = o.scale;
+      _baseRot = o.rot;
+      setState(() {});
+    }
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails d, _EdItem it, double cw, double ch) {
+    final p = d.localFocalPoint;
+    if (_tool == 'draw') {
+      final s = _live;
+      if (s == null) return;
+      setState(() => s.pts.add(Offset(_c01(p.dx / cw), _c01(p.dy / ch))));
+      return;
+    }
+    if (_tool == 'crop') {
+      setState(() {
+        it.zoom = (_zoomStart * d.scale).clamp(1.0, 6.0).toDouble();
+        final dx = (p.dx - _focalStart.dx) / cw;
+        final dy = (p.dy - _focalStart.dy) / ch;
+        it.pan = _clampPan(it, Offset(_panStart.dx + dx, _panStart.dy + dy), cw, ch);
+      });
+      return;
+    }
+    final o = _drag;
+    if (o == null) return;
+    setState(() {
+      o.pos = Offset((p.dx + _dragOff.dx) / cw, (p.dy + _dragOff.dy) / ch);
+      o.scale = (_baseScale * d.scale).clamp(0.3, 6.0).toDouble();
+      o.rot = _baseRot + d.rotation;
+      _overTrash = p.dy > ch - 56;
+    });
+  }
+
+  void _onScaleEnd(_EdItem it) {
+    if (_live != null) {
+      it.strokes.add(_live!);
+      setState(() => _live = null);
+      return;
+    }
+    final o = _drag;
+    if (o != null) {
+      setState(() {
+        if (_overTrash) it.overlays.remove(o);
+        _drag = null;
+        _overTrash = false;
+      });
+    }
+  }
+
+  void _onTapCanvas(Offset p, _EdItem it, double cw, double ch) {
+    if (_tool == 'draw' || _tool == 'crop') return;
+    final o = _hitOverlay(it, p, cw, ch);
+    if (o != null && !o.emoji) _editText(existing: o);
+  }
+
+  // ───────── text / emoji ─────────
+  Future<void> _editText({_EdOverlay? existing}) async {
+    final ctrl = TextEditingController(text: existing?.text ?? '');
+    var color = existing?.color ?? Colors.white;
+    var bg = existing?.bg ?? false;
+    var outline = existing?.outline ?? false;
+    var size = existing?.fontSize ?? _textSize;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1E),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                maxLines: 4,
+                minLines: 1,
+                style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w700),
+                decoration: const InputDecoration(border: InputBorder.none, hintText: 'Enter text', hintStyle: TextStyle(color: Colors.white38)),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 34,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final c in _kEdColors)
+                      GestureDetector(
+                        onTap: () => setD(() => color = c),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: color == c ? _kAccent : Colors.white24, width: color == c ? 3 : 1),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Row(children: [
+                const Text('Background', style: TextStyle(color: Colors.white70)),
+                const Spacer(),
+                Switch(value: bg, onChanged: (v) => setD(() => bg = v)),
+              ]),
+              Row(children: [
+                const Text('Outline', style: TextStyle(color: Colors.white70)),
+                const Spacer(),
+                Switch(value: outline, onChanged: (v) => setD(() => outline = v)),
+              ]),
+              Row(children: [
+                const Icon(Icons.text_fields, size: 16, color: Colors.white54),
+                Expanded(child: Slider(value: size, min: 18, max: 72, onChanged: (v) => setD(() => size = v))),
+              ]),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Done')),
+          ],
+        ),
+      ),
+    );
+    final t = ctrl.text.trim();
+    if (ok != true || t.isEmpty || !mounted) return;
+    setState(() {
+      if (existing != null) {
+        existing.text = t;
+        existing.color = color;
+        existing.bg = bg;
+        existing.outline = outline;
+        existing.fontSize = size;
+      } else {
+        _textSize = size;
+        _it.overlays.add(_EdOverlay(text: t, color: color, bg: bg, outline: outline, fontSize: size));
+      }
+    });
+  }
+
+  void _addEmoji() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF17212B),
+      builder: (ctx) => SizedBox(
+        height: 330,
+        child: EmojiPicker(
+          onEmojiSelected: (cat, emoji) {
+            Navigator.pop(ctx);
+            setState(() => _it.overlays.add(_EdOverlay(text: emoji.emoji, color: Colors.white, fontSize: 64, emoji: true)));
+          },
+          config: Config(height: 330, emojiViewConfig: EmojiViewConfig(columns: 8, emojiSizeMax: 28, backgroundColor: const Color(0xFF17212B))),
+        ),
+      ),
+    );
+  }
+
+  // ───────── render + finish ─────────
+  Future<_EditedMedia?> _render(_EdItem it) async {
+    final ctx = _boundaryKey.currentContext;
+    if (ctx == null) return null;
+    final boundary = ctx.findRenderObject() as RenderRepaintBoundary;
+    final maxSide = _isSticker ? 512.0 : (widget.mode == 'avatar' ? 800.0 : 1600.0);
+    final pr = math.max(0.5, maxSide / math.max(_canvas.width, _canvas.height));
+    final image = await boundary.toImage(pixelRatio: pr);
+    final bd = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (bd == null) return null;
+    final dir = await getTemporaryDirectory();
+    final f = File('${dir.path}/edit_${DateTime.now().microsecondsSinceEpoch}.png');
+    await f.writeAsBytes(bd.buffer.asUint8List());
+    return _EditedMedia(file: f, isVideo: false, caption: it.caption, width: image.width, height: image.height, album: _album);
+  }
+
+  Future<void> _finish() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    _it.caption = _caption.text.trim();
+    setState(() {
+      _busy = true;
+      _tool = '';
+    });
+    final out = <_EditedMedia>[];
+    try {
+      for (var i = 0; i < _items.length; i++) {
+        final it = _items[i];
+        final f = it.file;
+        if (f == null || it.failed) continue;
+        it.vc?.pause();
+        if (it.isVideo) {
+          final trimmed = it.trimStart > 0.05 || (it.duration > 0 && it.trimEnd < it.duration - 0.05);
+          out.add(_EditedMedia(
+            file: f,
+            isVideo: true,
+            caption: it.caption,
+            width: it.srcW,
+            height: it.srcH,
+            trimStart: trimmed ? it.trimStart : 0,
+            trimEnd: trimmed ? it.trimEnd : 0,
+            duration: it.duration,
+            mute: it.mute,
+            turns: it.turns,
+            look: it.look,
+            album: _album,
+          ));
+          continue;
+        }
+        if (_isMedia && !it.edited) {
+          out.add(_EditedMedia(file: f, isVideo: false, caption: it.caption, width: it.srcW, height: it.srcH, album: _album));
+          continue;
+        }
+        if (i != _cur) {
+          setState(() => _cur = i);
+          await WidgetsBinding.instance.endOfFrame;
+          await Future.delayed(const Duration(milliseconds: 80));
+        }
+        final r = await _render(it);
+        if (r != null) out.add(r);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+    }
+    if (mounted) Navigator.pop(context, out);
+  }
+
+  // ───────── build ─────────
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                _topBar(),
+                Expanded(child: _items.isEmpty ? const SizedBox.shrink() : _stage()),
+                if (_items.isNotEmpty) _bottomPanel(),
+              ],
+            ),
+            if (_busy)
+              Positioned.fill(
+                child: Container(
+                  color: Colors.black54,
+                  alignment: Alignment.center,
+                  child: const CircularProgressIndicator(color: Colors.white),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _topBar() {
+    final inTool = _tool.isNotEmpty;
+    return SizedBox(
+      height: 52,
+      child: Row(
+        children: [
+          IconButton(
+            icon: Icon(inTool ? Icons.check : Icons.close, color: Colors.white),
+            onPressed: () {
+              if (inTool) {
+                setState(() => _tool = '');
+              } else {
+                Navigator.pop(context);
+              }
+            },
+          ),
+          Expanded(
+            child: Text(
+              _isSticker ? 'New sticker' : (widget.mode == 'avatar' ? 'Group photo' : (_items.length > 1 ? '${_cur + 1} of ${_items.length}' : 'Edit')),
+              style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Reset edits',
+            icon: const Icon(Icons.restart_alt, color: Colors.white),
+            onPressed: () => setState(() {
+              final it = _it;
+              it.aspect = 0;
+              it.turns = 0;
+              it.flipX = false;
+              it.flipY = false;
+              it.zoom = 1;
+              it.pan = Offset.zero;
+              it.filter = 0;
+              it.bright = 0;
+              it.contrast = 0;
+              it.sat = 0;
+              it.warm = 0;
+              it.fade = 0;
+              it.vignette = 0;
+              it.look = 0;
+              it.strokes.clear();
+              it.overlays.clear();
+            }),
+          ),
+          if (_items.length > 1)
+            IconButton(
+              icon: const Icon(Icons.delete_outline, color: Colors.white),
+              onPressed: () {
+                setState(() {
+                  _items[_cur].vc?.dispose();
+                  _items.removeAt(_cur);
+                  if (_cur >= _items.length) _cur = _items.length - 1;
+                  _caption.text = _it.caption;
+                });
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stage() {
+    final it = _it;
+    if (it.failed) return const Center(child: Text('Could not open this file', style: TextStyle(color: Colors.white70)));
+    if (it.isVideo) return _videoStage(it);
+    if (it.img == null) return const Center(child: CircularProgressIndicator(color: Colors.white));
+    return LayoutBuilder(builder: (ctx, bc) {
+      final a = (!_isMedia) ? 1.0 : (it.aspect > 0 ? it.aspect : it.imgAspect);
+      final aw = bc.maxWidth - 16;
+      final ah = bc.maxHeight - 12;
+      double cw, ch;
+      if (a > aw / ah) {
+        cw = aw;
+        ch = aw / a;
+      } else {
+        ch = ah;
+        cw = ah * a;
+      }
+      _canvas = Size(cw, ch);
+      return Center(
+        child: SizedBox(
+          width: cw,
+          height: ch,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(child: _canvasWidget(it, cw, ch)),
+              if (_drag != null)
+                Positioned(
+                  bottom: 8,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      width: _overTrash ? 58 : 46,
+                      height: _overTrash ? 58 : 46,
+                      decoration: BoxDecoration(color: _overTrash ? Colors.red : Colors.black54, shape: BoxShape.circle),
+                      child: const Icon(Icons.delete, color: Colors.white),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _canvasWidget(_EdItem it, double cw, double ch) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onScaleStart: (d) => _onScaleStart(d, it, cw, ch),
+      onScaleUpdate: (d) => _onScaleUpdate(d, it, cw, ch),
+      onScaleEnd: (_) => _onScaleEnd(it),
+      onTapUp: (d) => _onTapCanvas(d.localPosition, it, cw, ch),
+      child: RepaintBoundary(
+        key: _boundaryKey,
+        child: ClipRect(
+          child: Stack(
+            children: [
+              if (_isMedia) const Positioned.fill(child: ColoredBox(color: Colors.black)),
+              Positioned.fill(child: _imageLayer(it, cw, ch)),
+              if (it.vignette > 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          radius: 0.95,
+                          colors: [Colors.transparent, Colors.black.withOpacity(0.8 * it.vignette)],
+                          stops: const [0.5, 1.0],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned.fill(child: CustomPaint(painter: _StrokePainter(it.strokes, _live))),
+              for (final o in it.overlays) _overlayWidget(o, cw, ch),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _imageLayer(_EdItem it, double cw, double ch) {
+    final img = it.img!;
+    final s = _fit(it, cw, ch);
+    Widget raw = RawImage(image: img, fit: BoxFit.fill, filterQuality: FilterQuality.medium);
+    raw = RotatedBox(quarterTurns: it.turns, child: raw);
+    raw = Transform(
+      alignment: Alignment.center,
+      transform: Matrix4.diagonal3Values(it.flipX ? -it.zoom : it.zoom, it.flipY ? -it.zoom : it.zoom, 1),
+      child: raw,
+    );
+    final cm = _itemCm(it);
+    final hasCm = it.filter != 0 || it.bright != 0 || it.contrast != 0 || it.sat != 0 || it.warm != 0 || it.fade != 0;
+    if (hasCm) raw = ColorFiltered(colorFilter: ColorFilter.matrix(cm), child: raw);
+    return Stack(
+      children: [
+        Positioned(
+          left: (cw - s.width) / 2 + it.pan.dx * cw,
+          top: (ch - s.height) / 2 + it.pan.dy * ch,
+          width: s.width,
+          height: s.height,
+          child: raw,
+        ),
+      ],
+    );
+  }
+
+  Widget _overlayWidget(_EdOverlay o, double cw, double ch) {
+    final lum = o.color.computeLuminance();
+    final child = o.emoji
+        ? Text(o.text, style: TextStyle(fontSize: o.fontSize))
+        : Container(
+            padding: o.bg ? const EdgeInsets.symmetric(horizontal: 10, vertical: 4) : EdgeInsets.zero,
+            decoration: o.bg ? BoxDecoration(color: o.color, borderRadius: BorderRadius.circular(8)) : null,
+            child: o.outline && !o.bg
+                ? Stack(children: [
+                    Text(
+                      o.text,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: o.fontSize,
+                        fontWeight: FontWeight.w800,
+                        foreground: Paint()
+                          ..style = PaintingStyle.stroke
+                          ..strokeWidth = 5
+                          ..strokeJoin = StrokeJoin.round
+                          ..color = lum > 0.5 ? Colors.black : Colors.white,
+                      ),
+                    ),
+                    Text(o.text, textAlign: TextAlign.center, style: TextStyle(color: o.color, fontSize: o.fontSize, fontWeight: FontWeight.w800)),
+                  ])
+                : Text(
+              o.text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: o.bg ? (lum > 0.5 ? Colors.black : Colors.white) : o.color,
+                fontSize: o.fontSize,
+                fontWeight: FontWeight.w700,
+                shadows: o.bg ? null : const [Shadow(blurRadius: 4, color: Colors.black54)],
+              ),
+            ),
+          );
+    return Positioned(
+      left: o.pos.dx * cw - 600,
+      top: o.pos.dy * ch - 300,
+      width: 1200,
+      height: 600,
+      child: IgnorePointer(
+        child: Center(
+          child: Transform.rotate(angle: o.rot, child: Transform.scale(scale: o.scale, child: child)),
+        ),
+      ),
+    );
+  }
+
+  Widget _videoStage(_EdItem it) {
+    final c = it.vc;
+    if (c == null || !c.value.isInitialized) return const Center(child: CircularProgressIndicator(color: Colors.white));
+    return GestureDetector(
+      onTap: () => setState(() => c.value.isPlaying ? c.pause() : c.play()),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: it.turns.isOdd ? 1 / (c.value.aspectRatio == 0 ? 1 : c.value.aspectRatio) : (c.value.aspectRatio == 0 ? 1 : c.value.aspectRatio),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              RotatedBox(
+                quarterTurns: it.turns,
+                child: it.look == 0
+                    ? VideoPlayer(c)
+                    : ColorFiltered(colorFilter: ColorFilter.matrix(_filterCm(const [0, 1, 4, 5][it.look])), child: VideoPlayer(c)),
+              ),
+              if (!c.value.isPlaying)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                  child: const Icon(Icons.play_arrow, color: Colors.white, size: 36),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ───────── bottom panels ─────────
+  Widget _bottomPanel() {
+    final it = _it;
+    return Container(
+      color: const Color(0xFF111111),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_items.length > 1) _thumbStrip(),
+          if (!it.isVideo && _tool == 'crop') _cropPanel(it),
+          if (!it.isVideo && _tool == 'filter') _filterPanel(it),
+          if (!it.isVideo && _tool == 'adjust') _adjustPanel(it),
+          if (!it.isVideo && _tool == 'draw') _drawPanel(it),
+          if (it.isVideo) _videoPanel(it),
+          if (!it.isVideo && _tool.isEmpty) _toolRow(),
+          _footer(),
+        ],
+      ),
+    );
+  }
+
+  Widget _thumbStrip() {
+    return SizedBox(
+      height: 56,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        itemCount: _items.length,
+        itemBuilder: (_, i) {
+          final sel = i == _cur;
+          return GestureDetector(
+            onTap: () => _switchTo(i),
+            child: Container(
+              width: 48,
+              height: 48,
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(border: Border.all(color: sel ? _kAccent : Colors.transparent, width: 2), borderRadius: BorderRadius.circular(6)),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: _items[i].asset != null
+                    ? _AssetThumb(entity: _items[i].asset!, selectedIndex: -1, showCircle: false, onTap: () => _switchTo(i))
+                    : (_items[i].isVideo
+                        ? const ColoredBox(color: Colors.black54, child: Center(child: Icon(Icons.play_arrow, color: Colors.white)))
+                        : (_items[i].file != null ? Image.file(_items[i].file!, fit: BoxFit.cover, cacheWidth: 120) : const ColoredBox(color: Colors.black54))),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _toolBtn(IconData icon, String label, String tool, {VoidCallback? onTap}) {
+    final on = tool.isNotEmpty && _tool == tool;
+    return Expanded(
+      child: InkWell(
+        onTap: onTap ?? () => setState(() => _tool = on ? '' : tool),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: on ? _kAccent : Colors.white, size: 24),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(color: on ? _kAccent : Colors.white70, fontSize: 10.5)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _toolRow() {
+    return Row(
+      children: [
+        _toolBtn(Icons.crop_rotate, 'Crop', 'crop'),
+        _toolBtn(Icons.auto_awesome, 'Filters', 'filter'),
+        _toolBtn(Icons.tune, 'Adjust', 'adjust'),
+        _toolBtn(Icons.brush, 'Draw', 'draw'),
+        _toolBtn(Icons.title, 'Text', '', onTap: () => _editText()),
+        _toolBtn(Icons.emoji_emotions_outlined, 'Emoji', '', onTap: _addEmoji),
+      ],
+    );
+  }
+
+  Widget _chip(String label, bool on, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(color: on ? _kAccent : const Color(0xFF2A2A2C), borderRadius: BorderRadius.circular(18)),
+        child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _cropPanel(_EdItem it) {
+    const presets = <String, double>{
+      'Original': 0,
+      'Square': 1,
+      '3:4': 3 / 4,
+      '4:3': 4 / 3,
+      '9:16': 9 / 16,
+      '16:9': 16 / 9,
+      '2:3': 2 / 3,
+      '3:2': 3 / 2,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Pinch and drag the picture to crop', style: TextStyle(color: Colors.white54, fontSize: 12)),
+          const SizedBox(height: 6),
+          if (_isMedia)
+            SizedBox(
+              height: 36,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                children: [
+                  for (final e in presets.entries)
+                    _chip(e.key, (it.aspect - e.value).abs() < 0.001, () {
+                      setState(() {
+                        it.aspect = e.value;
+                        it.zoom = 1;
+                        it.pan = Offset.zero;
+                      });
+                    }),
+                ],
+              ),
+            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.rotate_left, color: Colors.white),
+                onPressed: () => setState(() {
+                  it.turns = (it.turns + 3) % 4;
+                  it.zoom = 1;
+                  it.pan = Offset.zero;
+                }),
+              ),
+              IconButton(
+                icon: const Icon(Icons.rotate_right, color: Colors.white),
+                onPressed: () => setState(() {
+                  it.turns = (it.turns + 1) % 4;
+                  it.zoom = 1;
+                  it.pan = Offset.zero;
+                }),
+              ),
+              IconButton(tooltip: 'Mirror', icon: const Icon(Icons.flip, color: Colors.white), onPressed: () => setState(() => it.flipX = !it.flipX)),
+              IconButton(
+                tooltip: 'Flip upside down',
+                icon: const RotatedBox(quarterTurns: 1, child: Icon(Icons.flip, color: Colors.white)),
+                onPressed: () => setState(() => it.flipY = !it.flipY),
+              ),
+              TextButton(
+                onPressed: () => setState(() {
+                  it.aspect = 0;
+                  it.turns = 0;
+                  it.flipX = false;
+                  it.flipY = false;
+                  it.zoom = 1;
+                  it.pan = Offset.zero;
+                }),
+                child: const Text('Reset'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterPanel(_EdItem it) {
+    return SizedBox(
+      height: 98,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.all(8),
+        itemCount: _kFilterNames.length,
+        itemBuilder: (_, i) {
+          final on = it.filter == i;
+          return GestureDetector(
+            onTap: () => setState(() => it.filter = i),
+            child: Container(
+              width: 66,
+              margin: const EdgeInsets.only(right: 8),
+              child: Column(
+                children: [
+                  Container(
+                    width: 62,
+                    height: 62,
+                    decoration: BoxDecoration(border: Border.all(color: on ? _kAccent : Colors.transparent, width: 2), borderRadius: BorderRadius.circular(8)),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: ColorFiltered(
+                        colorFilter: ColorFilter.matrix(_filterCm(i)),
+                        child: RawImage(image: it.img, fit: BoxFit.cover),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(_kFilterNames[i], style: TextStyle(color: on ? _kAccent : Colors.white70, fontSize: 11)),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _slider(String label, double v, ValueChanged<double> onChanged, {double min = -1}) {
+    return Row(
+      children: [
+        SizedBox(width: 88, child: Padding(padding: const EdgeInsets.only(left: 16), child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 13)))),
+        Expanded(child: Slider(value: v, min: min, max: 1, onChanged: onChanged)),
+        SizedBox(width: 40, child: Text('${(v * 100).round()}', style: const TextStyle(color: Colors.white54, fontSize: 12))),
+      ],
+    );
+  }
+
+  Widget _adjustPanel(_EdItem it) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _slider('Brightness', it.bright, (v) => setState(() => it.bright = v)),
+        _slider('Contrast', it.contrast, (v) => setState(() => it.contrast = v)),
+        _slider('Saturation', it.sat, (v) => setState(() => it.sat = v)),
+        _slider('Warmth', it.warm, (v) => setState(() => it.warm = v)),
+        _slider('Fade', it.fade, (v) => setState(() => it.fade = v), min: 0),
+        _slider('Vignette', it.vignette, (v) => setState(() => it.vignette = v), min: 0),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            TextButton.icon(
+              onPressed: () => setState(() {
+                it.bright = 0.06;
+                it.contrast = 0.14;
+                it.sat = 0.16;
+              }),
+              icon: const Icon(Icons.auto_fix_high, size: 18),
+              label: const Text('Auto enhance'),
+            ),
+            TextButton(
+              onPressed: () => setState(() {
+                it.bright = 0;
+                it.contrast = 0;
+                it.sat = 0;
+                it.warm = 0;
+                it.fade = 0;
+                it.vignette = 0;
+              }),
+              child: const Text('Reset'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _drawPanel(_EdItem it) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 38,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      for (final c in _kEdColors)
+                        GestureDetector(
+                          onTap: () => setState(() {
+                            _drawColor = c;
+                            _erase = false;
+                          }),
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            margin: const EdgeInsets.only(right: 10, top: 4),
+                            decoration: BoxDecoration(
+                              color: c,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: (!_erase && _drawColor == c) ? _kAccent : Colors.white24, width: (!_erase && _drawColor == c) ? 3 : 1),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.auto_fix_normal, color: _erase ? _kAccent : Colors.white),
+                  tooltip: 'Eraser',
+                  onPressed: () => setState(() => _erase = !_erase),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.undo, color: Colors.white),
+                  tooltip: 'Undo',
+                  onPressed: it.strokes.isEmpty ? null : () => setState(() => it.strokes.removeLast()),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              children: [
+                _chip('Pen', _brush == 0, () => setState(() => _brush = 0)),
+                _chip('Marker', _brush == 1, () => setState(() => _brush = 1)),
+                _chip('Neon', _brush == 2, () => setState(() => _brush = 2)),
+              ],
+            ),
+          ),
+          Row(
+            children: [
+              const Padding(padding: EdgeInsets.only(left: 16), child: Icon(Icons.circle, size: 8, color: Colors.white54)),
+              Expanded(child: Slider(value: _drawW, min: 2, max: 28, onChanged: (v) => setState(() => _drawW = v))),
+              const Padding(padding: EdgeInsets.only(right: 16), child: Icon(Icons.circle, size: 20, color: Colors.white54)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _videoPanel(_EdItem it) {
+    final c = it.vc;
+    if (c == null || it.duration <= 0) return const SizedBox(height: 8);
+    final maxLen = _isSticker ? 3.0 : it.duration;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text(_fmtDur(it.trimStart.round()), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              Expanded(
+                child: RangeSlider(
+                  values: RangeValues(it.trimStart.clamp(0.0, it.duration).toDouble(), it.trimEnd.clamp(0.0, it.duration).toDouble()),
+                  min: 0,
+                  max: it.duration,
+                  onChanged: (v) {
+                    var s = v.start;
+                    var e = v.end;
+                    if (e - s < 0.5) return;
+                    if (e - s > maxLen) {
+                      if (s != it.trimStart) {
+                        e = s + maxLen;
+                      } else {
+                        s = e - maxLen;
+                      }
+                    }
+                    setState(() {
+                      final startMoved = s != it.trimStart;
+                      it.trimStart = s;
+                      it.trimEnd = e;
+                      c.seekTo(Duration(milliseconds: ((startMoved ? s : e - 0.3) * 1000).round()));
+                    });
+                  },
+                ),
+              ),
+              Text(_fmtDur(it.trimEnd.round()), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              TextButton.icon(
+                onPressed: () => setState(() => c.value.isPlaying ? c.pause() : c.play()),
+                icon: Icon(c.value.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                label: Text(c.value.isPlaying ? 'Pause' : 'Play', style: const TextStyle(color: Colors.white)),
+              ),
+              if (!_isSticker)
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    it.mute = !it.mute;
+                    c.setVolume(it.mute ? 0 : 1);
+                  }),
+                  icon: Icon(it.mute ? Icons.volume_off : Icons.volume_up, color: it.mute ? _kAccent : Colors.white),
+                  label: Text(it.mute ? 'Muted' : 'Sound', style: TextStyle(color: it.mute ? _kAccent : Colors.white)),
+                ),
+            ],
+          ),
+          SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              children: [
+                _chip('Rotate', false, () => setState(() => it.turns = (it.turns + 1) % 4)),
+                for (var i = 0; i < _kVideoLooks.length; i++) _chip(_kVideoLooks[i], it.look == i, () => setState(() => it.look = i)),
+              ],
+            ),
+          ),
+          const Text('Drawing and text apply to photos only', style: TextStyle(color: Colors.white30, fontSize: 11)),
+          const SizedBox(height: 4),
+        ],
+      ),
+    );
+  }
+
+  Widget _footer() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_items.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(children: [
+              _chip('Group as one album', _album, () => setState(() => _album = true)),
+              _chip('Separate posts', !_album, () => setState(() => _album = false)),
+            ]),
+          ),
+        Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(color: const Color(0xFF2A2A2C), borderRadius: BorderRadius.circular(22)),
+              child: TextField(
+                controller: _caption,
+                maxLines: 4,
+                minLines: 1,
+                textCapitalization: TextCapitalization.sentences,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  hintText: 'Add a caption...',
+                  hintStyle: TextStyle(color: Colors.white38),
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: _finish,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const CircleAvatar(radius: 24, backgroundColor: _kAccent, child: Icon(Icons.send, color: Colors.white)),
+                if (_items.length > 1)
+                  Positioned(
+                    top: -4,
+                    right: -4,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+                      child: Text('${_items.length}', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      ]),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CHANNEL INFO MODAL (Telegram style). Members and admins get different content.
+// ═══════════════════════════════════════════════════════════════════════════
+const Map<String, String> _kAdminPerms = {
+  'post': 'Post messages',
+  'edit': 'Edit messages of others',
+  'delete': 'Delete messages of others',
+  'pin': 'Pin messages',
+  'change_info': 'Change channel info and wallpaper',
+  'manage_subs': 'Manage subscribers',
+  'add_admins': 'Add new admins',
+};
+
+const List<String> _kReactionChoices = ['👍', '❤️', '🔥', '🎉', '😂', '😮', '😢', '🙏', '👏', '💯', '🤔', '👎'];
+
+class _ChannelInfoSheet extends StatefulWidget {
+  final String channelId;
+  final String me;
+  final String fallbackName;
+  final String? fallbackAvatar;
+  final int pinnedCount;
+  final int scheduledCount;
+  final void Function(int tab) onOpenMedia;
+  final VoidCallback onSearch;
+  final VoidCallback onPinned;
+  final VoidCallback onScheduled;
+  final VoidCallback onPersonalWallpaper;
+  final VoidCallback onChannelWallpaper;
+  final VoidCallback onClearHistory;
+  final VoidCallback onLeave;
+
+  const _ChannelInfoSheet({
+    required this.channelId,
+    required this.me,
+    required this.fallbackName,
+    required this.fallbackAvatar,
+    required this.pinnedCount,
+    required this.scheduledCount,
+    required this.onOpenMedia,
+    required this.onSearch,
+    required this.onPinned,
+    required this.onScheduled,
+    required this.onPersonalWallpaper,
+    required this.onChannelWallpaper,
+    required this.onClearHistory,
+    required this.onLeave,
+  });
+
+  @override
+  State<_ChannelInfoSheet> createState() => _ChannelInfoSheetState();
+}
+
+class _ChannelInfoSheetState extends State<_ChannelInfoSheet> {
+  StreamSubscription? _sub;
+  Map<String, dynamic>? _ch;
+  bool _missing = false;
+  final Map<String, Map<String, dynamic>> _users = {};
+  final Set<String> _fetching = {};
+  final List<String> _stack = ['main'];
+  final _search = TextEditingController();
+  final _userCtrl = TextEditingController();
+  final _picker = ImagePicker();
+  bool _busy = false;
+
+  // admin permission editor
+  String? _editUid;
+  bool _editNew = false;
+  Map<String, bool> _editPerms = {};
+
+  DocumentReference<Map<String, dynamic>> get _ref => FirebaseFirestore.instance.collection('chats').doc(widget.channelId);
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = _ref.snapshots().listen((d) {
+      if (!mounted) return;
+      setState(() {
+        _missing = !d.exists && !d.metadata.isFromCache;
+        _ch = d.data() ?? _ch;
+      });
+      _prefetch();
+    }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _search.dispose();
+    _userCtrl.dispose();
+    super.dispose();
+  }
+
+  // ─── data helpers ───
+  Map<String, dynamic> get _data => _ch ?? <String, dynamic>{};
+  Map<String, dynamic> get _settings {
+    final s = _data['settings'];
+    return s is Map ? Map<String, dynamic>.from(s) : <String, dynamic>{};
+  }
+
+  List<String> _listOf(String key) {
+    final v = _data[key];
+    return v is List ? v.map((e) => e.toString()).toList() : <String>[];
+  }
+
+  Map<String, dynamic> get _pdata {
+    final p = _data['participants_data'];
+    return p is Map ? Map<String, dynamic>.from(p) : <String, dynamic>{};
+  }
+
+  String _roleOf(String uid) {
+    final p = _pdata[uid];
+    return (p is Map ? (p['role'] ?? 'subscriber') : 'subscriber').toString();
+  }
+
+  String get _myRole => _roleOf(widget.me);
+  bool get _isOwner => _myRole == 'owner';
+  bool get _isAdmin => _isOwner || _myRole == 'admin';
+  bool get _isMember => _listOf('participants').contains(widget.me);
+  bool get _isMuted => _listOf('muted_for').contains(widget.me);
+
+  bool _can(String perm) {
+    if (_isOwner) return true;
+    if (!_isAdmin) return false;
+    final p = _pdata[widget.me];
+    final perms = p is Map ? p['permissions'] : null;
+    if (perms is Map && perms[perm] is bool) return perms[perm] as bool;
+    return perm != 'add_admins';
+  }
+
+  String get _name {
+    final n = _data['name'] ?? _data['title'];
+    return (n is String && n.trim().isNotEmpty) ? n : widget.fallbackName;
+  }
+
+  String? get _avatar {
+    for (final v in [_data['avatar_url'], _data['photo_url'], widget.fallbackAvatar]) {
+      if (v is String && v.isNotEmpty) return v;
+    }
+    return null;
+  }
+
+  String get _about => (_data['description'] ?? _data['about'] ?? '').toString();
+  bool get _isPublic => _data['is_public'] == true;
+  String get _username => (_data['username'] ?? '').toString();
+  String get _link {
+    if (_isPublic && _username.isNotEmpty) return '$_kLinkBase$_username';
+    final code = (_data['invite_code'] ?? '').toString();
+    return code.isEmpty ? '$_kLinkBase${widget.channelId}' : '$_kLinkBase${widget.channelId}?invite=$code';
+  }
+
+  String _who(String? uid) {
+    if (uid == null) return 'Someone';
+    if (uid == widget.me) return 'You';
+    return (_users[uid]?[_kUserNameField] ?? 'User').toString();
+  }
+
+  String? _avatarOf(String? uid) {
+    final a = _users[uid]?[_kUserAvatarField];
+    return (a is String && a.isNotEmpty) ? a : null;
+  }
+
+  void _prefetch() {
+    final ids = <String>{..._listOf('banned_users')};
+    for (final e in _pdata.entries) {
+      final r = e.value is Map ? (e.value['role'] ?? '') : '';
+      if (r == 'owner' || r == 'admin') ids.add(e.key);
+    }
+    _fetch(ids);
+  }
+
+  Future<void> _fetch(Iterable<String> ids) async {
+    final need = ids.where((id) => !_users.containsKey(id) && !_fetching.contains(id)).toSet().toList();
+    if (need.isEmpty) return;
+    _fetching.addAll(need);
+    for (var i = 0; i < need.length; i += 10) {
+      final chunk = need.sublist(i, math.min(i + 10, need.length));
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('users')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .get()
+            .timeout(const Duration(seconds: 10));
+        for (final d in snap.docs) {
+          _users[d.id] = d.data();
+        }
+      } catch (_) {}
+      for (final c in chunk) {
+        _users.putIfAbsent(c, () => <String, dynamic>{});
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _snack(String s) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(s)));
+  }
+
+  Future<void> _run(Future<void> Function() job, {String? ok}) async {
+    try {
+      await job();
+      if (ok != null) _snack(ok);
+    } catch (e) {
+      _snack('Could not save: $e');
+    }
+  }
+
+  Future<void> _setting(String key, dynamic value, {String? logLabel}) => _run(() async {
+        await _ref.update({'settings.$key': value});
+        _writeAdminLog(widget.channelId, widget.me, 'setting', detail: logLabel ?? key);
+      });
+
+  void _push(String page) => setState(() {
+        _search.clear();
+        _stack.add(page);
+      });
+
+  void _back() {
+    if (_stack.length > 1) {
+      setState(() {
+        _search.clear();
+        _stack.removeLast();
+      });
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  // ─── look ───
+  bool get _dark => Theme.of(context).brightness == Brightness.dark;
+  Color get _bg => _dark ? const Color(0xFF17212B) : const Color(0xFFEFF1F4);
+  Color get _surface => _dark ? const Color(0xFF1F2C34) : Colors.white;
+  Color get _sub2 => Theme.of(context).colorScheme.onSurface.withOpacity(0.55);
+
+  Widget _card(List<Widget> children) {
+    final list = children.where((w) => w is! SizedBox || (w.height != 0)).toList();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: list),
+    );
+  }
+
+  Widget _section(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(22, 12, 16, 2),
+        child: Text(t, style: const TextStyle(color: _kAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
+      );
+
+  Widget _tile(
+    IconData icon,
+    String title, {
+    String? subtitle,
+    Widget? trailing,
+    VoidCallback? onTap,
+    bool danger = false,
+    Color? iconColor,
+  }) {
+    final c = danger ? Colors.red : (iconColor ?? _kAccent);
+    return ListTile(
+      dense: true,
+      leading: Icon(icon, color: c, size: 23),
+      title: Text(title, style: TextStyle(color: danger ? Colors.red : null, fontWeight: FontWeight.w500, fontSize: 15)),
+      subtitle: subtitle == null ? null : Text(subtitle, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: _sub2, fontSize: 12.5)),
+      trailing: trailing ?? (onTap != null && !danger ? Icon(Icons.chevron_right, color: _sub2, size: 20) : null),
+      onTap: onTap,
+    );
+  }
+
+  Widget _switchTile(IconData icon, String title, bool value, ValueChanged<bool> onChanged, {String? subtitle}) {
+    return SwitchListTile(
+      dense: true,
+      secondary: Icon(icon, color: _kAccent, size: 23),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15)),
+      subtitle: subtitle == null ? null : Text(subtitle, style: TextStyle(color: _sub2, fontSize: 12.5)),
+      value: value,
+      activeColor: _kAccent,
+      onChanged: onChanged,
+    );
+  }
+
+  Widget _ava(String? uid, {double r = 20}) {
+    final a = _avatarOf(uid);
+    final n = _who(uid);
+    return CircleAvatar(
+      radius: r,
+      backgroundColor: _colorForUid(uid).withOpacity(0.25),
+      backgroundImage: a != null ? CachedNetworkImageProvider(a) : null,
+      child: a == null ? Text(n.isNotEmpty ? n[0].toUpperCase() : '?', style: TextStyle(color: _colorForUid(uid), fontWeight: FontWeight.w700)) : null,
+    );
+  }
+
+  // ─── actions ───
+  Future<String?> _askText(String title, String initial, {int maxLines = 1, int maxLen = 255, String? hint}) async {
+    final ctrl = TextEditingController(text: initial);
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: maxLines,
+          minLines: 1,
+          maxLength: maxLen,
+          decoration: InputDecoration(hintText: hint),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return r;
+  }
+
+  Future<bool> _confirm(String title, String body, {String action = 'Confirm'}) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(action, style: const TextStyle(color: Colors.red))),
+        ],
+      ),
+    );
+    return r == true;
+  }
+
+  Future<void> _editName() async {
+    final v = await _askText('Channel name', _name, maxLen: 64);
+    if (v == null || v.isEmpty || v == _name) return;
+    await _run(() async {
+      await _ref.update({'name': v});
+      _writeAdminLog(widget.channelId, widget.me, 'info_name', detail: v);
+    }, ok: 'Name updated');
+  }
+
+  Future<void> _editAbout() async {
+    final v = await _askText('Description', _about, maxLines: 5, maxLen: 255, hint: 'What is this channel about?');
+    if (v == null || v == _about) return;
+    await _run(() async {
+      await _ref.update({'description': v});
+      _writeAdminLog(widget.channelId, widget.me, 'info_desc');
+    }, ok: 'Description updated');
+  }
+
+  Future<void> _changePhoto() async {
+    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+    if (x == null) return;
+    setState(() => _busy = true);
+    _snack('Uploading photo...');
+    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/channel_avatars');
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (url == null) {
+      _snack('Upload failed');
+      return;
+    }
+    await _run(() async {
+      await _ref.update({'avatar_url': url});
+      _writeAdminLog(widget.channelId, widget.me, 'info_photo');
+    }, ok: 'Photo updated');
+  }
+
+  Future<void> _toggleMute() => _run(() async {
+        await _ref.update({'muted_for': _isMuted ? FieldValue.arrayRemove([widget.me]) : FieldValue.arrayUnion([widget.me])});
+      });
+
+  Future<void> _join() async {
+    if (_listOf('banned_users').contains(widget.me)) {
+      _snack('You were removed from this channel by an admin');
+      return;
+    }
+    await _run(() async {
+      await _ref.update(<Object, Object?>{
+        'participants': FieldValue.arrayUnion([widget.me]),
+        FieldPath(['participants_data', widget.me, 'role']): 'subscriber',
+      });
+    });
+  }
+
+  void _copyLink() {
+    Clipboard.setData(ClipboardData(text: _link));
+    _snack('Link copied');
+  }
+
+  Future<void> _report() async {
+    const reasons = ['Spam', 'Violence', 'Pornography', 'Child abuse', 'Copyright', 'Other'];
+    final r = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _surface,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.all(14), child: Text('Report channel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+          for (final x in reasons) ListTile(dense: true, title: Text(x), onTap: () => Navigator.pop(ctx, x)),
+        ]),
+      ),
+    );
+    if (r == null) return;
+    await _run(() async {
+      await FirebaseFirestore.instance.collection('reports').add({
+        'type': 'channel',
+        'channel_id': widget.channelId,
+        'reporter_id': widget.me,
+        'reason': r,
+        'created_at': FieldValue.serverTimestamp(),
+      });
+    }, ok: 'Thanks, we will review this channel');
+  }
+
+  Future<void> _removeUser(String uid, {bool ban = false}) async {
+    final ok = await _confirm(ban ? 'Remove and ban?' : 'Remove from channel?', '${_who(uid)} ${ban ? 'will not be able to join again.' : 'will be removed from the subscribers.'}', action: ban ? 'Ban' : 'Remove');
+    if (!ok) return;
+    await _run(() async {
+      await _ref.update(<Object, Object?>{
+        'participants': FieldValue.arrayRemove([uid]),
+        FieldPath(['participants_data', uid]): FieldValue.delete(),
+        if (ban) 'banned_users': FieldValue.arrayUnion([uid]),
+      });
+      _writeAdminLog(widget.channelId, widget.me, ban ? 'ban_user' : 'remove_user', target: uid);
+    }, ok: ban ? 'User banned' : 'User removed');
+  }
+
+  Future<void> _unban(String uid) => _run(() async {
+        await _ref.update({'banned_users': FieldValue.arrayRemove([uid])});
+        _writeAdminLog(widget.channelId, widget.me, 'unban_user', target: uid);
+      }, ok: 'User can join again');
+
+  void _beginEditAdmin(String uid, {required bool isNew}) {
+    final p = _pdata[uid];
+    final perms = p is Map && p['permissions'] is Map ? Map<String, dynamic>.from(p['permissions']) : <String, dynamic>{};
+    setState(() {
+      _editUid = uid;
+      _editNew = isNew;
+      _editPerms = {
+        for (final k in _kAdminPerms.keys) k: perms[k] is bool ? perms[k] as bool : (k != 'add_admins'),
+      };
+      _search.clear();
+      _stack.add('perms');
+    });
+  }
+
+  Future<void> _saveAdmin() async {
+    final uid = _editUid;
+    if (uid == null) return;
+    await _run(() async {
+      await _ref.update(<Object, Object?>{
+        FieldPath(['participants_data', uid, 'role']): 'admin',
+        FieldPath(['participants_data', uid, 'permissions']): _editPerms,
+      });
+      _writeAdminLog(widget.channelId, widget.me, _editNew ? 'promote' : 'admin_perms', target: uid);
+    }, ok: _editNew ? 'Admin added' : 'Permissions saved');
+    if (mounted) {
+      setState(() {
+        _stack.removeWhere((p) => p == 'perms' || p == 'pick_admin');
+        if (_stack.isEmpty) _stack.add('main');
+      });
+    }
+  }
+
+  Future<void> _dismissAdmin() async {
+    final uid = _editUid;
+    if (uid == null) return;
+    final ok = await _confirm('Dismiss admin?', '${_who(uid)} will become a regular subscriber.', action: 'Dismiss');
+    if (!ok) return;
+    await _run(() async {
+      await _ref.update(<Object, Object?>{
+        FieldPath(['participants_data', uid, 'role']): 'subscriber',
+        FieldPath(['participants_data', uid, 'permissions']): FieldValue.delete(),
+      });
+      _writeAdminLog(widget.channelId, widget.me, 'dismiss', target: uid);
+    }, ok: 'Admin dismissed');
+    if (mounted) setState(() => _stack.removeLast());
+  }
+
+  Future<void> _transferTo(String uid) async {
+    final ok = await _confirm('Transfer ownership?', '${_who(uid)} becomes the owner. You stay an admin. This cannot be undone by you.', action: 'Transfer');
+    if (!ok) return;
+    await _run(() async {
+      await _ref.update(<Object, Object?>{
+        FieldPath(['participants_data', uid, 'role']): 'owner',
+        FieldPath(['participants_data', widget.me, 'role']): 'admin',
+        FieldPath(['participants_data', widget.me, 'permissions']): {for (final k in _kAdminPerms.keys) k: true},
+      });
+      _writeAdminLog(widget.channelId, widget.me, 'transfer', target: uid);
+    }, ok: 'Ownership transferred');
+    if (mounted) setState(() => _stack.removeLast());
+  }
+
+  Future<void> _deleteChannel() async {
+    final ok = await _confirm('Delete channel?', 'This permanently deletes "$_name" for all ${_listOf('participants').length} subscribers.', action: 'Delete');
+    if (!ok) return;
+    try {
+      await _ref.delete();
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      _snack('Could not delete: $e');
+    }
+  }
+
+  Future<void> _saveType({required bool public}) async {
+    if (public) {
+      final u = _userCtrl.text.trim().replaceAll('@', '');
+      if (!RegExp(r'^[a-zA-Z0-9_]{5,32}$').hasMatch(u)) {
+        _snack('Use 5-32 letters, numbers or underscores');
+        return;
+      }
+      await _run(() async {
+        final taken = await FirebaseFirestore.instance.collection('chats').where('username', isEqualTo: u).limit(1).get();
+        if (taken.docs.isNotEmpty && taken.docs.first.id != widget.channelId) {
+          _snack('This link is already taken');
+          return;
+        }
+        await _ref.update({'is_public': true, 'username': u});
+        _writeAdminLog(widget.channelId, widget.me, 'type_public', detail: u);
+        _snack('Channel is now public');
+      });
+    } else {
+      await _run(() async {
+        await _ref.update({'is_public': false, 'username': FieldValue.delete(), if ((_data['invite_code'] ?? '').toString().isEmpty) 'invite_code': const Uuid().v4().substring(0, 8)});
+        _writeAdminLog(widget.channelId, widget.me, 'type_private');
+      }, ok: 'Channel is now private');
+    }
+  }
+
+  Future<void> _revokeInvite() async {
+    final ok = await _confirm('Revoke link?', 'The current invite link stops working and a new one is created.', action: 'Revoke');
+    if (!ok) return;
+    await _run(() async {
+      await _ref.update({'invite_code': const Uuid().v4().substring(0, 8)});
+      _writeAdminLog(widget.channelId, widget.me, 'invite_revoked');
+    }, ok: 'New link created');
+  }
+
+  void _closeThen(VoidCallback cb) {
+    Navigator.pop(context);
+    cb();
+  }
+
+  // ═════════════════════════ pages ═════════════════════════
+  Widget _header() {
+    final avatar = _avatar;
+    final n = _listOf('participants').length;
+    final verified = _data['is_verified'] == true;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Column(children: [
+        Stack(children: [
+          CircleAvatar(
+            radius: 48,
+            backgroundColor: _kAccent.withOpacity(0.15),
+            backgroundImage: avatar != null ? CachedNetworkImageProvider(avatar) : null,
+            child: avatar == null ? const Icon(Icons.campaign, size: 44, color: _kAccent) : null,
+          ),
+          if (_can('change_info'))
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: GestureDetector(
+                onTap: _busy ? null : _changePhoto,
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(color: _kAccent, shape: BoxShape.circle, border: Border.all(color: _bg, width: 2)),
+                  child: _busy
+                      ? const Padding(padding: EdgeInsets.all(7), child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.camera_alt, size: 16, color: Colors.white),
+                ),
+              ),
+            ),
+        ]),
+        const SizedBox(height: 10),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(child: Text(_name, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+          if (verified) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Icons.verified, color: _kAccent, size: 19)),
+        ]),
+        const SizedBox(height: 2),
+        Text('channel · $n subscriber${n == 1 ? '' : 's'}', style: TextStyle(color: _sub2, fontSize: 13.5)),
+        if (_isAdmin)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(color: _kAccent.withOpacity(0.14), borderRadius: BorderRadius.circular(12)),
+              child: Text(_isOwner ? 'You are the owner' : 'You are an admin', style: const TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _actBtn(IconData icon, String label, VoidCallback? onTap, {Color? color}) {
+    final c = color ?? _kAccent;
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Material(
+          color: _surface,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, color: c, size: 24),
+                const SizedBox(height: 4),
+                Text(label, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actions() {
+    final member = _isMember;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      child: Row(children: [
+        if (!member)
+          _actBtn(Icons.add, 'Join', _join)
+        else
+          _actBtn(_isMuted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined, _isMuted ? 'Unmute' : 'Mute', _toggleMute),
+        _actBtn(Icons.search, 'Search', () => _closeThen(widget.onSearch)),
+        _actBtn(Icons.ios_share, 'Share', _copyLink),
+        if (_isAdmin && _can('change_info'))
+          _actBtn(Icons.edit_outlined, 'Edit', _editName)
+        else if (member && !_isOwner)
+          _actBtn(Icons.exit_to_app, 'Leave', () => _closeThen(widget.onLeave), color: Colors.red),
+      ]),
+    );
+  }
+
+  List<Widget> _aboutCard({required bool editable}) {
+    final created = _data['created_at'];
+    return [
+      _card([
+        if (_about.isNotEmpty || editable)
+          _tile(Icons.info_outline, _about.isEmpty ? 'Add a description' : _about, subtitle: 'About', onTap: editable ? _editAbout : null, trailing: editable ? Icon(Icons.edit_outlined, color: _sub2, size: 18) : const SizedBox.shrink()),
+        _tile(Icons.link, _link, subtitle: 'Link · tap to copy', onTap: _copyLink, trailing: const SizedBox.shrink()),
+        if (created is Timestamp)
+          _tile(Icons.calendar_today_outlined, DateFormat('MMMM d, y').format(created.toDate()), subtitle: 'Created', trailing: const SizedBox.shrink()),
+      ]),
+    ];
+  }
+
+  Widget _contentCard() {
+    return _card([
+      _tile(Icons.photo_library_outlined, 'Media', onTap: () => _closeThen(() => widget.onOpenMedia(1))),
+      _tile(Icons.link, 'Links', onTap: () => _closeThen(() => widget.onOpenMedia(2))),
+      _tile(Icons.insert_drive_file_outlined, 'Files', onTap: () => _closeThen(() => widget.onOpenMedia(3))),
+      if (widget.pinnedCount > 0) _tile(Icons.push_pin_outlined, 'Pinned posts', subtitle: '${widget.pinnedCount}', onTap: () => _closeThen(widget.onPinned)),
+      if (_isAdmin && widget.scheduledCount > 0) _tile(Icons.schedule, 'Scheduled posts', subtitle: '${widget.scheduledCount}', onTap: () => _closeThen(widget.onScheduled)),
+    ]);
+  }
+
+  // ─── MEMBER ───
+  List<Widget> _memberMain() {
+    final chWall = (_data['wallpaper_url'] ?? '').toString().isNotEmpty;
+    return [
+      _header(),
+      _actions(),
+      ..._aboutCard(editable: false),
+      _contentCard(),
+      _card([
+        if (_isMember) _switchTile(Icons.notifications_outlined, 'Notifications', !_isMuted, (_) => _toggleMute()),
+        if (!chWall)
+          _tile(Icons.wallpaper, 'Wallpaper', subtitle: 'Only for you', onTap: () => _closeThen(widget.onPersonalWallpaper))
+        else
+          _tile(Icons.wallpaper, 'Wallpaper', subtitle: 'Set by the channel admins', trailing: const SizedBox.shrink()),
+        _tile(Icons.cleaning_services_outlined, 'Clear history', onTap: () => _closeThen(widget.onClearHistory)),
+      ]),
+      _card([
+        _tile(Icons.flag_outlined, 'Report channel', danger: true, onTap: _report),
+        if (_isMember && !_isOwner) _tile(Icons.exit_to_app, 'Leave channel', danger: true, onTap: () => _closeThen(widget.onLeave)),
+      ]),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  // ─── ADMIN ───
+  List<Widget> _adminMain() {
+    final s = _settings;
+    final admins = _pdata.entries.where((e) => e.value is Map && (e.value['role'] == 'owner' || e.value['role'] == 'admin')).length;
+    final subs = _listOf('participants').length;
+    return [
+      _header(),
+      _actions(),
+      ..._aboutCard(editable: _can('change_info')),
+      if (_can('change_info')) ...[
+        _section('Channel'),
+        _card([
+          _tile(_isPublic ? Icons.public : Icons.lock_outline, 'Channel type', subtitle: _isPublic ? 'Public · @$_username' : 'Private', onTap: () {
+            _userCtrl.text = _username;
+            _push('type');
+          }),
+          _tile(Icons.wallpaper, 'Wallpaper for everyone', subtitle: (_data['wallpaper_url'] ?? '').toString().isEmpty ? 'Not set' : 'Visible to all subscribers', onTap: () => _closeThen(widget.onChannelWallpaper)),
+          _tile(Icons.add_reaction_outlined, 'Reactions', subtitle: s['reactions_enabled'] == false ? 'Off' : ((s['allowed_reactions'] is List && (s['allowed_reactions'] as List).isNotEmpty) ? '${(s['allowed_reactions'] as List).length} allowed' : 'All'), onTap: () => _push('reactions')),
+          _switchTile(Icons.chat_bubble_outline, 'Comments', s['comments_enabled'] != false, (v) => _setting('comments_enabled', v, logLabel: 'Comments ${v ? 'on' : 'off'}'), subtitle: 'Subscribers can discuss posts'),
+          _switchTile(Icons.draw_outlined, 'Sign messages', s['signatures_enabled'] == true, (v) => _setting('signatures_enabled', v, logLabel: 'Sign messages ${v ? 'on' : 'off'}'), subtitle: 'Show the admin name on posts'),
+          _switchTile(Icons.shield_outlined, 'Restrict saving content', s['protected_content'] == true, (v) => _setting('protected_content', v, logLabel: 'Restrict saving ${v ? 'on' : 'off'}'), subtitle: 'Subscribers cannot copy, save or forward'),
+          _switchTile(Icons.notifications_off_outlined, 'Silent posts by default', s['silent_default'] == true, (v) => _setting('silent_default', v, logLabel: 'Silent posts ${v ? 'on' : 'off'}'), subtitle: 'New posts do not send a notification'),
+        ]),
+      ],
+      _section('Manage channel'),
+      _card([
+        _tile(Icons.admin_panel_settings_outlined, 'Administrators', subtitle: '$admins', onTap: () => _push('admins')),
+        if (_can('manage_subs')) ...[
+          _tile(Icons.people_outline, 'Subscribers', subtitle: '$subs', onTap: () {
+            _fetch(_listOf('participants').take(300));
+            _push('subs');
+          }),
+          _tile(Icons.person_off_outlined, 'Removed users', subtitle: '${_listOf('banned_users').length}', onTap: () => _push('banned')),
+        ],
+        _tile(Icons.history, 'Recent actions', onTap: () => _push('log')),
+        if (subs >= 500) _tile(Icons.bar_chart, 'Statistics', onTap: () => _closeThen(() => Navigator.pushNamed(context, '/channel_stats', arguments: {'channelId': widget.channelId}))),
+      ]),
+      _section('Content'),
+      _contentCard(),
+      _card([
+        if (_isMember) _switchTile(Icons.notifications_outlined, 'Notifications', !_isMuted, (_) => _toggleMute()),
+        _tile(Icons.cleaning_services_outlined, 'Clear history', onTap: () => _closeThen(widget.onClearHistory)),
+      ]),
+      _card([
+        if (_isOwner) _tile(Icons.swap_horiz, 'Transfer ownership', onTap: () => _push('transfer')),
+        if (_isOwner) _tile(Icons.delete_forever_outlined, 'Delete channel', danger: true, onTap: _deleteChannel),
+        if (!_isOwner && _isMember) _tile(Icons.exit_to_app, 'Leave channel', danger: true, onTap: () => _closeThen(widget.onLeave)),
+      ]),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  // ─── sub pages ───
+  Widget _roleBadge(String r) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(color: (r == 'owner' ? Colors.orange : _kAccent).withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
+        child: Text(r == 'owner' ? 'Owner' : 'Admin', style: TextStyle(color: r == 'owner' ? Colors.orange : _kAccent, fontSize: 11, fontWeight: FontWeight.w700)),
+      );
+
+  List<Widget> _adminsPage() {
+    final entries = _pdata.entries.where((e) => e.value is Map && (e.value['role'] == 'owner' || e.value['role'] == 'admin')).toList()
+      ..sort((a, b) => (a.value['role'] == 'owner' ? 0 : 1).compareTo(b.value['role'] == 'owner' ? 0 : 1));
+    return [
+      if (_can('add_admins')) _card([_tile(Icons.person_add_alt_1_outlined, 'Add administrator', onTap: () {
+        _fetch(_listOf('participants').take(300));
+        _push('pick_admin');
+      })]),
+      _card([
+        for (final e in entries)
+          ListTile(
+            leading: _ava(e.key),
+            title: Text(_who(e.key), style: const TextStyle(fontWeight: FontWeight.w600)),
+            trailing: _roleBadge((e.value['role'] ?? 'admin').toString()),
+            onTap: (_can('add_admins') && e.value['role'] != 'owner' && e.key != widget.me) ? () => _beginEditAdmin(e.key, isNew: false) : null,
+          ),
+      ]),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 6, 22, 20),
+        child: Text('Admins can post and manage the channel according to the rights the owner gave them.', style: TextStyle(color: _sub2, fontSize: 12.5)),
+      ),
+    ];
+  }
+
+  Widget _searchBox(String hint) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+        child: TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: hint,
+            prefixIcon: const Icon(Icons.search),
+            isDense: true,
+            filled: true,
+            fillColor: _surface,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+          ),
+        ),
+      );
+
+  List<String> _filteredSubs({bool excludeAdmins = false}) {
+    final q = _search.text.trim().toLowerCase();
+    final banned = _listOf('banned_users');
+    return _listOf('participants').where((u) {
+      if (banned.contains(u)) return false;
+      if (excludeAdmins && (_roleOf(u) == 'owner' || _roleOf(u) == 'admin')) return false;
+      if (q.isEmpty) return true;
+      return _who(u).toLowerCase().contains(q);
+    }).take(300).toList();
+  }
+
+  List<Widget> _pickAdminPage() {
+    final list = _filteredSubs(excludeAdmins: true);
+    return [
+      _searchBox('Search subscribers'),
+      _card([
+        if (list.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('No subscribers to promote'))),
+        for (final u in list) ListTile(leading: _ava(u), title: Text(_who(u)), onTap: () => _beginEditAdmin(u, isNew: true)),
+      ]),
+    ];
+  }
+
+  List<Widget> _permsPage() {
+    final uid = _editUid;
+    if (uid == null) return [];
+    return [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(children: [_ava(uid, r: 34), const SizedBox(height: 8), Text(_who(uid), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))]),
+      ),
+      _section('What can this admin do?'),
+      _card([
+        for (final e in _kAdminPerms.entries)
+          SwitchListTile(
+            dense: true,
+            title: Text(e.value, style: const TextStyle(fontSize: 15)),
+            value: _editPerms[e.key] ?? false,
+            activeColor: _kAccent,
+            onChanged: (v) => setState(() => _editPerms[e.key] = v),
+          ),
+      ]),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+        child: SizedBox(
+          height: 48,
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _kAccent, foregroundColor: Colors.white, shape: const StadiumBorder()),
+            onPressed: _saveAdmin,
+            child: Text(_editNew ? 'Promote to admin' : 'Save'),
+          ),
+        ),
+      ),
+      if (!_editNew) _card([_tile(Icons.person_remove_outlined, 'Dismiss admin', danger: true, onTap: _dismissAdmin)]),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _subsPage() {
+    final list = _filteredSubs();
+    final canAdmin = _can('add_admins');
+    return [
+      _searchBox('Search subscribers'),
+      _card([
+        if (list.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('Nobody found'))),
+        for (final u in list)
+          ListTile(
+            leading: _ava(u),
+            title: Text(_who(u)),
+            subtitle: (_roleOf(u) == 'owner' || _roleOf(u) == 'admin') ? Text(_roleOf(u) == 'owner' ? 'Owner' : 'Admin', style: const TextStyle(color: _kAccent, fontSize: 12)) : null,
+            trailing: (u == widget.me || _roleOf(u) == 'owner')
+                ? null
+                : PopupMenuButton<String>(
+                    icon: Icon(Icons.more_vert, color: _sub2),
+                    onSelected: (v) {
+                      if (v == 'admin') _beginEditAdmin(u, isNew: _roleOf(u) != 'admin');
+                      if (v == 'remove') _removeUser(u);
+                      if (v == 'ban') _removeUser(u, ban: true);
+                    },
+                    itemBuilder: (_) => [
+                      if (canAdmin) PopupMenuItem(value: 'admin', child: Text(_roleOf(u) == 'admin' ? 'Edit admin rights' : 'Promote to admin')),
+                      if (_roleOf(u) != 'admin') const PopupMenuItem(value: 'remove', child: Text('Remove from channel')),
+                      if (_roleOf(u) != 'admin') const PopupMenuItem(value: 'ban', child: Text('Remove and ban', style: TextStyle(color: Colors.red))),
+                    ],
+                  ),
+          ),
+      ]),
+    ];
+  }
+
+  List<Widget> _bannedPage() {
+    final list = _listOf('banned_users');
+    return [
+      _card([
+        if (list.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No removed users'))),
+        for (final u in list)
+          ListTile(leading: _ava(u), title: Text(_who(u)), trailing: TextButton(onPressed: () => _unban(u), child: const Text('Unban'))),
+      ]),
+    ];
+  }
+
+  List<Widget> _typePage() {
+    return [
+      _section('Channel type'),
+      _card([
+        RadioListTile<bool>(
+          dense: true,
+          value: false,
+          groupValue: _isPublic,
+          activeColor: _kAccent,
+          title: const Text('Private'),
+          subtitle: const Text('People can join only with an invite link'),
+          onChanged: (_) => _saveType(public: false),
+        ),
+        RadioListTile<bool>(
+          dense: true,
+          value: true,
+          groupValue: _isPublic,
+          activeColor: _kAccent,
+          title: const Text('Public'),
+          subtitle: const Text('Anyone can find and join it by its link'),
+          onChanged: (_) {
+            if (_userCtrl.text.trim().isEmpty) {
+              _snack('Choose a link name below, then tap Save');
+            } else {
+              _saveType(public: true);
+            }
+          },
+        ),
+      ]),
+      _section(_isPublic ? 'Public link' : 'Public link name (for public channels)'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+        child: Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _userCtrl,
+              decoration: InputDecoration(
+                prefixText: '@',
+                hintText: 'channel_name',
+                isDense: true,
+                filled: true,
+                fillColor: _surface,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _kAccent, foregroundColor: Colors.white, shape: const StadiumBorder()),
+            onPressed: () => _saveType(public: true),
+            child: const Text('Save'),
+          ),
+        ]),
+      ),
+      _section('Link'),
+      _card([
+        _tile(Icons.link, _link, subtitle: 'Tap to copy', onTap: _copyLink, trailing: const SizedBox.shrink()),
+        if (!_isPublic) _tile(Icons.refresh, 'Revoke link', danger: true, onTap: _revokeInvite),
+      ]),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _reactionsPage() {
+    final s = _settings;
+    final on = s['reactions_enabled'] != false;
+    final allowed = (s['allowed_reactions'] is List) ? (s['allowed_reactions'] as List).map((e) => e.toString()).toList() : <String>[];
+    return [
+      _card([_switchTile(Icons.add_reaction_outlined, 'Reactions', on, (v) => _setting('reactions_enabled', v, logLabel: 'Reactions ${v ? 'on' : 'off'}'))]),
+      if (on) ...[
+        _section('Allowed reactions'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: Text('Pick the reactions subscribers can use. Choose none to allow all of them.', style: TextStyle(color: _sub2, fontSize: 12.5)),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final e in _kReactionChoices)
+              GestureDetector(
+                onTap: () {
+                  final next = [...allowed];
+                  next.contains(e) ? next.remove(e) : next.add(e);
+                  _setting('allowed_reactions', next, logLabel: 'Allowed reactions');
+                },
+                child: Container(
+                  width: 54,
+                  height: 54,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: allowed.contains(e) ? _kAccent.withOpacity(0.2) : _surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: allowed.contains(e) ? _kAccent : Colors.transparent, width: 2),
+                  ),
+                  child: Text(e, style: const TextStyle(fontSize: 26)),
+                ),
+              ),
+          ]),
+        ),
+      ],
+    ];
+  }
+
+  String _logText(Map<String, dynamic> l) {
+    final a = (l['action'] ?? '').toString();
+    final who = _who(l['admin_id']?.toString());
+    final target = l['target_id'] != null ? _who(l['target_id'].toString()) : '';
+    final d = (l['detail'] ?? '').toString();
+    switch (a) {
+      case 'edit_post':
+        return '$who edited a post';
+      case 'delete_post':
+        return '$who deleted a post';
+      case 'pin_post':
+        return '$who pinned a post';
+      case 'unpin_post':
+        return '$who unpinned a post';
+      case 'wallpaper_set':
+        return '$who changed the channel wallpaper';
+      case 'wallpaper_removed':
+        return '$who removed the channel wallpaper';
+      case 'info_name':
+        return '$who changed the channel name to "$d"';
+      case 'info_desc':
+        return '$who changed the description';
+      case 'info_photo':
+        return '$who changed the channel photo';
+      case 'promote':
+        return '$who promoted $target to admin';
+      case 'admin_perms':
+        return '$who changed the rights of $target';
+      case 'dismiss':
+        return '$who dismissed $target as admin';
+      case 'remove_user':
+        return '$who removed $target';
+      case 'ban_user':
+        return '$who banned $target';
+      case 'unban_user':
+        return '$who unbanned $target';
+      case 'transfer':
+        return '$who transferred ownership to $target';
+      case 'type_public':
+        return '$who made the channel public (@$d)';
+      case 'type_private':
+        return '$who made the channel private';
+      case 'invite_revoked':
+        return '$who revoked the invite link';
+      case 'setting':
+        return '$who changed: $d';
+      default:
+        return '$who did something';
+    }
+  }
+
+  List<Widget> _logPage() {
+    return [
+      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _ref.collection('admin_log').orderBy('created_at', descending: true).limit(60).snapshots(),
+        builder: (context, snap) {
+          if (snap.hasError) return const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Could not load recent actions')));
+          if (!snap.hasData) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
+          final docs = snap.data!.docs;
+          final ids = <String>{};
+          for (final d in docs) {
+            final x = d.data();
+            if (x['admin_id'] != null) ids.add(x['admin_id'].toString());
+            if (x['target_id'] != null) ids.add(x['target_id'].toString());
+          }
+          WidgetsBinding.instance.addPostFrameCallback((_) => _fetch(ids));
+          if (docs.isEmpty) return const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No actions yet')));
+          return _card([
+            for (final d in docs)
+              ListTile(
+                dense: true,
+                leading: _ava(d.data()['admin_id']?.toString(), r: 17),
+                title: Text(_logText(d.data()), style: const TextStyle(fontSize: 14)),
+                subtitle: d.data()['created_at'] is Timestamp
+                    ? Text(DateFormat('MMM d, HH:mm').format((d.data()['created_at'] as Timestamp).toDate()), style: TextStyle(color: _sub2, fontSize: 12))
+                    : null,
+              ),
+          ]);
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _transferPage() {
+    final admins = _pdata.entries.where((e) => e.value is Map && e.value['role'] == 'admin').map((e) => e.key).toList();
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
+        child: Text('Choose one of your admins to become the new owner.', style: TextStyle(color: _sub2, fontSize: 13)),
+      ),
+      _card([
+        if (admins.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('Add an administrator first'))),
+        for (final u in admins) ListTile(leading: _ava(u), title: Text(_who(u)), onTap: () => _transferTo(u)),
+      ]),
+    ];
+  }
+
+  String get _page => _stack.last;
+
+  String get _title {
+    switch (_page) {
+      case 'admins':
+        return 'Administrators';
+      case 'pick_admin':
+        return 'Add administrator';
+      case 'perms':
+        return _editNew ? 'New admin' : 'Admin rights';
+      case 'subs':
+        return 'Subscribers';
+      case 'banned':
+        return 'Removed users';
+      case 'type':
+        return 'Channel type';
+      case 'reactions':
+        return 'Reactions';
+      case 'log':
+        return 'Recent actions';
+      case 'transfer':
+        return 'Transfer ownership';
+      default:
+        return _isAdmin ? 'Manage channel' : 'Channel info';
+    }
+  }
+
+  List<Widget> _body() {
+    if (_ch == null) {
+      return [const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))];
+    }
+    if (_missing) return [const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('This channel is unavailable')))];
+    switch (_page) {
+      case 'admins':
+        return _adminsPage();
+      case 'pick_admin':
+        return _pickAdminPage();
+      case 'perms':
+        return _permsPage();
+      case 'subs':
+        return _subsPage();
+      case 'banned':
+        return _bannedPage();
+      case 'type':
+        return _typePage();
+      case 'reactions':
+        return _reactionsPage();
+      case 'log':
+        return _logPage();
+      case 'transfer':
+        return _transferPage();
+      default:
+        return _isAdmin ? _adminMain() : _memberMain();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: _stack.length <= 1,
+      onPopInvoked: (didPop) {
+        if (!didPop && _stack.length > 1) _back();
+      },
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.93,
+        minChildSize: 0.55,
+        maxChildSize: 0.97,
+        expand: false,
+        builder: (ctx, sc) {
+          return Container(
+            decoration: BoxDecoration(color: _bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+            child: Column(children: [
+              Container(margin: const EdgeInsets.only(top: 8, bottom: 2), height: 4, width: 40, decoration: BoxDecoration(color: Colors.grey[500], borderRadius: BorderRadius.circular(2))),
+              SizedBox(
+                height: 48,
+                child: Row(children: [
+                  IconButton(icon: Icon(_stack.length > 1 ? Icons.arrow_back : Icons.close), onPressed: _back),
+                  Expanded(child: Text(_title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+                ]),
+              ),
+              Expanded(
+                child: ListView(
+                  controller: sc,
+                  padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+                  children: _body(),
+                ),
+              ),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+}
+
