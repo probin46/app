@@ -16,6 +16,20 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // Add inside your existing MainActivity.configureFlutterEngine(...)
+// imports: android.view.WindowManager, io.flutter.plugin.common.MethodChannel
+MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/secure")
+    .setMethodCallHandler { call, result ->
+        if (call.method == "setSecure") {
+            val on = call.argument<Boolean>("enabled") ?: false
+            runOnUiThread {
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            result.success(null)
+        } else result.notImplemented()
+    }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
