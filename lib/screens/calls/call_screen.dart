@@ -1243,7 +1243,7 @@ class _CallScreenState extends State<CallScreen>
     final cam = await Permission.camera.request();
     if (!cam.isGranted) {
       if (mounted) {
-        LumaToast.show(context, 'Camera permission is required', kind: ToastKind.error);
+        LumaToast.error(context, 'Camera permission is required');
       }
       return;
     }
@@ -1290,7 +1290,7 @@ class _CallScreenState extends State<CallScreen>
     } catch (e) {
       debugPrint('Screen share failed: $e');
       if (mounted) {
-        LumaToast.show(context, "Couldn't share screen", kind: ToastKind.error);
+        LumaToast.error(context, "Couldn't share screen");
       }
     }
   }
@@ -1450,14 +1450,11 @@ class _CallScreenState extends State<CallScreen>
     _closed = true;
     if (reason != null && reason != 'Call ended' && reason != 'Call cancelled') {
       final isError = reason.contains("Couldn't") || reason.contains('permission');
-      LumaToast.show(
-        context,
-        reason,
-        kind: isError ? ToastKind.error : ToastKind.info,
-        icon: isError
-            ? null
-            : (reason.contains('declined') ? Icons.call_end_rounded : Icons.phone_missed_rounded),
-      );
+      if (isError) {
+        LumaToast.error(context, reason);
+      } else {
+        LumaToast.info(context, reason);
+      }
     }
     final nav = Navigator.of(context);
     if (nav.canPop()) nav.pop();
@@ -1799,7 +1796,7 @@ class _CallScreenState extends State<CallScreen>
           if (_isGroup && _channelName != null)
             _roundIcon(Icons.copy, () {
               Clipboard.setData(ClipboardData(text: _channelName!));
-              LumaToast.show(context, 'Call code copied', kind: ToastKind.success);
+              LumaToast.success(context, 'Call code copied');
             })
           else
             const SizedBox(width: 42),
@@ -2174,7 +2171,7 @@ class _CallScreenState extends State<CallScreen>
                   if (_isGroup && _channelName != null)
                     _sheetAction(ctx, Icons.copy, 'Copy code', () {
                       Clipboard.setData(ClipboardData(text: _channelName!));
-                      LumaToast.show(context, 'Call code copied', kind: ToastKind.success);
+                      LumaToast.success(context, 'Call code copied');
                     }),
                   if (_isVideoActive)
                     _sheetAction(ctx, Icons.call, 'Voice only', _switchToVoiceCall),
