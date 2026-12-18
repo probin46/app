@@ -16,11 +16,6 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final data = message.data;
   final type = data['type'] as String?;
 
-  if (type == 'call_cancel') {
-    await CallNotificationService().cancelCallNotification();
-    return;
-  }
-
   if (type == 'call') {
     final callService = CallNotificationService();
     await callService.initialize();
@@ -107,12 +102,11 @@ class PushNotificationService {
           LumaNotifications.instance.handleResponse(response, background: false);
           return;
         }
-        // Call notification: tap, Accept or Decline
-        if (CallNotificationService.isCallPayload(response.payload)) {
+        // Everything else keeps working exactly as before
+        if (response.notificationResponseType == NotificationResponseType.selectedNotificationAction) {
           CallNotificationService().handleNotificationResponse(response);
           return;
         }
-        // Everything else keeps working exactly as before
         final payload = response.payload;
         if (payload != null) _handlePayload(payload);
       },
@@ -155,26 +149,17 @@ class PushNotificationService {
     final notification = message.notification;
     final type = data['type'] as String?;
 
-    if (type == 'call_cancel') {
-      CallNotificationService().cancelCallNotification();
-      final id = data['call_id']?.toString();
-      if (id != null && id.isNotEmpty) CallSignalingService.injectEnded(id);
-      return;
-    }
-
     if (type == 'call') {
-      // The app is open: hand the call to the in-app pipeline (opens the incoming call
-      // screen once, even if the Realtime Database / Firestore routes deliver it too)
-      CallSignalingService.injectIncoming(CallSignal(
+      final signal = CallSignal(
         type: CallSignalType.incoming,
-        callId: data['call_id']?.toString(),
-        callerId: data['caller_id']?.toString(),
-        callerName: data['caller_name']?.toString(),
-        callerAvatar: data['caller_avatar']?.toString(),
-        channelName: data['channel_name']?.toString(),
-        isVideoCall: data['is_video_call']?.toString() == 'true',
-        timestamp: DateTime.now(),
-      ));
+        callId: data['call_id'],
+        callerId: data['caller_id'],
+        callerName: data['caller_name'],
+        callerAvatar: data['caller_avatar'],
+        channelName: data['channel_name'],
+        isVideoCall: data['is_video_call'] == 'true',
+      );
+      CallNotificationService().showIncomingCallNotification(signal);
       return;
     }
 
@@ -202,7 +187,7 @@ class PushNotificationService {
     // ✅ DEBUG: See exactly what Firebase gives us on tap
     print('Notification Tapped! Data: $data'); 
 
-    if (type == 'call' || type == 'call_cancel') return;
+    if (type == 'call') return;
 
     if (data['kind'] == 'message') {
       LumaNotifications.instance.openFromData(Map<String, dynamic>.from(data));
