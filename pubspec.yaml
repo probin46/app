@@ -63,7 +63,7 @@ dependencies:
   photo_manager: 3.2.0
   # Calls
   agora_rtc_engine: ^6.3.0
-  agora_token_service: ^0.1.6   # use the latest version from pub.dev
+  agora_token_service: ^0.1.2   # use the latest version from pub.dev
   permission_handler: ^11.3.0
   country_code_picker: ^3.0.0
   # Storage & Preferences
