@@ -14,8 +14,10 @@ import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart' show AuraAuthProvider;
 import '../../services/call_notification_service.dart';
+import '../../services/call_server.dart';
 import '../../services/call_service.dart';
 import '../../services/call_signaling_service.dart';
+import '../../utils/luma_toast.dart';
 
 const Color _kAccent = Color(0xFF3390EC);
 const Color _kDarkBg = Color(0xFF0E1621);
@@ -31,6 +33,9 @@ class CallScreen extends StatefulWidget {
   final String? channelName;
   final bool showOptions;
 
+  /// Opened from the notification's Accept button: answer as soon as the screen is up.
+  final bool autoAccept;
+
   const CallScreen.pick({super.key})
       : targetUserId = null,
         targetUserName = null,
@@ -38,6 +43,7 @@ class CallScreen extends StatefulWidget {
         isVideoCall = null,
         incomingSignal = null,
         channelName = null,
+        autoAccept = false,
         showOptions = false;
 
   const CallScreen.options({super.key})
@@ -47,6 +53,7 @@ class CallScreen extends StatefulWidget {
         isVideoCall = null,
         incomingSignal = null,
         channelName = null,
+        autoAccept = false,
         showOptions = true;
 
   const CallScreen.outgoing({
@@ -57,11 +64,13 @@ class CallScreen extends StatefulWidget {
     required this.isVideoCall,
   })  : incomingSignal = null,
         channelName = null,
+        autoAccept = false,
         showOptions = false;
 
   const CallScreen.incoming({
     super.key,
     required this.incomingSignal,
+    this.autoAccept = false,
   })  : targetUserId = null,
         targetUserName = null,
         targetUserAvatar = null,
@@ -77,6 +86,7 @@ class CallScreen extends StatefulWidget {
     required this.targetUserName,
   })  : targetUserAvatar = null,
         incomingSignal = null,
+        autoAccept = false,
         showOptions = false;
 
   @override
@@ -120,6 +130,9 @@ class _CallScreenState extends State<CallScreen>
   bool _reconnecting = false;
   bool _closed = false;
   bool _tokenFailed = false;
+  String? _tokenError; // why the token could not be fetched
+  String? _serverHint; // "Waking up the call server…"
+  bool _poorNetwork = false;
   String? _endedDetail; // technical reason shown under "Couldn't connect"
   String? _lastAgoraError;
   int _dots = 0;
@@ -130,6 +143,7 @@ class _CallScreenState extends State<CallScreen>
   Timer? _dotsTimer;
   Timer? _hideControlsTimer;
   StreamSubscription<CallSignal>? _signalSub;
+  StreamSubscription<String>? _acceptSub;
   late final AnimationController _pulse;
 
   // ── Agora ──
@@ -158,7 +172,7 @@ class _CallScreenState extends State<CallScreen>
     WidgetsBinding.instance.addObserver(this);
     _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))
       ..repeat();
-    _warmBackend();
+    CallServer.warmUp();
 
     if (widget.showOptions) {
       _callState = CallState.options;
@@ -173,6 +187,13 @@ class _CallScreenState extends State<CallScreen>
       _startDotsTimer();
       _listenForSignals();
       _startIncomingCallTimer();
+      // "Accept" pressed on the notification while this screen is already open
+      _acceptSub = CallNotificationService.acceptRequests.listen((id) {
+        if (id == _callId) _acceptCall();
+      });
+      if (widget.autoAccept) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _acceptCall());
+      }
     } else if (widget.targetUserId != null && widget.channelName == null) {
       _callState = CallState.outgoing;
       _isCaller = true;
@@ -193,7 +214,7 @@ class _CallScreenState extends State<CallScreen>
       _speakerOn = _isVideoActive;
       _phase = _Phase.connecting;
       _startDotsTimer();
-      if (!_isGroup) _startConnectTimeout();
+      if (!_isGroup) _startConnectTimeout(90);
       _loadPeerProfile();
       unawaited(_initAgora());
     } else {
@@ -688,18 +709,6 @@ class _CallScreenState extends State<CallScreen>
   // room. "Remote user joined" is what flips the screen to Connected, so the
   // call no longer depends on a single "answered" message arriving.
   // ═══════════════════════════════════════════════════════════════════════
-  static const String _backendHost = 'aurachat-backend-5utu.onrender.com';
-
-  /// Render's free plan puts the server to sleep. Waking it as soon as a call
-  /// screen opens means the token request during the call answers in seconds
-  /// instead of leaving the call stuck.
-  void _warmBackend() {
-    unawaited(http
-        .get(Uri.https(_backendHost, '/'))
-        .timeout(const Duration(seconds: 60))
-        .catchError((_) => http.Response('', 500)));
-  }
-
   Future<void> _startOutgoingCall() async {
     final auth = Provider.of<AuraAuthProvider>(context, listen: false);
     _myId = auth.currentUserId;
@@ -721,7 +730,7 @@ class _CallScreenState extends State<CallScreen>
 
     if (_phase == _Phase.calling) setState(() => _phase = _Phase.ringing);
 
-    _timeoutTimer = Timer(const Duration(seconds: 45), () {
+    _timeoutTimer = Timer(const Duration(seconds: 55), () {
       if (mounted && !_ending && _phase != _Phase.connected && _phase != _Phase.connecting) {
         _endWith('No answer');
       }
@@ -733,6 +742,27 @@ class _CallScreenState extends State<CallScreen>
     const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
     final rand = Random();
     return List.generate(length, (_) => chars[rand.nextInt(chars.length)]).join();
+  }
+
+  /// Asks the server to send (or cancel) the call push right away. Best effort.
+  Future<void> _pingCallServer(String action) async {
+    final id = _callId;
+    if (id == null) return;
+    await CallServer.notify(id, action);
+  }
+
+  /// Caller gave up before it was answered: remove the notification on the other phone.
+  void _cancelCallPush() {
+    final id = _callId;
+    if (id == null || !_isCaller) return;
+    unawaited(FirebaseFirestore.instance
+        .collection('call_signals')
+        .doc(id)
+        .set({'cancelled': true, 'cancelled_at': FieldValue.serverTimestamp()},
+            SetOptions(merge: true))
+        .timeout(const Duration(seconds: 8))
+        .catchError((_) {}));
+    unawaited(_pingCallServer('cancel'));
   }
 
   /// Every delivery route runs at the same time and each has a timeout. Network
@@ -796,7 +826,7 @@ class _CallScreenState extends State<CallScreen>
     );
 
     // 2. Firestore doc (push sender picks this up when the app is closed)
-    FirebaseFirestore.instance.collection('call_signals').add({
+    FirebaseFirestore.instance.collection('call_signals').doc(_callId!).set({
       'type': 'incoming_call',
       'target_user_id': targetId,
       'call_id': _callId,
@@ -810,6 +840,8 @@ class _CallScreenState extends State<CallScreen>
     }).timeout(const Duration(seconds: 8)).then(
       (_) {
         debugPrint('Call route call_signals: ok');
+        // Tell the server to send the push NOW (no waiting for a scheduled check)
+        unawaited(_pingCallServer('ring'));
         finish(true);
       },
       onError: (e) {
@@ -867,20 +899,20 @@ class _CallScreenState extends State<CallScreen>
         if (_phase == _Phase.calling || _phase == _Phase.ringing) {
           setState(() => _phase = _Phase.connecting);
         }
-        _startConnectTimeout();
+        _startConnectTimeout(90);
       } else {
         _endWith('Call declined');
       }
     });
   }
 
-  void _startConnectTimeout() {
+  void _startConnectTimeout([int seconds = 35]) {
     _connectTimer?.cancel();
-    _connectTimer = Timer(const Duration(seconds: 35), () {
+    _connectTimer = Timer(Duration(seconds: seconds), () {
       if (mounted && !_ending && _phase != _Phase.connected) {
         _endWith("Couldn't connect",
             detail: _tokenFailed
-                ? 'Call server unreachable (no token)'
+                ? 'Token server unreachable (${_tokenError ?? 'no token'})'
                 : (_lastAgoraError ?? 'The other phone never joined'));
       }
     });
@@ -893,7 +925,7 @@ class _CallScreenState extends State<CallScreen>
   }
 
   Future<void> _acceptCall() async {
-    if (_ending) return;
+    if (_ending || _callState != CallState.incoming) return;
     _timeoutTimer?.cancel();
     final signal = widget.incomingSignal!;
 
@@ -906,7 +938,7 @@ class _CallScreenState extends State<CallScreen>
       _isVideoActive = signal.isVideoCall ?? false;
       _speakerOn = _isVideoActive;
     });
-    _startConnectTimeout();
+    _startConnectTimeout(90);
     unawaited(_loadPeerProfile());
     unawaited(_initAgora());
 
@@ -965,21 +997,12 @@ class _CallScreenState extends State<CallScreen>
   // AGORA
   // ═══════════════════════════════════════════════════════════════════════
   Future<String> _fetchToken(String channel) async {
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        final response = await http
-            .get(Uri.https(_backendHost, '/api/moderation/agora-token', {'channelName': channel}))
-            .timeout(const Duration(seconds: 20));
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          final t = (data['token'] ?? '').toString();
-          if (t.isNotEmpty) return t;
-        }
-      } catch (e) {
-        debugPrint('Token fetch error (try ${attempt + 1}): $e');
-      }
-    }
-    return '';
+    final r = await CallServer.fetchToken(channel, onProgress: (hint) {
+      if (mounted && !_ending) setState(() => _serverHint = hint);
+    });
+    if (mounted && _serverHint != null) setState(() => _serverHint = null);
+    _tokenError = r.error;
+    return r.token;
   }
 
   Future<void> _initAgora() async {
@@ -995,7 +1018,7 @@ class _CallScreenState extends State<CallScreen>
 
       final channel = _channelName!;
       final token = await _fetchToken(channel);
-      _tokenFailed = token.isEmpty;
+      _tokenFailed = token.isEmpty && CallServer.needsToken;
       if (!mounted || _ending) return;
 
       final engine = _isVideoActive
@@ -1049,15 +1072,28 @@ class _CallScreenState extends State<CallScreen>
           } else if (state == ConnectionStateType.connectionStateConnected) {
             setState(() => _reconnecting = false);
           } else if (state == ConnectionStateType.connectionStateFailed) {
+            final wantsToken = reason.name.toLowerCase().contains('token');
             _endWith("Couldn't connect",
                 detail: _tokenFailed
-                    ? 'Call server unreachable (no token)'
-                    : 'Agora: ${reason.name}');
+                    ? 'Token server unreachable (${_tokenError ?? 'no token'})'
+                    : (wantsToken && !CallServer.needsToken)
+                        ? 'Agora wants a token: turn off the App Certificate in the Agora console (or set CallServer.tokenUrl)'
+                        : 'Agora: ${reason.name}');
           }
         },
         onError: (err, msg) {
           _lastAgoraError = '$err $msg';
           debugPrint('Agora error: $err $msg');
+        },
+        onNetworkQuality: (connection, remoteUid, txQuality, rxQuality) {
+          if (!mounted || remoteUid != 0) return; // 0 = my own connection
+          bool weak(QualityType q) =>
+              q == QualityType.qualityPoor ||
+              q == QualityType.qualityBad ||
+              q == QualityType.qualityVbad ||
+              q == QualityType.qualityDown;
+          final poor = weak(txQuality) || weak(rxQuality);
+          if (poor != _poorNetwork) setState(() => _poorNetwork = poor);
         },
         onTokenPrivilegeWillExpire: (connection, token) async {
           final fresh = await _fetchToken(channel);
@@ -1109,6 +1145,8 @@ class _CallScreenState extends State<CallScreen>
         CallService.setSpeakerphone(engine, _speakerOn);
       } catch (_) {}
       if (mounted) setState(() => _initialized = true);
+      // Joined: from here the other person has 35 seconds to show up
+      if (_phase == _Phase.connecting && !_isGroup) _startConnectTimeout();
     } catch (e) {
       debugPrint('Agora init failed: $e');
       _endWith("Couldn't connect", detail: e.toString());
@@ -1205,9 +1243,7 @@ class _CallScreenState extends State<CallScreen>
     final cam = await Permission.camera.request();
     if (!cam.isGranted) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Camera permission is required')),
-        );
+        LumaToast.show(context, 'Camera permission is required', kind: ToastKind.error);
       }
       return;
     }
@@ -1254,9 +1290,7 @@ class _CallScreenState extends State<CallScreen>
     } catch (e) {
       debugPrint('Screen share failed: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Screen share error: $e')),
-        );
+        LumaToast.show(context, "Couldn't share screen", kind: ToastKind.error);
       }
     }
   }
@@ -1398,6 +1432,7 @@ class _CallScreenState extends State<CallScreen>
           .timeout(const Duration(seconds: 8))
           .catchError((_) {}));
     }
+    if (_isCaller && _callDurationSeconds == 0) _cancelCallPush();
     unawaited(_saveCallLog());
     unawaited(_releaseEngine());
     try {
@@ -1414,7 +1449,15 @@ class _CallScreenState extends State<CallScreen>
     if (!mounted || _closed) return;
     _closed = true;
     if (reason != null && reason != 'Call ended' && reason != 'Call cancelled') {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+      final isError = reason.contains("Couldn't") || reason.contains('permission');
+      LumaToast.show(
+        context,
+        reason,
+        kind: isError ? ToastKind.error : ToastKind.info,
+        icon: isError
+            ? null
+            : (reason.contains('declined') ? Icons.call_end_rounded : Icons.phone_missed_rounded),
+      );
     }
     final nav = Navigator.of(context);
     if (nav.canPop()) nav.pop();
@@ -1468,6 +1511,9 @@ class _CallScreenState extends State<CallScreen>
     _dotsTimer?.cancel();
     _hideControlsTimer?.cancel();
     _signalSub?.cancel();
+    _acceptSub?.cancel();
+    final id = _callId;
+    if (id != null) CallNotificationService.openedCallIds.remove(id);
     _pulse.dispose();
     unawaited(_releaseEngine());
     super.dispose();
@@ -1753,8 +1799,7 @@ class _CallScreenState extends State<CallScreen>
           if (_isGroup && _channelName != null)
             _roundIcon(Icons.copy, () {
               Clipboard.setData(ClipboardData(text: _channelName!));
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('Call code copied')));
+              LumaToast.show(context, 'Call code copied', kind: ToastKind.success);
             })
           else
             const SizedBox(width: 42),
@@ -1796,6 +1841,30 @@ class _CallScreenState extends State<CallScreen>
                 ),
               ),
             ),
+            if (_serverHint != null && _phase != _Phase.connected && _phase != _Phase.ended) ...[
+              const SizedBox(height: 8),
+              Text(_serverHint!,
+                  style: const TextStyle(color: Colors.white54, fontSize: 13)),
+            ],
+            if (_poorNetwork && _phase == _Phase.connected) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFB020).withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.network_check_rounded, size: 14, color: Color(0xFFFFC857)),
+                    SizedBox(width: 6),
+                    Text('Poor connection',
+                        style: TextStyle(color: Color(0xFFFFC857), fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
             if (_phase == _Phase.ended && _endedDetail != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -2105,8 +2174,7 @@ class _CallScreenState extends State<CallScreen>
                   if (_isGroup && _channelName != null)
                     _sheetAction(ctx, Icons.copy, 'Copy code', () {
                       Clipboard.setData(ClipboardData(text: _channelName!));
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(const SnackBar(content: Text('Call code copied')));
+                      LumaToast.show(context, 'Call code copied', kind: ToastKind.success);
                     }),
                   if (_isVideoActive)
                     _sheetAction(ctx, Icons.call, 'Voice only', _switchToVoiceCall),
