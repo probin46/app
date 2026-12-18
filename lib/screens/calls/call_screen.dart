@@ -912,7 +912,7 @@ class _CallScreenState extends State<CallScreen>
       if (mounted && !_ending && _phase != _Phase.connected) {
         _endWith("Couldn't connect",
             detail: _tokenFailed
-                ? 'Token server unreachable (${_tokenError ?? 'no token'})'
+                ? 'Token problem (${_tokenError ?? 'no token'})'
                 : (_lastAgoraError ?? 'The other phone never joined'));
       }
     });
@@ -1075,9 +1075,9 @@ class _CallScreenState extends State<CallScreen>
             final wantsToken = reason.name.toLowerCase().contains('token');
             _endWith("Couldn't connect",
                 detail: _tokenFailed
-                    ? 'Token server unreachable (${_tokenError ?? 'no token'})'
+                    ? 'Token problem (${_tokenError ?? 'no token'})'
                     : (wantsToken && !CallServer.needsToken)
-                        ? 'Agora wants a token: turn off the App Certificate in the Agora console (or set CallServer.tokenUrl)'
+                        ? 'Agora wants a token: fill in appCertificate in call_server.dart (or set tokenUrl)'
                         : 'Agora: ${reason.name}');
           }
         },
