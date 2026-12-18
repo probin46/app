@@ -1,9 +1,8 @@
-// ignore_for_file: deprecated_member_use, invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member, unused_element
+// ignore_for_file: deprecated_member_use
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -32,6 +31,12 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'emoji_effect.dart';
+import 'luma_map.dart';
+import 'rich_composer.dart';
+import 'sticker_kit.dart';
+import 'chat_screen.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
@@ -152,10 +157,7 @@ String _previewOf(Map<String, dynamic>? m) {
     case 'contact':
       return '👤 ${m['contact_name'] ?? 'Contact'}';
     case 'system':
-    case 'votekick':
       return (m['content'] ?? m['text'] ?? '').toString();
-    case 'poll':
-      return '📊 ${(m['poll'] is Map ? (m['poll'] as Map)['question'] : null) ?? 'Poll'}';
     default:
       final t = (m['text'] ?? '').toString();
       return t.isEmpty ? 'Message' : t;
@@ -176,454 +178,6 @@ Future<void> _openUrl(String url) async {
   try {
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   } catch (_) {}
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// TOASTS (Telegram-style glass pill with icon, colour, progress bar + haptics)
-// ═══════════════════════════════════════════════════════════════════════════
-enum _ToastKind { success, error, info, warning, loading }
-
-Color _toastColor(_ToastKind k) {
-  switch (k) {
-    case _ToastKind.success:
-      return const Color(0xFF34C759);
-    case _ToastKind.error:
-      return const Color(0xFFFF453A);
-    case _ToastKind.warning:
-      return const Color(0xFFFF9F0A);
-    case _ToastKind.info:
-    case _ToastKind.loading:
-      return const Color(0xFF3390EC);
-  }
-}
-
-IconData _toastIcon(_ToastKind k) {
-  switch (k) {
-    case _ToastKind.success:
-      return Icons.check_rounded;
-    case _ToastKind.error:
-      return Icons.error_outline_rounded;
-    case _ToastKind.warning:
-      return Icons.warning_amber_rounded;
-    case _ToastKind.info:
-    case _ToastKind.loading:
-      return Icons.info_outline_rounded;
-  }
-}
-
-class _ToastData {
-  final String title;
-  final String? message;
-  final _ToastKind kind;
-  final IconData icon;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-  final Duration duration;
-  final int serial;
-  const _ToastData({
-    required this.title,
-    required this.message,
-    required this.kind,
-    required this.icon,
-    required this.actionLabel,
-    required this.onAction,
-    required this.duration,
-    required this.serial,
-  });
-  bool get sticky => kind == _ToastKind.loading;
-}
-
-class _LumaToast {
-  static OverlayEntry? _entry;
-  static _ToastHostState? _host;
-  static _ToastData? _pending;
-  static int _serial = 0;
-  static _ToastKind? _currentKind;
-
-  static _ToastKind infer(String s) {
-    final t = s.toLowerCase();
-    if (t.startsWith('uploading') ||
-        t.startsWith('creating') ||
-        t.startsWith('exporting') ||
-        t.startsWith('translating') ||
-        t.startsWith('loading') ||
-        t.startsWith('sending') ||
-        t.startsWith('preparing')) {
-      return _ToastKind.loading;
-    }
-    if (t.contains('failed') ||
-        t.contains('error') ||
-        t.contains('could not') ||
-        t.contains("couldn't") ||
-        t.contains('denied') ||
-        t.contains('not found') ||
-        t.contains('not sent') ||
-        t.contains('permission')) {
-      return _ToastKind.error;
-    }
-    if (t.contains('slow mode') ||
-        t.contains('upgrade') ||
-        t.contains('restricted') ||
-        t.contains('max ') ||
-        t.contains('only admins') ||
-        t.contains('muted') ||
-        t.contains('no longer') ||
-        t.contains('nothing to') ||
-        t.contains('not allowed') ||
-        t.contains('disabled') ||
-        t.contains('turned off') ||
-        t.contains('limit')) {
-      return _ToastKind.warning;
-    }
-    if (t.contains('copied') ||
-        t.contains('forwarded') ||
-        t.contains('saved') ||
-        t.contains('starred') ||
-        t.contains('scheduled') ||
-        t.contains('pinned') ||
-        t.contains('unmuted') ||
-        t.contains('exported') ||
-        t.contains('added') ||
-        t.contains('removed') ||
-        t.contains('approved') ||
-        t.contains('sent') ||
-        t.contains('done')) {
-      return _ToastKind.success;
-    }
-    return _ToastKind.info;
-  }
-
-  static String _clean(String s) {
-    var t = s.replaceAll(RegExp(r'\[[a-z_\-]+/[a-z\-]+\]\s*'), '').replaceAll('Exception: ', '').trim();
-    if (t.length > 140) t = '${t.substring(0, 137)}…';
-    return t;
-  }
-
-  static void buzz(_ToastKind k) {
-    try {
-      switch (k) {
-        case _ToastKind.success:
-          HapticFeedback.lightImpact();
-          break;
-        case _ToastKind.error:
-          HapticFeedback.heavyImpact();
-          Future.delayed(const Duration(milliseconds: 120), HapticFeedback.mediumImpact);
-          break;
-        case _ToastKind.warning:
-          HapticFeedback.mediumImpact();
-          break;
-        case _ToastKind.info:
-          HapticFeedback.selectionClick();
-          break;
-        case _ToastKind.loading:
-          break;
-      }
-    } catch (_) {}
-  }
-
-  static void show(
-    BuildContext context,
-    String text, {
-    _ToastKind? kind,
-    String? title,
-    IconData? icon,
-    String? actionLabel,
-    VoidCallback? onAction,
-    Duration? duration,
-    bool haptic = true,
-  }) {
-    final k = kind ?? infer(text);
-    String head = title ?? text;
-    String? body;
-    if (title != null) {
-      body = _clean(text);
-      if (body.isEmpty) body = null;
-    } else {
-      final cleaned = _clean(text);
-      final idx = cleaned.indexOf(': ');
-      if (k == _ToastKind.error && idx > 0 && idx < 40) {
-        head = cleaned.substring(0, idx);
-        body = cleaned.substring(idx + 2);
-      } else if (cleaned.length > 60) {
-        head = k == _ToastKind.error ? 'Something went wrong' : (k == _ToastKind.warning ? 'Heads up' : 'Notice');
-        body = cleaned;
-      } else {
-        head = cleaned;
-      }
-    }
-    final lower = text.toLowerCase();
-    IconData ic = icon ?? _toastIcon(k);
-    if (icon == null) {
-      if (lower.contains('record')) ic = Icons.mic_none_rounded;
-      if (lower.contains('copied')) ic = Icons.content_copy_rounded;
-      if (lower.contains('forwarded')) ic = Icons.forward_rounded;
-      if (lower.contains('pinned')) ic = Icons.push_pin_rounded;
-      if (lower.contains('slow mode')) ic = Icons.hourglass_bottom_rounded;
-      if (lower.contains('starred')) ic = Icons.star_rounded;
-      if (lower.contains('scheduled')) ic = Icons.schedule_send_rounded;
-    }
-    final dur = duration ??
-        (k == _ToastKind.error
-            ? Duration(milliseconds: actionLabel != null ? 6000 : 4200)
-            : (k == _ToastKind.warning ? const Duration(milliseconds: 3200) : (k == _ToastKind.loading ? const Duration(seconds: 90) : const Duration(milliseconds: 2400))));
-    final data = _ToastData(
-      title: head,
-      message: body,
-      kind: k,
-      icon: ic,
-      actionLabel: actionLabel,
-      onAction: onAction,
-      duration: dur,
-      serial: ++_serial,
-    );
-    if (haptic) buzz(k);
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    if (overlay == null) return;
-    _currentKind = k;
-    _pending = data;
-    if (_entry == null) {
-      _entry = OverlayEntry(builder: (_) => const _ToastHost());
-      overlay.insert(_entry!);
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final p = _pending;
-        final h = _host;
-        if (p != null && h != null && h.mounted) {
-          _pending = null;
-          h.push(p);
-        }
-      });
-      WidgetsBinding.instance.ensureVisualUpdate();
-    }
-  }
-
-  /// Dismisses the current toast only when it is a "loading" one, so a result toast
-  /// that was shown after it is never hidden by mistake.
-  static void hide() {
-    if (_currentKind == _ToastKind.loading) {
-      _pending = null;
-      _host?.dismiss();
-    }
-  }
-
-  static void _remove() {
-    _entry?.remove();
-    _entry = null;
-    _currentKind = null;
-  }
-}
-
-class _ToastHost extends StatefulWidget {
-  const _ToastHost();
-  @override
-  State<_ToastHost> createState() => _ToastHostState();
-}
-
-class _ToastHostState extends State<_ToastHost> with TickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 380));
-  late final AnimationController _p = AnimationController(vsync: this, duration: const Duration(seconds: 3));
-  late final AnimationController _icon = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
-  _ToastData? _d;
-  Timer? _timer;
-  double _drag = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _LumaToast._host = this;
-    final p = _LumaToast._pending;
-    if (p != null) {
-      _LumaToast._pending = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) push(p);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    if (_LumaToast._host == this) _LumaToast._host = null;
-    _c.dispose();
-    _p.dispose();
-    _icon.dispose();
-    super.dispose();
-  }
-
-  void push(_ToastData d) {
-    _timer?.cancel();
-    final wasVisible = _d != null && _c.value > 0.9;
-    setState(() {
-      _d = d;
-      _drag = 0;
-    });
-    _c.forward(from: wasVisible ? 0.62 : 0.0);
-    _icon.forward(from: 0.0);
-    _p.duration = d.duration;
-    if (d.sticky) {
-      _p.value = 0;
-    } else {
-      _p.forward(from: 0.0);
-    }
-    _timer = Timer(d.duration, dismiss);
-  }
-
-  void dismiss() {
-    _timer?.cancel();
-    final s = _d?.serial;
-    if (!mounted || _d == null) return;
-    _c.reverse().whenComplete(() {
-      if (!mounted) return;
-      if (_d?.serial != s) return;
-      setState(() => _d = null);
-      _LumaToast._remove();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final d = _d;
-    if (d == null) return const SizedBox.shrink();
-    final color = _toastColor(d.kind);
-    final top = MediaQuery.of(context).padding.top + 10;
-    return Positioned(
-      top: top,
-      left: 14,
-      right: 14,
-      child: Material(
-        type: MaterialType.transparency,
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (ctx, child) {
-            final t = Curves.easeOutBack.transform(_c.value.clamp(0.0, 1.0));
-            return Opacity(
-              opacity: _c.value.clamp(0.0, 1.0).toDouble(),
-              child: Transform.translate(
-                offset: Offset(0, -70 * (1 - t) + _drag),
-                child: Transform.scale(scale: 0.9 + 0.1 * t, child: child),
-              ),
-            );
-          },
-          child: GestureDetector(
-            onVerticalDragUpdate: (u) => setState(() => _drag = (_drag + u.delta.dy).clamp(-140.0, 14.0).toDouble()),
-            onVerticalDragEnd: (e) {
-              if (_drag < -22 || (e.primaryVelocity ?? 0) < -300) {
-                dismiss();
-              } else {
-                setState(() => _drag = 0);
-              }
-            },
-            onTap: d.actionLabel == null ? dismiss : null,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(22),
-                    boxShadow: [
-                      BoxShadow(color: color.withOpacity(0.28), blurRadius: 26, offset: const Offset(0, 8)),
-                      BoxShadow(color: Colors.black.withOpacity(0.30), blurRadius: 14, offset: const Offset(0, 4)),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [color.withOpacity(0.42), const Color(0xEB1C1C1E), const Color(0xEB1C1C1E)],
-                            stops: const [0.0, 0.5, 1.0],
-                          ),
-                          border: Border.all(color: Colors.white.withOpacity(0.12)),
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
-                              child: Row(
-                                children: [
-                                  ScaleTransition(
-                                    scale: CurvedAnimation(parent: _icon, curve: Curves.elasticOut),
-                                    child: Container(
-                                      width: 38,
-                                      height: 38,
-                                      decoration: BoxDecoration(color: color.withOpacity(0.22), shape: BoxShape.circle, border: Border.all(color: color.withOpacity(0.55), width: 1.2)),
-                                      child: d.kind == _ToastKind.loading
-                                          ? Padding(
-                                              padding: const EdgeInsets.all(9),
-                                              child: CircularProgressIndicator(strokeWidth: 2.4, valueColor: AlwaysStoppedAnimation<Color>(color)),
-                                            )
-                                          : Icon(d.icon, color: color, size: 22),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w700, height: 1.2)),
-                                        if (d.message != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(top: 2),
-                                            child: Text(d.message!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white.withOpacity(0.72), fontSize: 12.5, height: 1.25)),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (d.actionLabel != null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(left: 6),
-                                      child: GestureDetector(
-                                        onTap: () {
-                                          HapticFeedback.selectionClick();
-                                          final cb = d.onAction;
-                                          dismiss();
-                                          if (cb != null) cb();
-                                        },
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                          decoration: BoxDecoration(color: color.withOpacity(0.2), borderRadius: BorderRadius.circular(14)),
-                                          child: Text(d.actionLabel!, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 13.5)),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            SizedBox(
-                              height: 3,
-                              child: d.sticky
-                                  ? LinearProgressIndicator(backgroundColor: Colors.transparent, valueColor: AlwaysStoppedAnimation<Color>(color.withOpacity(0.85)))
-                                  : AnimatedBuilder(
-                                      animation: _p,
-                                      builder: (_, __) => Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: FractionallySizedBox(
-                                          widthFactor: (1 - _p.value).clamp(0.0, 1.0).toDouble(),
-                                          child: Container(color: color.withOpacity(0.85)),
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -673,20 +227,7 @@ class GroupChatScreen extends StatefulWidget {
   final String chatName;
   final String? chatAvatar;
 
-  /// Jump to this message once the chat opens (global search / starred messages).
-  final String? initialJumpId;
-
-  /// A message quoted from another chat ("reply privately"): {text, sender, chat_id, chat_name}.
-  final Map<String, dynamic>? initialReply;
-
-  const GroupChatScreen({
-    super.key,
-    required this.chatId,
-    required this.chatName,
-    this.chatAvatar,
-    this.initialJumpId,
-    this.initialReply,
-  });
+  const GroupChatScreen({super.key, required this.chatId, required this.chatName, this.chatAvatar});
 
   @override
   State<GroupChatScreen> createState() => _GroupChatScreenState();
@@ -694,7 +235,7 @@ class GroupChatScreen extends StatefulWidget {
 
 class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingObserver {
   // Controllers
-  final _messageController = TextEditingController();
+  final _messageController = FormattedInputController();
   final _messageFocus = FocusNode();
   final _scrollController = ScrollController();
   final _picker = ImagePicker();
@@ -810,60 +351,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   String? _liveMsgId;
   DateTime? _liveUntil;
 
-  // ═════ Feature state: drafts, failed sends, albums, topics, privacy, E2EE … ═════
-  // Drafts
-  Timer? _draftTimer;
-  bool _draftApplied = false;
-  String _lastDraftSaved = '';
-  // Failed sends (ghost rows with a Retry button)
-  final Map<String, Map<String, dynamic>> _failed = {};
-  final Map<String, _FailedSend> _failedRetry = {};
-  // Display rows (albums collapsed, topic filtered, thread comments hidden)
-  List<Map<String, dynamic>> _rows = [];
-  final Map<String, String> _albumRep = {};
-  final Map<String, int> _replyCount = {};
-  DateTime? _nextTimed; // next moment a message expires or a poll closes
-  // Topics
-  List<Map<String, dynamic>> _topics = [];
-  String? _activeTopic; // null = General
-  StreamSubscription? _topicSub;
-  // Scheduled messages
-  List<Map<String, dynamic>> _scheduled = [];
-  StreamSubscription? _scheduledSub;
-  final Set<String> _flushing = {};
-  // Starred
-  final Set<String> _starred = {};
-  StreamSubscription? _starSub;
-  // Join requests
-  List<Map<String, dynamic>> _joinRequests = [];
-  Map<String, dynamic>? _myJoinRequest;
-  StreamSubscription? _joinSub;
-  StreamSubscription? _myJoinSub;
-  bool _joinListening = false;
-  bool _myJoinListening = false;
-  // Per-user settings (privacy / notifications / drafts)
-  Map<String, dynamic> _userSettings = {};
-  StreamSubscription? _settingsSub;
-  // "Reply privately" quote coming from another chat
-  Map<String, dynamic>? _externalReply;
-  // Inline translation
-  final Map<String, String> _translations = {};
-  final Map<String, String> _translationLang = {};
-  final Set<String> _translating = {};
-  // Screenshot blocking
-  bool _secureOn = false;
-  // End-to-end encryption
-  final Map<int, Uint8List> _e2eeKeys = {};
-  int _e2eeEpoch = 0;
-  Uint8List? _e2eePriv;
-  Uint8List? _e2eePub;
-  bool _e2eeReady = false;
-  bool _e2eeBusy = false;
-  StreamSubscription? _e2eeKeySub;
-  Map<String, Map<String, dynamic>> _e2eeKeyDocs = {};
-  final Map<String, Map<String, dynamic>> _e2eeCache = {};
-  bool _e2eeSyncing = false;
-
   // ─── Firestore refs ───
   DocumentReference<Map<String, dynamic>> get _chatRef =>
       FirebaseFirestore.instance.collection('chats').doc(widget.chatId);
@@ -894,8 +381,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   int get _slowSeconds => (_chatData?['slow_mode_seconds'] as num?)?.toInt() ?? 0;
   bool get _locked => _chatData?['is_locked'] == true;
   bool get _canPin => _isAdmin || _chatData?['members_can_pin'] == true;
-  bool get _e2eeOn => _chatData?['e2ee'] == true;
-  bool get _canForward => (_isAdmin || _chatData?['restrict_forwarding'] != true) && !_e2eeOn;
+  bool get _canForward => _isAdmin || _chatData?['restrict_forwarding'] != true;
   String _roleOf(String uid) => (_chatData?['participants_data']?[uid]?['role'] ?? 'member').toString();
 
   List<String> _memberIds() {
@@ -928,8 +414,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (!_isMember) return 'You are no longer a member of this group';
     if (_isMuted) return 'You have been muted by an admin';
     if (_locked && !_isAdmin) return 'Only admins can send messages';
-    if (_chatData?['announcement_mode'] == true && !_isAdmin) return 'Only admins can post here. Open a post to comment';
-    if (_chatData?['topics_enabled'] == true && _topicClosed(_activeTopic) && !_isAdmin) return 'This topic is closed';
     return null;
   }
 
@@ -980,6 +464,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   void _init() {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
     _currentUserId = auth.user?.uid ?? auth.mockUserId;
+    _registerPushToken();
     if (_currentUserId == null) {
       setState(() => _messagesLoaded = true);
       return;
@@ -991,7 +476,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     _listenToTyping();
     _loadWallpaper();
     _loadNotifMuted();
-    _initFeatures();
     getApplicationDocumentsDirectory().then((d) {
       if (mounted) setState(() => _docsPath = d.path);
     }).catchError((_) {});
@@ -1001,15 +485,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
     if (_appResumed) _syncReceipts();
-    if (!_appResumed) {
-      _stopTyping();
-      _saveDraftNow();
-    }
+    if (!_appResumed) _stopTyping();
   }
 
   @override
   void dispose() {
-    _disposeFeatures();
     WidgetsBinding.instance.removeObserver(this);
     _loadingFallback?.cancel();
     _ticker?.cancel();
@@ -1036,6 +516,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       c.close();
     }
     _infoTick.dispose();
+    _tokenRefreshSub?.cancel();
     super.dispose();
   }
 
@@ -1059,7 +540,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         changed = true;
       }
     }
-    if (_tickFeatures()) changed = true;
     if (changed) setState(() {});
   }
 
@@ -1077,7 +557,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         final parts = _chatData?['participants'];
         if (parts is List) _listenToMembers(parts.map((e) => e.toString()).toList());
       }
-      _afterChatUpdate();
     }, onError: (_) {});
   }
 
@@ -1103,7 +582,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           for (final d in snap.docs) {
             _userCache[d.id] = d.data();
           }
-          _onlineByChunk[idx] = snap.docs.where((d) => d.data()[_kUserOnlineField] == true && d.data()['hide_last_seen'] != true).length;
+          _onlineByChunk[idx] = snap.docs.where((d) => d.data()[_kUserOnlineField] == true).length;
         });
         _infoTick.value++;
       }, onError: (_) {}));
@@ -1157,10 +636,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
       if (!_firstSnapshotDone && _messagesLoaded) {
         _firstSnapshotDone = true;
-        final jumpId = widget.initialJumpId;
-        if (jumpId != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToMessage(jumpId));
-        } else if (_unreadCount > 0 && _firstUnreadId != null) {
+        if (_unreadCount > 0 && _firstUnreadId != null) {
           setState(() {
             _dividerAnchorId = _firstUnreadId;
             _dividerCount = _unreadCount;
@@ -1169,7 +645,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         }
       }
       _syncReceipts();
-      _afterMessages();
     }, onError: (_) {
       if (mounted) setState(() => _messagesLoaded = true);
     });
@@ -1251,31 +726,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final seen = <String>{};
     final out = <Map<String, dynamic>>[];
     final me = _currentUserId;
-    final now = DateTime.now();
-    DateTime? nextTimed;
     for (final m in [..._live, ..._older]) {
       final id = m['id']?.toString();
       if (id == null || !seen.add(id)) continue;
       if (m['deleted_for_everyone'] == true) continue;
       final df = m['deleted_for'];
       if (df is List && df.contains(me)) continue;
-      final ex = m['expires_at'];
-      if (ex is Timestamp) {
-        final d = ex.toDate();
-        if (!d.isAfter(now)) continue; // disappeared
-        if (nextTimed == null || d.isBefore(nextTimed)) nextTimed = d;
-      }
-      final pl = m['poll'];
-      if (pl is Map && pl['closes_at'] is Timestamp && pl['closed'] != true) {
-        final d = (pl['closes_at'] as Timestamp).toDate();
-        if (d.isAfter(now) && (nextTimed == null || d.isBefore(nextTimed))) nextTimed = d;
-      }
-      out.add(_e2eeOpen(m));
-    }
-    _nextTimed = nextTimed;
-    if (_failed.isNotEmpty) {
-      final ghosts = _failed.values.toList()..sort((a, b) => _msgTime(b).compareTo(_msgTime(a)));
-      out.insertAll(0, ghosts);
+      out.add(m);
     }
     _visible = out;
 
@@ -1284,14 +741,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     for (final m in _live) {
       if (!_isTrackedIncoming(m)) continue;
       final rb = m['read_by'];
-      if (rb is List && !rb.contains(me) && !_privRead(m)) {
+      if (rb is List && !rb.contains(me)) {
         c++;
         first = m['id']?.toString();
       }
     }
     _unreadCount = c;
     _firstUnreadId = first;
-    _rebuildRows();
   }
 
   Future<void> _syncReceipts() async {
@@ -1305,19 +761,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       final dt = m['delivered_to'];
       final rb = m['read_by'];
       final delivered = dt is List && dt.contains(me);
-      final read = (rb is List && rb.contains(me)) || _privRead(m);
-      final upd = <Object, Object?>{};
-      final dAt = FieldPath(['delivered_at', me]);
-      final rAt = FieldPath(['read_at', me]);
+      final read = rb is List && rb.contains(me);
+      final upd = <String, dynamic>{};
       if (!delivered && _deliveredTried.add(id)) {
         upd['delivered_to'] = FieldValue.arrayUnion([me]);
-        upd[dAt] = FieldValue.serverTimestamp();
       }
-      if (_atBottom && !read && _readReceiptsOn && _readTried.add(id)) {
+      if (_atBottom && !read && _readTried.add(id)) {
         upd['read_by'] = FieldValue.arrayUnion([me]);
         upd['delivered_to'] = FieldValue.arrayUnion([me]);
-        upd[dAt] = FieldValue.serverTimestamp();
-        upd[rAt] = FieldValue.serverTimestamp();
       }
       if (upd.isNotEmpty) {
         batch.update(_msgDoc(id), upd);
@@ -1330,7 +781,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         await batch.commit();
       } catch (_) {}
     }
-    if (_atBottom && !_readReceiptsOn) _markPrivateRead();
   }
 
   Future<void> _syncOlder(String id) async {
@@ -1427,22 +877,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       _showSnack('Original message was not found');
       return;
     }
-    if (_chatData?['topics_enabled'] == true) {
-      final tid = _visible[idx]['topic_id']?.toString();
-      if ((tid ?? '') != (_activeTopic ?? '')) {
-        setState(() {
-          _activeTopic = tid;
-          _rebuildRows();
-        });
-        await WidgetsBinding.instance.endOfFrame;
-      }
-    }
-    final keyId = _albumRep[id] ?? id;
     for (var attempt = 0; attempt < 10; attempt++) {
-      final ctx = _msgKeys[keyId]?.currentContext;
+      final ctx = _msgKeys[id]?.currentContext;
       if (ctx != null) {
         await Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 300), alignment: 0.4, curve: Curves.easeOut);
-        _flash(keyId);
+        _flash(id);
         return;
       }
       if (!_scrollController.hasClients) return;
@@ -1482,10 +921,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           final n = _nameOf(uid).toLowerCase();
           return n != 'member' && (q.isEmpty || n.contains(q));
         }).take(6).toList();
-        if (_isAdmin && (q.isEmpty || 'all'.startsWith(q) || 'everyone'.startsWith(q))) results = ['__all__', ...results];
       }
     }
-    _scheduleDraftSave();
 
     final sameMentions = results.length == _mentionResults.length &&
         results.asMap().entries.every((e) => _mentionResults[e.key] == e.value);
@@ -1499,7 +936,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   void _insertMention(String uid) {
-    final name = uid == '__all__' ? 'all' : _nameOf(uid);
+    final name = _nameOf(uid);
     final text = _messageController.text;
     final sel = _messageController.selection;
     if (!sel.isValid) return;
@@ -1568,7 +1005,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final now = DateTime.now();
     if (_lastTypingWrite == null || now.difference(_lastTypingWrite!).inSeconds >= 3) {
       _lastTypingWrite = now;
-      if (_currentUserId != null && !_hideTypingOn) {
+      if (_currentUserId != null) {
         _typingDoc.set({'is_typing': true, 'at': FieldValue.serverTimestamp()}).catchError((_) {});
       }
     }
@@ -1587,110 +1024,105 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   // ═══════════════════════════════════════════════════════════════════════
   // SENDING
   // ═══════════════════════════════════════════════════════════════════════
-  Future<String?> _postMessage(
-    Map<String, dynamic> data, {
-    bool system = false,
-    bool silent = false,
-    bool skipSlow = false,
-    bool comment = false,
-    DateTime? expiresAt,
-  }) async {
-    final me = _currentUserId;
-    if (me == null) return null;
-    if (!system) {
-      final reason = comment ? _commentBlockReason() : (skipSlow ? _hardBlockReason() : _blockReason());
-      if (reason != null) {
-        _showSnack(reason);
-        return null;
-      }
-      final perm = _permReason(_permKeyFor(data));
-      if (perm != null) {
-        _showSnack(perm);
-        return null;
-      }
-      _lastSendAt = DateTime.now();
+  Future<String?> _postMessage(Map<String, dynamic> data, {bool system = false}) async {
+  final me = _currentUserId;
+  if (me == null) return null;
+  if (!system) {
+    final reason = _blockReason();
+    if (reason != null) {
+      _showSnack(reason);
+      return null;
     }
-    final msgId = const Uuid().v4();
-    var body = <String, dynamic>{...data};
-    if (!system) {
-      if (_chatData?['topics_enabled'] == true && _activeTopic != null && !body.containsKey('topic_id')) {
-        body['topic_id'] = _activeTopic;
-      }
-      final dis = (_chatData?['disappear_after'] as num?)?.toInt() ?? 0;
-      final exp = expiresAt ?? (dis > 0 ? DateTime.now().add(Duration(seconds: dis)) : null);
-      if (exp != null && !body.containsKey('expires_at')) body['expires_at'] = Timestamp.fromDate(exp);
-      if (silent) body['silent'] = true;
-      if (_e2eeOn) {
-        if (!_e2eeReady) {
-          _showSnack('Encryption key not ready yet. Try again shortly', kind: _ToastKind.warning, icon: Icons.lock_clock_rounded);
-          return null;
-        }
-        body = _e2eeSeal(body);
-      }
-    }
-    final payload = <String, dynamic>{
-      'id': msgId,
-      'sender_id': me,
-      'created_at': FieldValue.serverTimestamp(),
-      'is_read': false,
-      'read_by': [me],
-      'delivered_to': [me],
-      ...body,
-    };
-    // Do not await the server ack: the local snapshot already shows the message.
-    // If the server rejects it, the message turns into a "Not sent" row with a Retry button.
-    _msgs.doc(msgId).set(payload).catchError((e) {
-      _registerFailed(msgId, payload, e);
-    });
-    if (!_atBottom) {
-      Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
-    }
-    return msgId;
+    _lastSendAt = DateTime.now();
   }
+  final msgId = const Uuid().v4();
+  final payload = <String, dynamic>{
+    'id': msgId,
+    'sender_id': me,
+    'created_at': FieldValue.serverTimestamp(),
+    'is_read': false,
+    'read_by': [me],
+    'delivered_to': [me],
+    'sent_to_fcm': system ? true : false, // ✅ FCM FLAG
+    ...data,
+  };
+  
+  // 1. Save message
+  _msgs.doc(msgId).set(payload).catchError((e) {
+    _showSnack('Send failed: $e');
+  });
+  
+  if (!system) {
+    // 2. Update chat preview & unread counts
+    final updates = <Object, Object?>{
+      'last_message': _stripFormatting(_previewOf(payload)),
+      'last_message_at': FieldValue.serverTimestamp(),
+      'last_message_sender_id': me,
+    };
+    for (final uid in _memberIds()) {
+      if (uid != me) updates[FieldPath(['unread_counts', uid])] = FieldValue.increment(1);
+    }
+    _chatRef.update(updates).catchError((_) {});
 
-  Future<void> _sendText({bool silent = false, DateTime? scheduleAt}) async {
+    // 3. 🔔 INSTANT PING (Fetched securely from Firebase)
+    try {
+      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
+      final token = doc.data()?['github_token'];
+
+      if (token != null) {
+        http.post(
+          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/vnd.github.v3+json',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
+        ).catchError((e) {
+          debugPrint('GitHub ping failed: $e');
+          return http.Response('', 500);
+        });
+      }
+    } catch (e) {
+      debugPrint('GitHub ping exception: $e');
+    }
+  }
+  
+  if (!_atBottom) {
+    Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
+  }
+  return msgId;
+}
+  Future<void> _sendText() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
     if (_editingId != null) {
       await _commitEdit(text);
       return;
     }
-    final reason = _blockReason() ?? _permReason('send_text') ?? (_firstUrl(text) != null ? _permReason('send_links') : null);
+    final reason = _blockReason();
     if (reason != null) {
       _showSnack(reason);
       return;
     }
     final mentions = _collectMentions(text);
-    final mentionAll = _isAdmin && RegExp(r'(?:^|\s)@all(?=\s|$|[.,!?;:])').hasMatch(text);
-    final mentionIds = mentions.keys.toList();
-    final mentionNames = mentions.values.toList();
-    if (mentionAll) {
-      for (final u in _memberIds()) {
-        if (u != _currentUserId && !mentionIds.contains(u)) mentionIds.add(u);
-      }
-      mentionNames.add('all');
-    }
-    final reply = _takeReplyFields();
+    final replyId = _replyingTo;
+    final reply = replyId != null ? _findMessage(replyId) : null;
 
     _messageController.clear();
     _stopTyping();
-    _clearDraftNow();
-    HapticFeedback.lightImpact();
+    setState(() => _replyingTo = null);
 
-    final body = <String, dynamic>{
+    await _postMessage({
       'text': text,
       'type': 'text',
       'media_type': 'text',
-      ...reply,
-      if (mentionIds.isNotEmpty) 'mentions': mentionIds,
-      if (mentionNames.isNotEmpty) 'mention_names': mentionNames,
-      if (mentionAll) 'mention_all': true,
-    };
-    if (scheduleAt != null) {
-      await _scheduleMessage(body, scheduleAt, silent: silent);
-      return;
-    }
-    await _postMessage(body, silent: silent);
+      if (replyId != null) 'reply_to': replyId,
+      if (reply != null) 'reply_to_content': _stripFormatting(_previewOf(reply)),
+      if (reply != null) 'reply_to_sender': _nameOf(reply['sender_id']?.toString()),
+      if (mentions.isNotEmpty) 'mentions': mentions.keys.toList(),
+      if (mentions.isNotEmpty) 'mention_names': mentions.values.toList(),
+    });
   }
 
   Future<void> _commitEdit(String text) async {
@@ -1700,19 +1132,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     _messageController.clear();
     setState(() => _editingId = null);
     try {
-      var upd = <String, dynamic>{
-        'text': text,
-        'mentions': mentions.keys.toList(),
-        'mention_names': mentions.values.toList(),
-      };
-      if (_e2eeOn) upd = _e2eeSeal(upd);
       await _msgDoc(id).update({
-        ...upd,
+        'text': text,
         'edited': true,
         'edited_at': FieldValue.serverTimestamp(),
+        'mentions': mentions.keys.toList(),
+        'mention_names': mentions.values.toList(),
       });
       _syncOlder(id);
-      _showSnack('Message edited', kind: _ToastKind.success, icon: Icons.edit_rounded);
     } catch (e) {
       _showSnack('Edit failed: $e');
     }
@@ -1740,96 +1167,65 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         ? await _picker.pickImage(source: ImageSource.gallery, imageQuality: 90)
         : await _picker.pickVideo(source: ImageSource.gallery);
     if (x == null) return;
-    await _sendMediaBatch([_MediaToSend(file: File(x.path), isVideo: type == 'video')]);
+
+    final file = File(x.path);
+    final size = await file.length();
+    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    if (size > limit) {
+      _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+      return;
+    }
+
+    _showSnack('Uploading...');
+    final url = type == 'image'
+        ? await CloudinaryService.uploadImage(file, 'luma/groups')
+        : await CloudinaryService.uploadVideo(file, 'luma/groups');
+    if (url == null) {
+      _showSnack('Upload failed');
+      return;
+    }
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    await _postMessage({'type': type, 'media_type': type, 'media_url': url});
   }
 
   Future<void> _sendAssets(List<AssetEntity> assets) async {
-    final items = <_MediaToSend>[];
-    for (final a in assets) {
+    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    for (var i = 0; i < assets.length; i++) {
+      final a = assets[i];
       try {
         final file = await a.file;
         if (file == null) continue;
-        final isVideo = a.type == AssetType.video;
-        items.add(_MediaToSend(
-          file: file,
-          isVideo: isVideo,
-          width: a.orientatedWidth,
-          height: a.orientatedHeight,
-          duration: (isVideo && a.duration > 0) ? a.duration : 0,
-        ));
-      } catch (e) {
-        _showSnack('Send failed: $e');
-      }
-    }
-    await _sendMediaBatch(items);
-  }
-
-  /// Uploads every item first, then posts them one after another. When there is more
-  /// than one photo/video they share a `group_id`, so they are shown as one album
-  /// (like Telegram). View-once items are always sent on their own.
-  Future<void> _sendMediaBatch(List<_MediaToSend> items) async {
-    if (items.isEmpty) return;
-    final denied = _blockReason() ?? _permReason('send_media');
-    if (denied != null) {
-      _showSnack(denied);
-      return;
-    }
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
-    final grouped = items.length > 1 && !items.any((e) => e.viewOnce);
-    final gid = grouped ? const Uuid().v4() : null;
-    final ready = <_MediaToSend>[];
-    final urls = <String>[];
-    for (var i = 0; i < items.length; i++) {
-      final e = items[i];
-      try {
-        final size = await e.file.length();
+        final size = await file.length();
         if (size > limit) {
           _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
           continue;
         }
-        _showSnack(items.length > 1 ? 'Uploading ${i + 1}/${items.length}...' : 'Uploading...');
-        var url = e.isVideo
-            ? await CloudinaryService.uploadVideo(e.file, 'luma/groups')
-            : await CloudinaryService.uploadImage(e.file, 'luma/groups');
+        final isVideo = a.type == AssetType.video;
+        _showSnack('Uploading ${i + 1}/${assets.length}...');
+        final url = isVideo
+            ? await CloudinaryService.uploadVideo(file, 'luma/groups')
+            : await CloudinaryService.uploadImage(file, 'luma/groups');
         if (url == null) {
-          _failUpload(e.isVideo ? 'video' : 'image', e.file, () => _sendMediaBatch([e]));
+          _showSnack('Upload failed');
           continue;
         }
-        if (e.isVideo && e.transform.isNotEmpty) url = _cldInsert(url, e.transform);
-        ready.add(e);
-        urls.add(url);
-      } catch (err) {
-        _showSnack('Send failed: $err');
+        await _postMessage({
+          'type': isVideo ? 'video' : 'image',
+          'media_type': isVideo ? 'video' : 'image',
+          'media_url': url,
+          if (a.orientatedWidth > 0) 'width': a.orientatedWidth,
+          if (a.orientatedHeight > 0) 'height': a.orientatedHeight,
+          if (isVideo && a.duration > 0) 'duration': a.duration,
+        });
+      } catch (e) {
+        _showSnack('Send failed: $e');
       }
     }
-    _hideToast();
-    if (ready.isEmpty) return;
-    final reply = _takeReplyFields();
-    for (var i = 0; i < ready.length; i++) {
-      final e = ready[i];
-      final type = e.isVideo ? 'video' : 'image';
-      final body = <String, dynamic>{
-        'type': type,
-        'media_type': type,
-        'media_url': urls[i],
-      };
-      if (e.caption.isNotEmpty) body['text'] = e.caption;
-      if (e.width > 0) body['width'] = e.width;
-      if (e.height > 0) body['height'] = e.height;
-      if (e.isVideo && e.duration > 0) body['duration'] = e.duration;
-      if (e.viewOnce) body['view_once'] = true;
-      if (gid != null && ready.length > 1) {
-        body['group_id'] = gid;
-        body['group_index'] = i;
-        body['group_count'] = ready.length;
-      }
-      if (i == 0) body.addAll(reply);
-      await _postMessage(body, skipSlow: i > 0);
-    }
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
   }
 
   Future<void> _pickFromCamera({bool closeSheet = false}) async {
-    final reason = _blockReason() ?? _permReason('send_media');
+    final reason = _blockReason();
     if (reason != null) {
       _showSnack(reason);
       return;
@@ -1841,7 +1237,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       }
       final XFile? photo = await _picker.pickImage(source: ImageSource.camera);
       if (photo != null) {
-        await _sendMediaBatch([_MediaToSend(file: File(photo.path), isVideo: false)]);
+        _showSnack('Uploading...');
+        final url = await CloudinaryService.uploadImage(File(photo.path), 'luma/groups');
+        if (url != null && mounted) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          await _postMessage({'type': 'image', 'media_type': 'image', 'media_url': url});
+        } else {
+          _showSnack('Upload failed');
+        }
       }
     } catch (e) {
       _showSnack('Camera error: $e');
@@ -1853,7 +1256,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _startRecording() async {
     if (_isRecording || _recStarting) return;
-    final reason = _blockReason() ?? _permReason('send_voice');
+    final reason = _blockReason();
     if (reason != null) {
       _showSnack(reason);
       return;
@@ -1944,25 +1347,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final path = await _audioRecorder.stop();
     if (path == null) return;
 
-    final voiceDur = math.max(1, (ms / 1000).round());
-    Future<void> uploadVoice() async {
-      _showSnack('Uploading voice message...');
-      final url = await CloudinaryService.uploadAudio(File(path), 'luma/voices');
-      if (url == null) {
-        _failUpload('audio', File(path), uploadVoice);
-        return;
-      }
-      _hideToast();
-      await _postMessage({
-        'type': 'audio',
-        'media_type': 'audio',
-        'media_url': url,
-        'duration': voiceDur,
-        if (wave != null) 'waveform': wave,
-      });
+    _showSnack('Uploading voice message...');
+    final url = await CloudinaryService.uploadAudio(File(path), 'luma/voices');
+    if (url == null) {
+      _showSnack('Upload failed');
+      return;
     }
-
-    await uploadVoice();
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    await _postMessage({
+      'type': 'audio',
+      'media_type': 'audio',
+      'media_url': url,
+      'duration': math.max(1, (ms / 1000).round()),
+      if (wave != null) 'waveform': wave,
+    });
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -2181,6 +1579,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _deleteForEveryone(String id) async {
     try {
       await _msgDoc(id).update({'deleted_for_everyone': true, 'text': 'Deleted'});
+      _refreshLastPreview(id);
       if (_pins.any((p) => p['message_id'] == id)) await _unpin(id);
       _syncOlder(id);
     } catch (e) {
@@ -2260,12 +1659,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       if (m[k] != null) out[k] = m[k];
     }
     if (out['type'] == 'live_location') out['type'] = 'location';
-    if (m['type'] == 'poll') {
-      final pl = m['poll'];
-      out['type'] = 'text';
-      out['media_type'] = 'text';
-      out['text'] = '📊 ${pl is Map ? (pl['question'] ?? 'Poll') : 'Poll'}';
-    }
     out['forwarded_from'] = m['forwarded_from'] ?? _nameOf(m['sender_id']?.toString());
     out['forwarded_from_id'] = m['forwarded_from_id'] ?? m['sender_id'];
     return out;
@@ -2274,7 +1667,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _forwardMessages(List<Map<String, dynamic>> msgs) async {
     final me = _currentUserId;
     if (me == null) return;
-    final list = msgs.where((m) => m['type'] != 'system' && m['type'] != 'votekick' && m['view_once'] != true && m['_failed'] != true).toList();
+    final list = msgs.where((m) => m['type'] != 'system').toList();
     if (list.isEmpty) return;
     if (!_canForward) {
       _showSnack('Forwarding is restricted in this group');
@@ -2294,14 +1687,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         for (final m in list) {
           final newId = const Uuid().v4();
           batch.set(FirebaseFirestore.instance.collection('chats').doc(t.id).collection('messages').doc(newId), {
-            'id': newId,
-            'sender_id': me,
-            'created_at': FieldValue.serverTimestamp(),
-            'is_read': false,
-            'read_by': [me],
-            'delivered_to': [me],
-            ..._forwardPayload(m),
-          });
+  'id': newId,
+  'sender_id': me,
+  'created_at': FieldValue.serverTimestamp(),
+  'is_read': false,
+  'read_by': [me],
+  'delivered_to': [me],
+  'sent_to_fcm': false, // ✅ FCM FLAG FOR FORWARDS
+  ..._forwardPayload(m),
+});
         }
       }
       await batch.commit();
@@ -2430,12 +1824,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     return out;
   }
 
-  void _showSnack(String s, {_ToastKind? kind, String? title, IconData? icon, String? actionLabel, VoidCallback? onAction, Duration? duration}) {
+  void _showSnack(String s) {
     if (!mounted) return;
-    _LumaToast.show(context, s, kind: kind, title: title, icon: icon, actionLabel: actionLabel, onAction: onAction, duration: duration);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(s)));
   }
-
-  void _hideToast() => _LumaToast.hide();
 
   // ═══════════════════════════════════════════════════════════════════════
   // BUILD
@@ -2460,7 +1854,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
             padding: EdgeInsets.only(top: topInset),
             child: Column(
               children: [
-                _buildTopicBar(theme, isDark),
                 if (_pins.isNotEmpty) _buildPinnedBar(theme, isDark),
                 Expanded(child: _buildListArea(theme, isDark)),
                 _buildBottomArea(theme, isDark),
@@ -2473,8 +1866,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   // ─── Wallpaper ───
+  String? get _groupWallpaper {
+    final v = _chatData?['wallpaper'];
+    return (v is String && v.isNotEmpty) ? v : null;
+  }
+
   Widget _wallpaperLayer(bool isDark) {
-    final w = _wallpaper;
+    final w = _wallpaper ?? _groupWallpaper;
     if (w == null || w.isEmpty) return const SizedBox.shrink();
     try {
       if (w.startsWith('color:')) {
@@ -2603,18 +2001,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Row(children: [
-                              Flexible(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              if (_e2eeOn) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.lock_rounded, size: 13, color: Color(0xFF34C759))),
-                              if (_notifMuted) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.notifications_off_rounded, size: 13, color: theme.colorScheme.onSurface.withOpacity(0.5))),
-                            ]),
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15, fontWeight: FontWeight.w700),
+                            ),
                             Text(
                               _subtitle(),
                               maxLines: 1,
@@ -2708,7 +2100,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   // ─── Message list ───
   Widget _buildListArea(ThemeData theme, bool isDark) {
-    final list = _rows;
+    final list = _visible;
     Widget body;
     if (_currentUserId == null) {
       body = const Center(child: Text('Please sign in again to use this chat'));
@@ -2862,10 +2254,191 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
   }
 
+  // ─── Push notifications ───
+  StreamSubscription<String>? _tokenRefreshSub;
+
+  Future<void> _registerPushToken() async {
+    final me = _currentUserId;
+    if (me == null) return;
+    try {
+      final fm = FirebaseMessaging.instance;
+      await fm.requestPermission(alert: true, badge: true, sound: true);
+      final token = await fm.getToken();
+      if (token != null) await _saveFcmToken(me, token);
+      _tokenRefreshSub ??= fm.onTokenRefresh.listen((t) => _saveFcmToken(me, t));
+    } catch (_) {}
+  }
+
+  Future<void> _saveFcmToken(String uid, String token) {
+  // ✅ FIX: Save to the 'devices' subcollection so GitHub can find it
+  return FirebaseFirestore.instance
+      .collection('users')
+      .doc(uid)
+      .collection('devices')
+      .doc(token)
+      .set({
+        'token': token,
+        'platform': Platform.isIOS ? 'ios' : 'android',
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+}
+
+  // ─── Wallpaper notice + set as profile picture ───
+  void _postWallpaperNotice(String url) {
+    _postMessage({
+      'type': 'system',
+      'media_type': 'system',
+      'content': '${_nameOf(_currentUserId)} changed the chat wallpaper',
+      'system_kind': 'wallpaper',
+      'media_url': url,
+    }, system: true);
+  }
+
+  Widget _wallpaperRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
+    final url = m['media_url'].toString();
+    final mine = m['sender_id'] == _currentUserId;
+    final text = (m['content'] ?? '').toString();
+    return Center(
+      child: Container(
+        width: 240,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xCC1F2C34) : Colors.white.withOpacity(0.9),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withOpacity(0.75))),
+            const SizedBox(height: 6),
+            GestureDetector(
+              onTap: () => _openFullAvatar(url, 'Wallpaper'),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: CachedNetworkImage(imageUrl: url, height: 120, width: 220, fit: BoxFit.cover),
+              ),
+            ),
+            if (!mine)
+              TextButton.icon(
+                onPressed: () => _setAsMyAvatar(url),
+                icon: const Icon(Icons.account_circle_outlined, size: 18),
+                label: const Text('Set as my profile picture'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setAsMyAvatar(String url) async {
+    final me = _currentUserId;
+    if (me == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(me).set({_kUserAvatarField: url}, SetOptions(merge: true));
+      _showSnack('Profile picture updated');
+    } catch (e) {
+      _showSnack('Could not update: $e');
+    }
+  }
+
+  void _openFullAvatar(String url, String title) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(title)),
+          body: Center(child: InteractiveViewer(maxScale: 5, child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain))),
+        ),
+      ),
+    );
+  }
+
+  // ─── Location: map app chooser ───
+  void _showLocationOptions(double lat, double lng, String msgId, bool isLive) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF17212B) : Colors.white;
+
+    Future<void> openExternal(String url) async {
+      Navigator.of(context).pop();
+      try {
+        final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        if (!ok) _showSnack('No app found to open this');
+      } catch (_) {
+        _showSnack('No app found to open this');
+      }
+    }
+
+    Widget tile(IconData icon, String label, VoidCallback onTap) => ListTile(
+          leading: Icon(icon, color: _kAccent),
+          title: Text(label),
+          onTap: onTap,
+        );
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => SafeArea(
+        child: Container(
+          margin: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              const Text('Open location with', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              const SizedBox(height: 6),
+              tile(Icons.map_outlined, 'Choose a map app', () => openExternal('geo:$lat,$lng?q=$lat,$lng(Location)')),
+              tile(Icons.navigation_outlined, 'Google Maps', () => openExternal('https://www.google.com/maps/search/?api=1&query=$lat,$lng')),
+              tile(Icons.alt_route, 'Waze', () => openExternal('https://waze.com/ul?ll=$lat,$lng&navigate=yes')),
+              tile(Icons.map, 'Apple Maps', () => openExternal('https://maps.apple.com/?ll=$lat,$lng&q=Location')),
+              tile(Icons.local_taxi_outlined, 'Uber', () => openExternal(
+                  'https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[latitude]=$lat&dropoff[longitude]=$lng')),
+              tile(Icons.open_in_new, 'Open in Luma map', () {
+                Navigator.of(sheetCtx).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => _LocationViewerScreen(chatId: widget.chatId, msgId: msgId, lat: lat, lng: lng, live: isLive),
+                  ),
+                );
+              }),
+              tile(Icons.copy, 'Copy coordinates', () {
+                Navigator.of(sheetCtx).pop();
+                Clipboard.setData(ClipboardData(text: '$lat, $lng'));
+                _showSnack('Coordinates copied');
+              }),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─── Delete for everyone: keep the group's last-message preview accurate ───
+  Future<void> _refreshLastPreview(String deletedId) async {
+    Map<String, dynamic>? last;
+    for (final m in _visible) {
+      if (m['id'] == deletedId || m['type'] == 'system' || m['deleted_for_everyone'] == true) continue;
+      last = m;
+      break;
+    }
+    try {
+      await _chatRef.update({
+        'last_message': last == null ? '' : _stripFormatting(_previewOf(last)),
+        'last_message_at': last?['created_at'] ?? FieldValue.serverTimestamp(),
+        'last_message_sender_id': last?['sender_id'] ?? _currentUserId,
+      });
+    } catch (_) {}
+  }
+
   Widget _systemRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
     final text = (m['content'] ?? m['text'] ?? '').toString();
     final target = m['target_id']?.toString();
     final kind = m['system_kind']?.toString();
+    if (kind == 'wallpaper' && m['media_url'] != null) return _wallpaperRow(m, theme, isDark);
     return Center(
       child: GestureDetector(
         onTap: (kind == 'pin' && target != null) ? () => _jumpToMessage(target) : null,
@@ -2899,8 +2472,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (m['_pending'] == true) return Icon(Icons.access_time, size: 13, color: base);
     final rb = m['read_by'];
     final dt = m['delivered_to'];
-    if (m['_failed'] == true) return const Icon(Icons.error_outline, size: 14, color: Color(0xFFFF453A));
-    final readByOther = _readReceiptsOn && ((rb is List && rb.any((e) => e != me)) || m['is_read'] == true);
+    final readByOther = (rb is List && rb.any((e) => e != me)) || m['is_read'] == true;
     if (readByOther) return const Icon(Icons.done_all, size: 15, color: Color(0xFF4FC3F7));
     final deliveredToOther = dt is List && dt.any((e) => e != me);
     if (deliveredToOther) return Icon(Icons.done_all, size: 15, color: base);
@@ -2917,8 +2489,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     bool isDark,
   ) {
     if (m['type'] == 'system') return _systemRow(m, theme, isDark);
-    if (m['_failed'] == true) return _failedRow(m, theme, isDark);
-    if (m['type'] == 'votekick') return _voteKickRow(m, theme, isDark);
 
     final id = m['id'].toString();
     final senderId = m['sender_id']?.toString();
@@ -2947,7 +2517,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
     final screenW = MediaQuery.of(context).size.width;
     final maxW = math.min(screenW * 0.70, 320.0);
-    final mediaW = m['_album'] is List ? math.min(screenW * 0.70, 300.0) : math.min(screenW * 0.60, 250.0);
+    final mediaW = math.min(screenW * 0.60, 250.0);
     final nameColor = _colorForUid(senderId);
     final role = senderId != null ? _roleOf(senderId) : 'member';
     final metaColor = theme.colorScheme.onSurface.withOpacity(0.5);
@@ -2962,14 +2532,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final hideText = type == 'location' || type == 'live_location' || type == 'contact';
     final hasCaption = text.isNotEmpty && !hideText;
     final bareMedia = isSticker || (isVisual && !hasCaption);
-    final hasReply = m['reply_to'] != null || m['reply_to_content'] != null;
+    final hasReply = m['reply_to'] != null;
     final hasLink = type == 'text' && _firstUrl(text) != null;
     final inlineMeta = hasCaption && !hasLink && !isSticker;
-    final metaW = (isMe ? 64.0 : 42.0) +
-        (m['edited'] == true ? 40.0 : 0.0) +
-        (_starred.contains(id) ? 15.0 : 0.0) +
-        (m['expires_at'] != null ? 15.0 : 0.0) +
-        (m['silent'] == true ? 15.0 : 0.0);
+    final metaW = (isMe ? 64.0 : 42.0) + (m['edited'] == true ? 40.0 : 0.0);
     final hasForward = m['forwarded_from'] != null;
 
     Widget metaRow({bool overlay = false}) {
@@ -2977,9 +2543,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (m['silent'] == true) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.notifications_off_outlined, size: 11, color: c)),
-          if (m['expires_at'] != null) Padding(padding: const EdgeInsets.only(right: 3), child: Icon(Icons.timer_outlined, size: 12, color: c)),
-          if (_starred.contains(id)) const Padding(padding: EdgeInsets.only(right: 3), child: Icon(Icons.star_rounded, size: 13, color: Color(0xFFFFB400))),
           if (m['edited'] == true)
             Padding(
               padding: const EdgeInsets.only(right: 4),
@@ -3021,7 +2584,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  _titleOf(senderId) ?? (role == 'owner' ? 'owner' : 'admin'),
+                  role == 'owner' ? 'owner' : 'admin',
                   style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: role == 'owner' ? const Color(0xFFB8860B) : _kAccent),
                 ),
               ),
@@ -3044,6 +2607,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       textTop: textTop,
     );
 
+    final noBubble = (const ['image', 'video', 'gif', 'location', 'live_location'].contains(type) ||
+            (type == 'text' && isSingleEmoji(text))) &&
+        m['view_once'] != true;
     Widget bubble;
     if (isSticker) {
       final bits = <Widget>[];
@@ -3091,8 +2657,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       }
       if (hasReply) kids.add(_quotedReply(m, flushTop: nameRow == null && !hasForward));
       kids.addAll(contents);
-      final threadChip = _threadChip(m, isMe);
-      if (threadChip != null) kids.add(threadChip);
       if (!bareMedia && !inlineMeta) {
         kids.add(Padding(
           padding: const EdgeInsets.fromLTRB(10, 2, 10, 5),
@@ -3115,7 +2679,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         width: isVisual ? mediaW : null,
         constraints: isVisual ? null : BoxConstraints(maxWidth: maxW),
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
+        decoration: noBubble
+          ? null
+          : BoxDecoration(
           color: bubbleColor,
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -3125,7 +2691,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           ),
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 2, offset: const Offset(0, 1))],
         ),
-        child: col,
+        child: noBubble
+            ? Align(
+                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                widthFactor: 1,
+                heightFactor: 1,
+                child: IntrinsicWidth(child: col),
+              )
+            : col,
       );
     }
 
@@ -3317,10 +2890,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final mine = msg['sender_id'] == _currentUserId && msg['id'] == _liveMsgId;
 
     return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => _LocationViewerScreen(chatId: widget.chatId, msgId: msg['id'], lat: lat, lng: lng, live: isLive)),
-      ),
+      onTap: () => _showLocationOptions(lat, lng, msg['id'].toString(), isLive),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3329,16 +2899,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
             child: SizedBox(
               width: 220,
               height: 140,
-              child: AbsorbPointer(
-                child: FlutterMap(
-                  key: ValueKey('map_${msg['id']}_${lat}_$lng'),
-                  options: MapOptions(initialCenter: pos, initialZoom: 15, interactionOptions: const InteractionOptions(flags: InteractiveFlag.none)),
-                  children: [
-                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.lumachat.app'),
-                    MarkerLayer(markers: [Marker(point: pos, width: 36, height: 36, child: const Icon(Icons.location_on, color: Colors.red, size: 36))]),
-                  ],
-                ),
-              ),
+              child: LumaMap(lat: lat, lng: lng, zoom: 15, interactive: false),
             ),
           ),
           const SizedBox(height: 6),
@@ -3408,26 +2969,19 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   void _showMessageMenu(Map<String, dynamic> m) {
-    if (m['type'] == 'system' || m['_failed'] == true || m['type'] == 'votekick') return;
+    if (m['type'] == 'system') return;
     HapticFeedback.selectionClick();
     final me = _currentUserId;
     final id = m['id'].toString();
     final isMine = m['sender_id'] == me;
     final type = (m['type'] ?? 'text').toString();
     final text = (m['text'] ?? '').toString();
-    final once = m['view_once'] == true;
     final isTextual = type == 'text' && text.isNotEmpty;
-    final hasDownload = !once && m['media_url'] != null && (type == 'image' || type == 'video' || type == 'file' || type == 'audio');
+    final hasDownload = m['media_url'] != null && (type == 'image' || type == 'video' || type == 'file' || type == 'audio');
     final pinned = _pins.any((p) => p['message_id'] == id);
     final canEdit = isMine && type == 'text' && (_isAdmin || _chatData?['members_can_edit'] != false);
     final canDeleteAll = isMine || _isAdmin;
-    final canReply = _hardBlockReason() == null && !once;
-    final album = m['_album'] is List ? List<Map<String, dynamic>>.from(m['_album'] as List) : null;
-    final starred = _starred.contains(id);
-    final senderId = m['sender_id']?.toString();
-    final canPrivate = !isMine && senderId != null && _memberIds().length > 2 && _currentUserId != null && !once;
-    final isPoll = type == 'poll';
-    final pollOwner = isPoll && (isMine || _isAdmin);
+    final canReply = _hardBlockReason() == null;
 
     showModalBottomSheet(
       context: context,
@@ -3481,62 +3035,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       close();
                       _startReply(m);
                     }),
-                  if (canPrivate)
-                    _menuTile(Icons.chat_bubble_outline, 'Reply privately', () {
-                      close();
-                      _replyPrivately(m);
-                    }),
                   if (isTextual)
                     _menuTile(Icons.copy, 'Copy', () {
                       close();
                       Clipboard.setData(ClipboardData(text: text));
                       _showSnack('Copied');
                     }),
-                  if (isTextual)
-                    _menuTile(Icons.g_translate, _translations.containsKey(id) ? 'Show original' : 'Translate', () {
+                  if (_canForward)
+                    _menuTile(Icons.redo_rounded, 'Forward', () {
                       close();
-                      _toggleInlineTranslate(m);
-                    }),
-                  if (_canForward && !once && !isPoll || (_canForward && isPoll))
-                    _menuTile(Icons.forward, 'Forward', () {
-                      close();
-                      _forwardMessages(album ?? [m]);
-                    }),
-                  if (!once)
-                    _menuTile(starred ? Icons.star_rounded : Icons.star_border_rounded, starred ? 'Unstar' : 'Star', () {
-                      close();
-                      _toggleStar(m);
+                      _forwardMessages([m]);
                     }),
                   if (_canPin)
                     _menuTile(pinned ? Icons.push_pin_outlined : Icons.push_pin, pinned ? 'Unpin' : 'Pin', () {
                       close();
                       pinned ? _unpin(id) : _pinMessage(m);
                     }),
-                  if (_hasThread(m))
-                    _menuTile(Icons.forum_outlined, 'View thread', () {
-                      close();
-                      _openThread(m);
-                    }),
                   if (canEdit)
                     _menuTile(Icons.edit, 'Edit', () {
                       close();
                       _startEdit(m);
-                    }),
-                  if (pollOwner) ...[
-                    _menuTile(Icons.edit_note_rounded, 'Edit poll', () {
-                      close();
-                      _editPoll(m);
-                    }),
-                    if (!_pollClosed(m))
-                      _menuTile(Icons.stop_circle_outlined, 'Stop poll', () async {
-                        close();
-                        if (await _confirm('Stop this poll?', 'Nobody will be able to vote after this.')) _closePoll(m);
-                      }),
-                  ],
-                  if (isMine && !once)
-                    _menuTile(Icons.done_all, 'Message info', () {
-                      close();
-                      _showMessageInfo(m);
                     }),
                   if (hasDownload)
                     _menuTile(Icons.download, 'Download', () {
@@ -3567,13 +3085,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                   }),
                   _menuTile(Icons.visibility_off_outlined, 'Delete for me', () {
                     close();
-                    _deleteMany(album ?? [m], everyone: false);
+                    _deleteForMe(id);
                   }, color: Colors.red),
                   if (canDeleteAll)
                     _menuTile(Icons.delete, 'Delete for everyone', () async {
                       close();
-                      if (await _confirm(album != null ? 'Delete ${album.length} items?' : 'Delete message?', 'This removes it for everyone in the group.')) {
-                        _deleteMany(album ?? [m], everyone: true);
+                      if (await _confirm('Delete message?', 'This removes it for everyone in the group.')) {
+                        _deleteForEveryone(id);
                       }
                     }, color: Colors.red),
                   const SizedBox(height: 6),
@@ -3681,7 +3199,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         void close() => Navigator.pop(sheetCtx);
@@ -3689,7 +3206,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           child: Container(
             margin: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-            child: SingleChildScrollView(child: Column(
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(height: 6),
@@ -3705,7 +3222,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                   close();
                   _openSearch(tab: 1);
                 }),
-                ..._moreMenuExtras(close),
                 if (_pins.isNotEmpty)
                   _menuTile(Icons.push_pin_outlined, 'Pinned messages (${_pins.length})', () {
                     close();
@@ -3726,7 +3242,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                   }, color: Colors.red),
                 const SizedBox(height: 6),
               ],
-            )),
+            ),
           ),
         );
       },
@@ -3746,7 +3262,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           avatarOf: (uid) => _avatarOf(uid),
           memberIds: _memberIds(),
           roleOf: _roleOf,
-          isOnline: (uid) => _isOnlineVisible(uid),
+          isOnline: (uid) => _userCache[uid]?[_kUserOnlineField] == true,
           meId: _currentUserId,
         ),
       ),
@@ -3839,17 +3355,29 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _setWallpaper(String? value) async {
     final me = _currentUserId;
     if (me == null) return;
-    setState(() => _wallpaper = value);
+    if (!_isAdmin) {
+      _showSnack('Only admins can change the group wallpaper');
+      return;
+    }
     try {
-      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
-        'chat_wallpapers': {widget.chatId: value ?? FieldValue.delete()},
-      }, SetOptions(merge: true));
+      await _chatRef.update(<Object, Object?>{
+        'wallpaper': value ?? FieldValue.delete(),
+      });
+      _postMessage({
+        'type': 'system',
+        'media_type': 'system',
+        'content': value == null
+            ? '${_nameOf(me)} removed the group wallpaper'
+            : '${_nameOf(me)} changed the group wallpaper',
+        'system_kind': 'wallpaper',
+        if (value != null && value.startsWith('http')) 'media_url': value,
+      }, system: true);
     } catch (e) {
       _showSnack('Could not save wallpaper: $e');
     }
   }
 
-  Future<void> _pickWallpaperFromGallery() async {
+  Future<void> _pickWallpaperFromGallery({bool forEveryone = false}) async {
     final picked = await _pickFromCustomGallery(type: RequestType.image, title: 'Choose wallpaper');
     if (picked == null || picked.isEmpty || !mounted) return;
     final file = await picked.first.file;
@@ -3865,11 +3393,28 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       _showSnack('Upload failed');
       return;
     }
-    _hideToast();
-    await _setWallpaper(url);
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (forEveryone) {
+      await _setWallpaper(url);
+    } else {
+      await _setPersonalWallpaper(url);
+    }
   }
 
-  Widget _wallpaperSwatch(String value) {
+  Future<void> _setPersonalWallpaper(String? value) async {
+    final me = _currentUserId;
+    if (me == null) return;
+    setState(() => _wallpaper = value);
+    try {
+      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
+        'chat_wallpapers': {widget.chatId: value ?? FieldValue.delete()},
+      }, SetOptions(merge: true));
+    } catch (e) {
+      _showSnack('Could not save wallpaper: $e');
+    }
+  }
+
+  Widget _wallpaperSwatch(String value, bool everyone) {
     BoxDecoration deco;
     try {
       if (value.startsWith('color:')) {
@@ -3884,11 +3429,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     } catch (_) {
       deco = BoxDecoration(color: Colors.grey, borderRadius: BorderRadius.circular(12));
     }
-    final selected = _wallpaper == value;
+    final selected = everyone ? _groupWallpaper == value : _wallpaper == value;
     return GestureDetector(
       onTap: () {
         Navigator.pop(context);
-        _setWallpaper(value);
+        if (everyone) {
+          _setWallpaper(value);
+        } else {
+          _setPersonalWallpaper(value);
+        }
       },
       child: Container(
         decoration: deco.copyWith(border: Border.all(color: selected ? _kAccent : Colors.black12, width: selected ? 3 : 1)),
@@ -3899,54 +3448,72 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   void _showWallpaperSheet() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    bool everyone = false;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Chat wallpaper', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 150,
-                child: GridView.count(
-                  crossAxisCount: 6,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: _kWallpaperPresets.map(_wallpaperSwatch).toList(),
-                ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final hasSet = everyone ? _groupWallpaper != null : _wallpaper != null;
+          return SafeArea(
+            child: Container(
+              margin: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Chat wallpaper', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  if (_isAdmin) ...[
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      ChoiceChip(label: const Text('Just me'), selected: !everyone, onSelected: (_) => setSheet(() => everyone = false)),
+                      const SizedBox(width: 8),
+                      ChoiceChip(label: const Text('Everyone in group'), selected: everyone, onSelected: (_) => setSheet(() => everyone = true)),
+                    ]),
+                  ],
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 150,
+                    child: GridView.count(
+                      crossAxisCount: 6,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: _kWallpaperPresets.map((v) => _wallpaperSwatch(v, everyone)).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: const Text('Choose from gallery'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _pickWallpaperFromGallery(forEveryone: everyone);
+                    },
+                  ),
+                  if (hasSet)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
+                      title: Text(everyone ? 'Remove group wallpaper' : 'Remove my wallpaper', style: const TextStyle(color: Colors.red)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        if (everyone) {
+                          _setWallpaper(null);
+                        } else {
+                          _setPersonalWallpaper(null);
+                        }
+                      },
+                    ),
+                ],
               ),
-              const SizedBox(height: 8),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('Choose from gallery'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickWallpaperFromGallery();
-                },
-              ),
-              if (_wallpaper != null)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.hide_image_outlined, color: Colors.red),
-                  title: const Text('Remove wallpaper', style: TextStyle(color: Colors.red)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _setWallpaper(null);
-                  },
-                ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -3960,7 +3527,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (_multiSelectMode) {
       main = _buildMultiSelectBar(theme, isDark);
     } else if (hardBlock != null) {
-      main = (!_isMember && _currentUserId != null) ? _buildJoinBar(isDark, hardBlock) : _buildBlockedBar(hardBlock, isDark);
+      main = _buildBlockedBar(hardBlock, isDark);
     } else {
       main = _buildComposer(theme, isDark);
     }
@@ -3972,10 +3539,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         if (showBars && _replyingTo != null) _buildReplyBar(theme, isDark),
         if (showBars && _editingId != null) _buildEditBar(theme, isDark),
         if (showBars && _mentionResults.isNotEmpty) _buildMentionList(theme, isDark),
-        if (showBars && _hasSelection) _buildFormatBar(theme, isDark),
+        
         if (showBars && _slowSeconds > 0 && !_isAdmin) _buildSlowBanner(theme, isDark),
         if (_liveUntil != null) _buildLiveBar(theme),
-        _buildInfoStrip(isDark),
         SafeArea(
           top: false,
           bottom: _activePanel == null,
@@ -4133,7 +3699,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Widget _buildMultiSelectBar(ThemeData theme, bool isDark) {
-    final selected = _expandSelection(_visible.where((m) => _selectedIds.contains(m['id'])).toList());
+    final selected = _visible.where((m) => _selectedIds.contains(m['id'])).toList();
     final canDeleteAll = selected.isNotEmpty && selected.every((m) => m['sender_id'] == _currentUserId || _isAdmin);
     return Container(
       height: 52,
@@ -4169,7 +3735,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         ),
         if (_canForward)
           IconButton(
-            icon: const Icon(Icons.forward),
+            icon: const Icon(Icons.redo_rounded),
             onPressed: selected.isEmpty ? null : () => _forwardMessages(selected),
           ),
         IconButton(
@@ -4244,6 +3810,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                         child: TextField(
                           controller: _messageController,
                           focusNode: _messageFocus,
+                          contextMenuBuilder: (ctx, state) => LumaSelectionToolbar(
+                            state: state,
+                            onFormat: (o) => _wrapSelection(o),
+                          ),
                           minLines: 1,
                           maxLines: 5,
                           textCapitalization: TextCapitalization.sentences,
@@ -4318,7 +3888,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       child: Center(child: icon),
     );
     if (showSend) {
-      return GestureDetector(onTap: () => _sendText(), onLongPress: _showSendOptions, child: circle);
+      return GestureDetector(onTap: _sendText, child: circle);
     }
     return GestureDetector(
       onTap: () => _showSnack('Hold to record, release to send'),
@@ -4372,12 +3942,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
     if (_activePanel == 'sticker') {
-      content = _StickerPanel(
+      content = StickerPanel(
         key: const ValueKey('sticker_panel'),
         uid: _currentUserId ?? '',
-        apiKey: _kGiphyApiKey,
+        ownerName: _nameOf(_currentUserId),
         onSend: (u, p) => _sendSticker(u, packId: p),
-        onCreate: _createStickerFlow,
+        trending: _GiphyPanel(
+          key: const ValueKey('giphy_stickers'),
+          isSticker: true,
+          apiKey: _kGiphyApiKey,
+          onSelected: (u) => _sendSticker(u),
+        ),
       );
     } else if (_activePanel == 'gif') {
       content = _GiphyPanel(key: const ValueKey('giphy_gifs'), isSticker: false, apiKey: _kGiphyApiKey, onSelected: _sendGif);
@@ -4555,12 +4130,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
   }
 
-  Widget _mediaTile(Map<String, dynamic> m, String url, bool isVideo, double w, bool isMe, Widget? overlayMeta, {double? forceH}) {
+  Widget _mediaTile(Map<String, dynamic> m, String url, bool isVideo, double w, bool isMe, Widget? overlayMeta) {
     final mw = (m['width'] as num?)?.toDouble();
     final mh = (m['height'] as num?)?.toDouble();
     var ratio = (mw != null && mh != null && mw > 0 && mh > 0) ? mw / mh : 0.8;
-    ratio = ratio.clamp(0.62, 1.2).toDouble();
-    final h = forceH ?? (w / ratio);
+    ratio = ratio.clamp(0.55, 0.8).toDouble();
+    final h = w / ratio;
     final local = _localForMessage(m);
     final unlocked = local != null || isMe;
     final dur = (m['duration'] as num?)?.toInt();
@@ -4691,19 +4266,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
     switch (type) {
       case 'image':
-      case 'video':
-        if (url != null) {
-          if (m['_album'] is List) {
-            out.add(_albumGrid(m, mediaW, isMe, bare ? overlayMeta : null));
-          } else if (m['view_once'] == true) {
-            out.add(_viewOnceTile(m, isMe, mediaW, bare ? overlayMeta : null));
-          } else {
-            out.add(_mediaTile(m, url, type == 'video', mediaW, isMe, bare ? overlayMeta : null));
-          }
-        }
+        if (url != null) out.add(_mediaTile(m, url, false, mediaW, isMe, bare ? overlayMeta : null));
         break;
-      case 'poll':
-        out.add(padded(_buildPollBubble(m, isMe, theme, isDark)));
+      case 'video':
+        if (url != null) out.add(_mediaTile(m, url, true, mediaW, isMe, bare ? overlayMeta : null));
         break;
       case 'gif':
         if (url != null) {
@@ -4735,11 +4301,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           out.add(GestureDetector(
             onTap: _multiSelectMode ? null : () => _showStickerPack(m),
             child: SizedBox(
-              width: 150,
-              height: 150,
+              width: 120,
+              height: 120,
               child: Stack(
                 children: [
-                  Positioned.fill(child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain)),
+                  Positioned.fill(child: StickerGif(url: url, size: 120, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
@@ -4765,7 +4331,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     }
 
     final hideText = type == 'location' || type == 'live_location' || type == 'contact';
-    if (!hideText && text.isNotEmpty) {
+    if (!hideText && text.isNotEmpty && type == 'text' && isSingleEmoji(text)) {
+      out.add(Padding(
+        padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
+        child: EmojiEffect(emoji: text.trim(), size: 40),
+      ));
+    } else if (!hideText && text.isNotEmpty) {
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
       final rich = _RichMessageText(
         text: text,
@@ -4783,8 +4354,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       if (link != null) {
         out.add(Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 0), child: _LinkPreviewCard(url: link)));
       }
-      final tw = _translationBlock(m, isDark);
-      if (tw != null) out.add(tw);
     }
     return out;
   }
@@ -4817,7 +4386,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   void _openViewer(Map<String, dynamic> m) {
     final all = _visible.where((x) {
       final t = (x['type'] ?? '').toString();
-      return (t == 'image' || t == 'video') && x['media_url'] != null && x['deleted_for_everyone'] != true && x['view_once'] != true;
+      return (t == 'image' || t == 'video') && x['media_url'] != null && x['deleted_for_everyone'] != true;
     }).toList().reversed.toList();
     var idx = all.indexWhere((x) => x['id'] == m['id']);
     if (idx < 0) {
@@ -4879,16 +4448,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Map<String, dynamic> _takeReplyFields() {
-    final ext = _externalReply;
-    if (ext != null) {
-      if (mounted) setState(() => _externalReply = null);
-      return {
-        'reply_to_content': (ext['text'] ?? 'Message').toString(),
-        'reply_to_sender': (ext['sender'] ?? 'Message').toString(),
-        'reply_to_chat': ext['chat_id'],
-        'reply_private': true,
-      };
-    }
     final replyId = _replyingTo;
     if (replyId == null) return {};
     final reply = _findMessage(replyId);
@@ -4902,19 +4461,43 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _sendEdited(List<_EditedMedia> list) async {
     if (list.isEmpty) return;
-    await _sendMediaBatch([
-      for (final e in list)
-        _MediaToSend(
-          file: e.file,
-          isVideo: e.isVideo,
-          caption: e.caption,
-          width: e.width,
-          height: e.height,
-          duration: (e.isVideo && e.duration > 0) ? e.duration.round() : 0,
-          transform: e.isVideo ? _videoTransform(e.trimStart, e.trimEnd, e.mute) : '',
-          viewOnce: e.viewOnce,
-        ),
-    ]);
+    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    var first = true;
+    for (var i = 0; i < list.length; i++) {
+      final e = list[i];
+      try {
+        final size = await e.file.length();
+        if (size > limit) {
+          _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+          continue;
+        }
+        _showSnack('Uploading ${i + 1}/${list.length}...');
+        var url = e.isVideo ? await CloudinaryService.uploadVideo(e.file, 'luma/groups') : await CloudinaryService.uploadImage(e.file, 'luma/groups');
+        if (url == null) {
+          _showSnack('Upload failed');
+          continue;
+        }
+        if (e.isVideo) {
+          final t = _videoTransform(e.trimStart, e.trimEnd, e.mute);
+          if (t.isNotEmpty) url = _cldInsert(url, t);
+        }
+        final reply = first ? _takeReplyFields() : <String, dynamic>{};
+        first = false;
+        await _postMessage({
+          'type': e.isVideo ? 'video' : 'image',
+          'media_type': e.isVideo ? 'video' : 'image',
+          'media_url': url,
+          if (e.caption.isNotEmpty) 'text': e.caption,
+          if (e.width > 0) 'width': e.width,
+          if (e.height > 0) 'height': e.height,
+          if (e.isVideo && e.duration > 0) 'duration': e.duration.round(),
+          ...reply,
+        });
+      } catch (err) {
+        _showSnack('Send failed: $err');
+      }
+    }
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -4957,7 +4540,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       }, SetOptions(merge: true));
       await fs.collection('user_settings').doc(me).set({'sticker_pack_ids': FieldValue.arrayUnion([packId])}, SetOptions(merge: true));
       if (!mounted) return;
-      _hideToast();
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       _showSnack('Sticker added to My Stickers');
       setState(() => _activePanel = 'sticker');
     } catch (err) {
@@ -4987,7 +4570,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   // ═══════════════════════════════════════════════════════════════════════
   String _statusOf(Map<String, dynamic>? u) {
     if (u == null) return '';
-    if (u['hide_last_seen'] == true) return 'last seen recently';
     if (u[_kUserOnlineField] == true) return 'online';
     final ls = u['last_seen'] ?? u['last_active'];
     if (ls is Timestamp) {
@@ -5042,8 +4624,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         'content': '${_nameOf(_currentUserId)} removed ${_nameOf(uid)}',
         'system_kind': 'remove',
       }, system: true);
-      _logAdmin('remove_member', target: uid);
-      _e2eeRotate();
     } catch (e) {
       _showSnack('Failed: $e');
     }
@@ -5219,6 +4799,20 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                             _insertMention(uid);
                             _messageFocus.requestFocus();
                           }, card),
+                        if (!isMe)
+                          _profileAction(Icons.chat_bubble_outline, 'Message', () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ChatScreen(
+                                  otherUserId: uid,
+                                  chatName: _nameOf(uid),
+                                  chatAvatar: _avatarOf(uid),
+                                ),
+                              ),
+                            );
+                          }, card),
                         _profileAction(Icons.photo_library_outlined, 'Media', () {
                           Navigator.pop(ctx);
                           _openSearch(tab: 1);
@@ -5264,7 +4858,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                               title: Text(role == 'admin' ? 'Dismiss as admin' : 'Promote to admin'),
                               onTap: () {
                                 _setMemberField(uid, 'role', role == 'admin' ? 'member' : 'admin');
-                                _logAdmin(role == 'admin' ? 'demote' : 'promote', target: uid);
                                 _postMessage({
                                   'type': 'system',
                                   'media_type': 'system',
@@ -5273,7 +4866,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                                 }, system: true);
                               },
                             ),
-                          ..._manageTiles(ctx, uid, role),
                           ListTile(
                             leading: const Icon(Icons.person_remove_outlined, color: Colors.red),
                             title: const Text('Remove from group', style: TextStyle(color: Colors.red)),
@@ -5286,19 +4878,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       ),
                     ),
                   ],
-                  if (!canManage && uid != _currentUserId && _isMember && _roleOf(uid) == 'member' && _chatData?['votekick_threshold'] != null && _chatData?['votekick_threshold'] != 0)
-                    Container(
-                      margin: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(14)),
-                      child: ListTile(
-                        leading: const Icon(Icons.how_to_vote_outlined, color: Colors.red),
-                        title: const Text('Start vote to remove', style: TextStyle(color: Colors.red)),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _startVoteKick(uid);
-                        },
-                      ),
-                    ),
                   const SizedBox(height: 10),
                   Container(
                     margin: const EdgeInsets.symmetric(horizontal: 10),
@@ -5347,6 +4926,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     } catch (_) {}
   }
 
+  Future<void> _toggleNotifMute() async {
+    final me = _currentUserId;
+    if (me == null) return;
+    final next = !_notifMuted;
+    setState(() => _notifMuted = next);
+    _infoTick.value++;
+    try {
+      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
+        'muted_chats': next ? FieldValue.arrayUnion([widget.chatId]) : FieldValue.arrayRemove([widget.chatId]),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      _showSnack('Failed: $e');
+    }
+  }
+
   Future<void> _chatUpdate(Map<String, Object?> data) async {
     try {
       await _chatRef.update(data);
@@ -5387,7 +4981,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     }
     await _chatUpdate({'avatar_url': url});
     await _postMessage({'type': 'system', 'media_type': 'system', 'content': '${_nameOf(_currentUserId)} changed the group photo', 'system_kind': 'photo'}, system: true);
-    _hideToast();
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
   }
 
   Future<void> _pickSlowMode() async {
@@ -5435,10 +5029,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       TextButton(
                         onPressed: () async {
                           Navigator.pop(ctx);
-                          if (_memberLimit > 0 && _memberIds().length + selected.length > _memberLimit) {
-                            _showSnack('Member limit is $_memberLimit', kind: _ToastKind.warning);
-                            return;
-                          }
                           final updates = <Object, Object?>{'participants': FieldValue.arrayUnion(selected.map((c) => c.uid).toList())};
                           for (final c in selected) {
                             updates[FieldPath(['participants_data', c.uid])] = {'role': 'member'};
@@ -5451,8 +5041,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                               'content': '${_nameOf(_currentUserId)} added ${selected.map((c) => c.name).join(', ')}',
                               'system_kind': 'add',
                             }, system: true);
-                            _logAdmin('add_member', detail: selected.map((c) => c.name).join(', '));
-                            _e2eeShareKeys(selected.map((c) => c.uid.toString()).toList());
                           } catch (e) {
                             _showSnack('Failed: $e');
                           }
@@ -5667,7 +5255,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                     },
                   ),
               ]),
-              if (_isMember) section(_groupMemberTiles(ctx)),
               section([
                 ListTile(leading: const Icon(Icons.photo_library_outlined, color: _kAccent), title: const Text('Media'), trailing: const Icon(Icons.chevron_right), onTap: () { Navigator.pop(ctx); _openSearch(tab: 1); }),
                 ListTile(leading: const Icon(Icons.link, color: _kAccent), title: const Text('Links'), trailing: const Icon(Icons.chevron_right), onTap: () { Navigator.pop(ctx); _openSearch(tab: 2); }),
@@ -5688,7 +5275,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                   _infoSwitch('Members can edit messages', 'Allow editing own text messages', _chatData?['members_can_edit'] != false, (v) => _chatUpdate({'members_can_edit': v})),
                   _infoSwitch('Members can add people', 'Allow members to add contacts', _chatData?['members_can_invite'] == true, (v) => _chatUpdate({'members_can_invite': v})),
                   _infoSwitch('Restrict forwarding', 'Only admins can forward messages', _chatData?['restrict_forwarding'] == true, (v) => _chatUpdate({'restrict_forwarding': v})),
-                  ..._groupAdminTiles(ctx),
                 ]),
               Padding(
                 padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
@@ -5705,12 +5291,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           backgroundImage: _avatarOf(uid) != null ? CachedNetworkImageProvider(_avatarOf(uid)!) : null,
                           child: _avatarOf(uid) == null ? Text(_nameOf(uid).isNotEmpty ? _nameOf(uid)[0].toUpperCase() : '?', style: TextStyle(color: _colorForUid(uid), fontWeight: FontWeight.w800)) : null,
                         ),
-                        if (_isOnlineVisible(uid))
+                        if (_userCache[uid]?[_kUserOnlineField] == true)
                           Positioned(right: 0, bottom: 0, child: Container(width: 12, height: 12, decoration: BoxDecoration(color: const Color(0xFF34C759), shape: BoxShape.circle, border: Border.all(color: card, width: 2)))),
                       ],
                     ),
                     title: Text(uid == _currentUserId ? '${_nameOf(uid)} (You)' : _nameOf(uid)),
-                    subtitle: Text(_statusOf(_userCache[uid]), style: TextStyle(color: _isOnlineVisible(uid) ? _kAccent : dim, fontSize: 12.5)),
+                    subtitle: Text(_statusOf(_userCache[uid]), style: TextStyle(color: _userCache[uid]?[_kUserOnlineField] == true ? _kAccent : dim, fontSize: 12.5)),
                     trailing: _roleOf(uid) == 'member' ? null : Text(_roleOf(uid) == 'owner' ? 'owner' : 'admin', style: const TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
                     onTap: () => _showUserProfile(uid),
                   ),
@@ -5881,18 +5467,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
-    final denied = _blockReason() ?? _permReason('send_media');
-    if (denied != null) {
-      _showSnack(denied);
-      return;
-    }
     _showSnack('Uploading file...');
     final url = await CloudinaryService.uploadFile(file, 'luma/files');
     if (url != null) {
-      _hideToast();
+      if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
       await _postMessage({'type': 'file', 'media_type': 'file', 'media_url': url, 'file_name': name});
     } else {
-      _failUpload('file', file, () => _uploadAndSendFile(file, name), name: name);
+      _showSnack('Upload failed');
     }
   }
 
@@ -6049,13 +5630,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               final file = File(result.files.single.path!);
               final url = await CloudinaryService.uploadAudio(file, 'luma/music');
               if (url != null) {
-                _hideToast();
+                if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
                 await _postMessage({'type': 'audio', 'media_type': 'audio', 'media_url': url, 'file_name': result.files.single.name});
               } else {
-                _failUpload('audio', file, () async {
-                  final u = await CloudinaryService.uploadAudio(file, 'luma/music');
-                  if (u != null) await _postMessage({'type': 'audio', 'media_type': 'audio', 'media_url': u, 'file_name': result.files.single.name});
-                });
+                _showSnack('Upload failed');
               }
             }
           },
@@ -6098,13 +5676,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       _showSnack('Uploading audio...');
                       final url = await CloudinaryService.uploadAudio(file, 'luma/music');
                       if (url != null) {
-                        _hideToast();
+                        if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
                         await _postMessage({'type': 'audio', 'media_type': 'audio', 'media_url': url, 'file_name': title, 'duration': a.duration});
                       } else {
-                        _failUpload('audio', file, () async {
-                          final u = await CloudinaryService.uploadAudio(file, 'luma/music');
-                          if (u != null) await _postMessage({'type': 'audio', 'media_type': 'audio', 'media_url': u, 'file_name': title, 'duration': a.duration});
-                        });
+                        _showSnack('Upload failed');
                       }
                     },
                   );
@@ -6143,7 +5718,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           _buildTabIcon(Icons.location_on_outlined, 'Location', 2, setModalState),
           _buildTabIcon(Icons.account_circle_outlined, 'Contact', 3, setModalState),
           _buildTabIcon(Icons.play_circle_outline, 'Music', 4, setModalState),
-          _buildTabIcon(Icons.poll_outlined, 'Poll', 5, setModalState),
         ],
       ),
     );
@@ -6154,14 +5728,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final base = isDark ? Colors.white70 : Colors.black87;
     final isSelected = _selectedBottomTab == index;
     return GestureDetector(
-      onTap: () {
-        if (index == 5) {
-          Navigator.pop(context);
-          _createPollFlow();
-          return;
-        }
-        setModalState(() => _selectedBottomTab = index);
-      },
+      onTap: () => setModalState(() => _selectedBottomTab = index),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -7868,7 +7435,9 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
 
   void _snack(String s) {
     if (!mounted) return;
-    _LumaToast.show(context, s, duration: const Duration(seconds: 2));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 2)));
   }
 
   Future<void> _save() async {
@@ -8087,7 +7656,7 @@ class _MediaViewerScreenState extends State<_MediaViewerScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
                           IconButton(icon: const Icon(Icons.ios_share, color: Colors.white), tooltip: 'Open with…', onPressed: _openWith),
-                          if (widget.canForward) IconButton(icon: const Icon(Icons.forward, color: Colors.white), tooltip: 'Forward', onPressed: () => widget.onForward(m)),
+                          if (widget.canForward) IconButton(icon: const Icon(Icons.redo_rounded, color: Colors.white), tooltip: 'Forward', onPressed: () => widget.onForward(m)),
                           IconButton(icon: const Icon(Icons.download_rounded, color: Colors.white), tooltip: 'Save to gallery', onPressed: _save),
                           if (widget.canDelete(m)) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.white), tooltip: 'Delete', onPressed: _delete),
                         ],
@@ -8416,190 +7985,6 @@ class _ViewerVideoState extends State<_ViewerVideo> {
 // Firestore:  sticker_packs/{packId} { title, owner_id, stickers:[{url,emoji,animated}] }
 //             user_settings/{uid}.sticker_pack_ids : [packId]
 // ═══════════════════════════════════════════════════════════════════════════
-class _StickerPanel extends StatefulWidget {
-  final String uid;
-  final String apiKey;
-  final void Function(String url, String? packId) onSend;
-  final VoidCallback onCreate;
-  const _StickerPanel({super.key, required this.uid, required this.apiKey, required this.onSend, required this.onCreate});
-
-  @override
-  State<_StickerPanel> createState() => _StickerPanelState();
-}
-
-class _StickerPanelState extends State<_StickerPanel> {
-  int _tab = 0; // 0 = trending (GIPHY), 1.. = packs
-  List<String> _ids = [];
-  final Map<String, Map<String, dynamic>> _packs = {};
-  final Map<String, StreamSubscription> _packSubs = {};
-  StreamSubscription? _idsSub;
-
-  String get _myPackId => 'my_${widget.uid}';
-  List<String> get _tabs => [_myPackId, ..._ids.where((e) => e != _myPackId)];
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.uid.isEmpty) return;
-    _idsSub = FirebaseFirestore.instance.collection('user_settings').doc(widget.uid).snapshots().listen((doc) {
-      final raw = doc.data()?['sticker_pack_ids'];
-      final ids = raw is List ? raw.map((e) => e.toString()).toList() : <String>[];
-      _sync(ids);
-    }, onError: (_) {});
-    _sync(const []);
-  }
-
-  void _sync(List<String> ids) {
-    final all = <String>{_myPackId, ...ids};
-    for (final id in all) {
-      if (_packSubs.containsKey(id)) continue;
-      _packSubs[id] = FirebaseFirestore.instance.collection('sticker_packs').doc(id).snapshots().listen((d) {
-        if (!mounted) return;
-        setState(() {
-          if (d.exists && d.data() != null) {
-            _packs[id] = d.data()!;
-          } else {
-            _packs.remove(id);
-          }
-        });
-      }, onError: (_) {});
-    }
-    for (final id in _packSubs.keys.toList()) {
-      if (!all.contains(id)) {
-        _packSubs.remove(id)?.cancel();
-        _packs.remove(id);
-      }
-    }
-    if (mounted) setState(() => _ids = ids);
-  }
-
-  @override
-  void dispose() {
-    _idsSub?.cancel();
-    for (final s in _packSubs.values) {
-      s.cancel();
-    }
-    super.dispose();
-  }
-
-  List<Map<String, dynamic>> _stickersOf(String id) {
-    final raw = _packs[id]?['stickers'];
-    if (raw is! List) return [];
-    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-  }
-
-  Widget _tabBtn(Widget child, bool on, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        margin: const EdgeInsets.only(right: 6),
-        decoration: BoxDecoration(color: on ? Colors.grey.withOpacity(0.25) : Colors.transparent, borderRadius: BorderRadius.circular(10)),
-        alignment: Alignment.center,
-        child: child,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final tabs = _tabs;
-    final onSurface = theme.colorScheme.onSurface;
-    Widget body;
-    if (_tab == 0) {
-      body = _GiphyPanel(key: const ValueKey('giphy_stickers'), isSticker: true, apiKey: widget.apiKey, onSelected: (u) => widget.onSend(u, null));
-    } else {
-      final id = tabs[(_tab - 1).clamp(0, tabs.length - 1).toInt()];
-      final list = _stickersOf(id);
-      final mine = id == _myPackId;
-      final title = (_packs[id]?['title'] ?? (mine ? 'My Stickers' : 'Stickers')).toString();
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-            child: Text('$title · ${list.length}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: onSurface.withOpacity(0.6))),
-          ),
-          Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, crossAxisSpacing: 6, mainAxisSpacing: 6),
-              itemCount: list.length + (mine ? 1 : 0),
-              itemBuilder: (_, i) {
-                if (mine && i == 0) {
-                  return GestureDetector(
-                    onTap: widget.onCreate,
-                    child: Container(
-                      decoration: BoxDecoration(color: _kAccent.withOpacity(0.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: _kAccent.withOpacity(0.5))),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [Icon(Icons.add_photo_alternate_outlined, color: _kAccent), SizedBox(height: 4), Text('Create', style: TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700))],
-                      ),
-                    ),
-                  );
-                }
-                final s = list[i - (mine ? 1 : 0)];
-                final url = (s['url'] ?? '').toString();
-                return GestureDetector(
-                  onTap: () => widget.onSend(url, id),
-                  onLongPress: mine
-                      ? () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Delete sticker?'),
-                              content: const Text('It will be removed from your pack.'),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                                TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete', style: TextStyle(color: Colors.red))),
-                              ],
-                            ),
-                          );
-                          if (ok == true) {
-                            await FirebaseFirestore.instance.collection('sticker_packs').doc(id).update({'stickers': FieldValue.arrayRemove([s])});
-                          }
-                        }
-                      : null,
-                  child: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain, placeholder: (_, __) => Container(color: Colors.grey.withOpacity(0.15)), errorWidget: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.grey)),
-                );
-              },
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      children: [
-        SizedBox(
-          height: 48,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
-            children: [
-              _tabBtn(Icon(Icons.local_fire_department_outlined, color: _tab == 0 ? _kAccent : onSurface.withOpacity(0.6)), _tab == 0, () => setState(() => _tab = 0)),
-              for (var i = 0; i < tabs.length; i++)
-                _tabBtn(
-                  () {
-                    final list = _stickersOf(tabs[i]);
-                    if (list.isEmpty) return Icon(i == 0 ? Icons.person_outline : Icons.emoji_emotions_outlined, color: _tab == i + 1 ? _kAccent : onSurface.withOpacity(0.6));
-                    return Padding(padding: const EdgeInsets.all(4), child: CachedNetworkImage(imageUrl: (list.first['url'] ?? '').toString(), fit: BoxFit.contain, errorWidget: (_, __, ___) => const SizedBox.shrink()));
-                  }(),
-                  _tab == i + 1,
-                  () => setState(() => _tab = i + 1),
-                ),
-              _tabBtn(const Icon(Icons.add_circle_outline, color: _kAccent), false, widget.onCreate),
-            ],
-          ),
-        ),
-        Expanded(child: body),
-      ],
-    );
-  }
-}
-
 /// Bottom sheet shown when a sticker in the chat is tapped.
 class _StickerPackSheet extends StatefulWidget {
   final String? packId;
@@ -8664,7 +8049,7 @@ class _StickerPackSheetState extends State<_StickerPackSheet> {
         _myIds.add(id);
       }
     } catch (e) {
-      if (mounted) _LumaToast.show(context, 'Failed: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -8685,12 +8070,12 @@ class _StickerPackSheetState extends State<_StickerPackSheet> {
       await fs.collection('user_settings').doc(widget.uid).set({'sticker_pack_ids': FieldValue.arrayUnion([_myPackId])}, SetOptions(merge: true));
       if (mounted) {
         Navigator.pop(context);
-        _LumaToast.show(context, 'Added to My Stickers', kind: _ToastKind.success, icon: Icons.emoji_emotions_rounded);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Added to My Stickers')));
       }
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
-        _LumaToast.show(context, 'Failed: $e');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
   }
@@ -8873,9 +8258,7 @@ class _EditedMedia {
   final double duration;
   final bool mute;
   final String emoji;
-  final bool viewOnce;
   _EditedMedia({
-    this.viewOnce = false,
     required this.file,
     required this.isVideo,
     this.caption = '',
@@ -8894,7 +8277,6 @@ class _EdStroke {
   final double width;
   final bool erase;
   final List<Offset> pts = [];
-  String kind = 'pen';
   _EdStroke(this.color, this.width, this.erase);
 }
 
@@ -9058,24 +8440,6 @@ class _StrokePainter extends CustomPainter {
         canvas.drawCircle(pt(0), s.width / 2, paint..style = PaintingStyle.fill);
         continue;
       }
-      if (!s.erase && (s.kind == 'line' || s.kind == 'arrow' || s.kind == 'rect' || s.kind == 'oval')) {
-        final a = pt(0), b = pt(s.pts.length - 1);
-        if (s.kind == 'rect') {
-          canvas.drawRect(Rect.fromPoints(a, b), paint);
-        } else if (s.kind == 'oval') {
-          canvas.drawOval(Rect.fromPoints(a, b), paint);
-        } else {
-          canvas.drawLine(a, b, paint);
-          if (s.kind == 'arrow') {
-            final ang = math.atan2(b.dy - a.dy, b.dx - a.dx);
-            final len = 14 + s.width * 1.5;
-            for (final da in [2.6, -2.6]) {
-              canvas.drawLine(b, b + Offset(math.cos(ang + da), math.sin(ang + da)) * len, paint);
-            }
-          }
-        }
-        continue;
-      }
       final path = ui.Path()..moveTo(pt(0).dx, pt(0).dy);
       for (var i = 1; i < s.pts.length; i++) {
         final p = pt(i);
@@ -9114,9 +8478,6 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
   Color _drawColor = Colors.white;
   double _drawW = 6;
   bool _erase = false;
-  bool _viewOnce = false;
-  String _brush = 'pen';
-  final List<_EdStroke> _redo = [];
   _EdStroke? _live;
 
   _EdOverlay? _drag;
@@ -9236,9 +8597,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
   void _onScaleStart(ScaleStartDetails d, _EdItem it, double cw, double ch) {
     final p = d.localFocalPoint;
     if (_tool == 'draw') {
-      final s = _EdStroke(_erase ? Colors.black : (_brush == 'marker' ? _drawColor.withOpacity(0.4) : _drawColor), _brush == 'marker' ? _drawW * 2.2 : _drawW, _erase)..pts.add(Offset(_c01(p.dx / cw), _c01(p.dy / ch)));
-      s.kind = _erase ? 'pen' : _brush;
-      _redo.clear();
+      final s = _EdStroke(_erase ? Colors.black : _drawColor, _drawW, _erase)..pts.add(Offset(_c01(p.dx / cw), _c01(p.dy / ch)));
       setState(() => _live = s);
       return;
     }
@@ -9457,13 +8816,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) _LumaToast.show(context, 'Could not export: $e');
-    }
-    if (_viewOnce && _isMedia) {
-      for (var i = 0; i < out.length; i++) {
-        final o = out[i];
-        out[i] = _EditedMedia(file: o.file, isVideo: o.isVideo, caption: o.caption, width: o.width, height: o.height, trimStart: o.trimStart, trimEnd: o.trimEnd, duration: o.duration, mute: o.mute, emoji: o.emoji, viewOnce: true);
-      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
     }
     if (mounted) Navigator.pop(context, out);
   }
@@ -9959,32 +9312,10 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
                 IconButton(
                   icon: const Icon(Icons.undo, color: Colors.white),
                   tooltip: 'Undo',
-                  onPressed: it.strokes.isEmpty ? null : () => setState(() => _redo.add(it.strokes.removeLast())),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.redo, color: Colors.white),
-                  tooltip: 'Redo',
-                  onPressed: _redo.isEmpty ? null : () => setState(() => it.strokes.add(_redo.removeLast())),
+                  onPressed: it.strokes.isEmpty ? null : () => setState(() => it.strokes.removeLast()),
                 ),
               ],
             ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (final b in const [
-                ['pen', Icons.edit], ['marker', Icons.border_color], ['line', Icons.horizontal_rule],
-                ['arrow', Icons.arrow_right_alt], ['rect', Icons.crop_square], ['oval', Icons.circle_outlined],
-              ])
-                IconButton(
-                  icon: Icon(b[1] as IconData, color: (_brush == b[0] && !_erase) ? _kAccent : Colors.white),
-                  tooltip: b[0] as String,
-                  onPressed: () => setState(() {
-                    _brush = b[0] as String;
-                    _erase = false;
-                  }),
-                ),
-            ]),
           ),
           Row(
             children: [
@@ -10138,20 +9469,6 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          if (_isMedia)
-            GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                setState(() => _viewOnce = !_viewOnce);
-              },
-              child: Container(
-                margin: const EdgeInsets.only(right: 8),
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: _viewOnce ? _kAccent : const Color(0xFF2A2A2C)),
-                child: const Icon(Icons.filter_1_rounded, color: Colors.white, size: 22),
-              ),
-            ),
           GestureDetector(
             onTap: _finish,
             child: Stack(
@@ -10172,3516 +9489,6 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// NEW FEATURES — core (drafts, failed sends, scheduled, starred, albums, info,
-// private reply, translate, export, privacy, notifications, secure screen)
-// ═══════════════════════════════════════════════════════════════════════════
-class _FailedSend {
-  final Map<String, dynamic> payload;
-  final Future<void> Function() retry;
-  _FailedSend(this.payload, this.retry);
-}
-
-class _MediaToSend {
-  final File file;
-  final bool isVideo;
-  final String caption;
-  final int width;
-  final int height;
-  final int duration;
-  final String transform;
-  final bool viewOnce;
-  const _MediaToSend({
-    required this.file,
-    required this.isVideo,
-    this.caption = '',
-    this.width = 0,
-    this.height = 0,
-    this.duration = 0,
-    this.transform = '',
-    this.viewOnce = false,
-  });
-}
-
-const MethodChannel _kSecureChannel = MethodChannel('com.lumachat.app/secure');
-
-const List<List<String>> _kSounds = [
-  ['default', 'Default'],
-  ['chime', 'Chime'],
-  ['pop', 'Pop'],
-  ['bell', 'Bell'],
-  ['ding', 'Ding'],
-  ['silent', 'Vibrate only'],
-];
-
-const Map<String, String> _kLangNames = {
-  'en': 'English', 'ar': 'Arabic', 'es': 'Spanish', 'fr': 'French', 'de': 'German', 'pt': 'Portuguese',
-  'ru': 'Russian', 'hi': 'Hindi', 'ur': 'Urdu', 'tr': 'Turkish', 'it': 'Italian', 'zh': 'Chinese',
-  'ja': 'Japanese', 'ko': 'Korean', 'id': 'Indonesian', 'bn': 'Bengali', 'fa': 'Persian',
-};
-
-extension _CoreFeatures on _GroupChatScreenState {
-  // ───────────────────────── settings / lifecycle ─────────────────────────
-  DocumentReference<Map<String, dynamic>> get _settingsRef =>
-      FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId);
-
-  void _initFeatures() {
-    final me = _currentUserId;
-    if (me == null) return;
-    final ir = widget.initialReply;
-    if (ir != null) _externalReply = Map<String, dynamic>.from(ir);
-    _settingsSub = _settingsRef.snapshots().listen((doc) {
-      if (!mounted) return;
-      _userSettings = doc.data() ?? <String, dynamic>{};
-      _applyMuteExpiry();
-      if (!_draftApplied) {
-        _draftApplied = true;
-        _applyDraft();
-      }
-      _applySecure();
-      setState(() {});
-    }, onError: (_) {});
-    _scheduledSub = _chatRef.collection('scheduled').where('sender_id', isEqualTo: me).snapshots().listen((snap) {
-      if (!mounted) return;
-      final list = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList();
-      list.sort((a, b) => _tsOf(a['send_at']).compareTo(_tsOf(b['send_at'])));
-      setState(() => _scheduled = list);
-    }, onError: (_) {});
-    _starSub = _settingsRef.collection('starred_messages').where('chat_id', isEqualTo: widget.chatId).snapshots().listen((snap) {
-      if (!mounted) return;
-      setState(() {
-        _starred
-          ..clear()
-          ..addAll(snap.docs.map((d) => (d.data()['message_id'] ?? '').toString()));
-      });
-    }, onError: (_) {});
-    _topicSub = _chatRef.collection('topics').orderBy('created_at').snapshots().listen((snap) {
-      if (!mounted) return;
-      setState(() {
-        _topics = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList();
-        _rebuildRows();
-      });
-    }, onError: (_) {});
-    _e2eeInit();
-  }
-
-  void _disposeFeatures() {
-    _saveDraftNow();
-    _draftTimer?.cancel();
-    _settingsSub?.cancel();
-    _scheduledSub?.cancel();
-    _starSub?.cancel();
-    _topicSub?.cancel();
-    _joinSub?.cancel();
-    _myJoinSub?.cancel();
-    _e2eeKeySub?.cancel();
-    if (_secureOn) _setSecureNative(false);
-  }
-
-  DateTime _tsOf(Object? v) => v is Timestamp ? v.toDate() : DateTime.fromMillisecondsSinceEpoch(0);
-
-  void _afterChatUpdate() {
-    _syncJoinListeners();
-    _e2eeSync();
-    _rebuildRows();
-  }
-
-  void _afterMessages() {
-    _infoTick.value++;
-    // Delete my own expired messages (a Firestore TTL policy on `expires_at` is the real cleanup).
-    final me = _currentUserId;
-    final now = DateTime.now();
-    var n = 0;
-    for (final m in _live) {
-      final ex = m['expires_at'];
-      if (ex is Timestamp && !ex.toDate().isAfter(now) && m['sender_id'] == me && n < 20) {
-        n++;
-        _msgDoc(m['id'].toString()).delete().catchError((_) {});
-      }
-    }
-    _e2eeSync();
-  }
-
-  bool _tickFeatures() {
-    var changed = false;
-    final now = DateTime.now();
-    final nt = _nextTimed;
-    if (nt != null && !nt.isAfter(now)) {
-      _refreshVisible();
-      changed = true;
-    }
-    if (_scheduled.isNotEmpty) _flushScheduled(now);
-    return changed;
-  }
-
-  // ───────────────────────── privacy flags ─────────────────────────
-  Map<String, dynamic> _mapOf(Object? v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
-
-  bool _privFlag(String key, bool def) {
-    final cp = _mapOf(_mapOf(_userSettings['chat_privacy'])[widget.chatId]);
-    if (cp[key] is bool) return cp[key] as bool;
-    final gp = _mapOf(_userSettings['privacy']);
-    if (gp[key] is bool) return gp[key] as bool;
-    return def;
-  }
-
-  bool get _readReceiptsOn => _privFlag('read_receipts', true);
-  bool get _hideTypingOn => _privFlag('hide_typing', false);
-
-  bool _isOnlineVisible(String uid) {
-    final u = _userCache[uid];
-    return u?[_kUserOnlineField] == true && u?['hide_last_seen'] != true;
-  }
-
-  bool _privRead(Map<String, dynamic> m) {
-    final lr = _mapOf(_userSettings['last_read_private'])[widget.chatId];
-    if (lr is Timestamp) return !_msgTime(m).isAfter(lr.toDate());
-    return false;
-  }
-
-  DateTime? _lastPrivMark;
-  void _markPrivateRead() {
-    final now = DateTime.now();
-    if (_lastPrivMark != null && now.difference(_lastPrivMark!).inSeconds < 10) return;
-    _lastPrivMark = now;
-    _settingsRef.set({'last_read_private': {widget.chatId: Timestamp.fromDate(now)}}, SetOptions(merge: true)).catchError((_) {});
-    final upd = _mapOf(_userSettings['last_read_private']);
-    upd[widget.chatId] = Timestamp.fromDate(now);
-    _userSettings['last_read_private'] = upd;
-  }
-
-  Future<void> _setPrivacy(String key, bool value) async {
-    try {
-      await _settingsRef.set({'chat_privacy': {widget.chatId: {key: value}}}, SetOptions(merge: true));
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  Future<void> _setHideLastSeen(bool v) async {
-    final me = _currentUserId;
-    if (me == null) return;
-    try {
-      await _settingsRef.set({'privacy': {'hide_last_seen': v}}, SetOptions(merge: true));
-      await FirebaseFirestore.instance.collection('users').doc(me).set({'hide_last_seen': v}, SetOptions(merge: true));
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  void _showPrivacySheet() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
-        void upd(VoidCallback f) {
-          f();
-          setS(() {});
-        }
-
-        final secure = (_userSettings['secure_chats'] is List) && (_userSettings['secure_chats'] as List).contains(widget.chatId);
-        final hideLS = _mapOf(_userSettings['privacy'])['hide_last_seen'] == true;
-        return SafeArea(
-          child: Container(
-            margin: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-            child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 6), child: Align(alignment: Alignment.centerLeft, child: Text('Privacy for this chat', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)))),
-                SwitchListTile(
-                  value: _hideTypingOn,
-                  title: const Text('Hide my typing'),
-                  subtitle: const Text('Others will not see "typing…" from you'),
-                  onChanged: (v) {
-                    HapticFeedback.selectionClick();
-                    upd(() {
-                      _userSettings['chat_privacy'] = {..._mapOf(_userSettings['chat_privacy']), widget.chatId: {..._mapOf(_mapOf(_userSettings['chat_privacy'])[widget.chatId]), 'hide_typing': v}};
-                    });
-                    _setPrivacy('hide_typing', v);
-                  },
-                ),
-                SwitchListTile(
-                  value: _readReceiptsOn,
-                  title: const Text('Read receipts'),
-                  subtitle: const Text('When off, you will not send or see blue ticks and read times'),
-                  onChanged: (v) {
-                    HapticFeedback.selectionClick();
-                    upd(() {
-                      _userSettings['chat_privacy'] = {..._mapOf(_userSettings['chat_privacy']), widget.chatId: {..._mapOf(_mapOf(_userSettings['chat_privacy'])[widget.chatId]), 'read_receipts': v}};
-                    });
-                    _setPrivacy('read_receipts', v);
-                  },
-                ),
-                SwitchListTile(
-                  value: hideLS,
-                  title: const Text('Hide last seen & online'),
-                  subtitle: const Text('Applies to all your chats'),
-                  onChanged: (v) {
-                    HapticFeedback.selectionClick();
-                    upd(() {
-                      _userSettings['privacy'] = {..._mapOf(_userSettings['privacy']), 'hide_last_seen': v};
-                    });
-                    _setHideLastSeen(v);
-                  },
-                ),
-                SwitchListTile(
-                  value: secure,
-                  title: const Text('Block screenshots'),
-                  subtitle: const Text('Blocks screenshots and screen recording in this chat (this device)'),
-                  onChanged: (v) {
-                    HapticFeedback.selectionClick();
-                    upd(() {
-                      final l = (_userSettings['secure_chats'] is List) ? List<dynamic>.from(_userSettings['secure_chats'] as List) : <dynamic>[];
-                      v ? l.add(widget.chatId) : l.remove(widget.chatId);
-                      _userSettings['secure_chats'] = l;
-                    });
-                    _settingsRef.set({'secure_chats': v ? FieldValue.arrayUnion([widget.chatId]) : FieldValue.arrayRemove([widget.chatId])}, SetOptions(merge: true)).catchError((_) {});
-                    _applySecure();
-                  },
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.copy_all_rounded, size: 18),
-                      label: const Text('Use typing & read-receipt settings for all chats'),
-                      onPressed: () {
-                        _settingsRef.set({'privacy': {'hide_typing': _hideTypingOn, 'read_receipts': _readReceiptsOn}}, SetOptions(merge: true)).catchError((_) {});
-                        _showSnack('Saved for all chats', kind: _ToastKind.success);
-                      },
-                    ),
-                  ),
-                ),
-              ]),
-            ),
-          ),
-        );
-      }),
-    );
-  }
-
-  // ───────────────────────── screenshot blocking ─────────────────────────
-  void _applySecure() {
-    final want = (_userSettings['secure_chats'] is List) && (_userSettings['secure_chats'] as List).contains(widget.chatId);
-    if (want != _secureOn) {
-      _secureOn = want;
-      _setSecureNative(want);
-    }
-  }
-
-  Future<void> _setSecureNative(bool on) async {
-    try {
-      await _kSecureChannel.invokeMethod('setSecure', {'enabled': on});
-    } catch (_) {}
-  }
-
-  // ───────────────────────── notifications ─────────────────────────
-  void _applyMuteExpiry() {
-    final list = _userSettings['muted_chats'];
-    var muted = list is List && list.contains(widget.chatId);
-    final mu = _mapOf(_userSettings['muted_until'])[widget.chatId];
-    if (muted && mu is Timestamp && mu.toDate().isBefore(DateTime.now())) {
-      muted = false;
-      _settingsRef.set({
-        'muted_chats': FieldValue.arrayRemove([widget.chatId]),
-        'muted_until': {widget.chatId: FieldValue.delete()},
-      }, SetOptions(merge: true)).catchError((_) {});
-    }
-    _notifMuted = muted;
-  }
-
-  Future<void> _muteFor(Duration? d) async {
-    try {
-      await _settingsRef.set({
-        'muted_chats': FieldValue.arrayUnion([widget.chatId]),
-        'muted_until': {widget.chatId: d == null ? FieldValue.delete() : Timestamp.fromDate(DateTime.now().add(d))},
-      }, SetOptions(merge: true));
-      setState(() => _notifMuted = true);
-      _showSnack(d == null ? 'Muted' : 'Muted for ${_durLabel(d)}', kind: _ToastKind.success, icon: Icons.notifications_off_rounded);
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  Future<void> _unmute() async {
-    try {
-      await _settingsRef.set({
-        'muted_chats': FieldValue.arrayRemove([widget.chatId]),
-        'muted_until': {widget.chatId: FieldValue.delete()},
-      }, SetOptions(merge: true));
-      setState(() => _notifMuted = false);
-      _showSnack('Unmuted', kind: _ToastKind.success, icon: Icons.notifications_active_rounded);
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  String _durLabel(Duration d) {
-    if (d.inDays >= 7) return '1 week';
-    if (d.inDays >= 1) return '${d.inDays} day${d.inDays > 1 ? 's' : ''}';
-    return '${d.inHours} hour${d.inHours > 1 ? 's' : ''}';
-  }
-
-  Future<void> _toggleNotifMute() async {
-    if (_notifMuted) {
-      await _unmute();
-    } else {
-      _showNotificationSheet();
-    }
-  }
-
-  void _showNotificationSheet() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
-        final mo = (_userSettings['mention_only_chats'] is List) && (_userSettings['mention_only_chats'] as List).contains(widget.chatId);
-        final snd = (_mapOf(_userSettings['chat_sounds'])[widget.chatId] ?? 'default').toString();
-        final sndName = _kSounds.firstWhere((e) => e[0] == snd, orElse: () => _kSounds.first)[1];
-        final mu = _mapOf(_userSettings['muted_until'])[widget.chatId];
-        Widget opt(IconData ic, String label, Duration? d) => ListTile(
-              dense: true,
-              leading: Icon(ic, size: 22),
-              title: Text(label),
-              onTap: () {
-                Navigator.pop(ctx);
-                _muteFor(d);
-              },
-            );
-        return SafeArea(
-          child: Container(
-            margin: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-            child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Align(alignment: Alignment.centerLeft, child: Text('Notifications', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)))),
-                if (_notifMuted)
-                  ListTile(
-                    leading: const Icon(Icons.notifications_active_outlined),
-                    title: const Text('Unmute'),
-                    subtitle: Text(mu is Timestamp ? 'Muted until ${DateFormat('MMM d, HH:mm').format(mu.toDate())}' : 'Muted forever'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _unmute();
-                    },
-                  )
-                else ...[
-                  const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 0), child: Align(alignment: Alignment.centerLeft, child: Text('Mute for…', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w600)))),
-                  opt(Icons.timer_outlined, '1 hour', const Duration(hours: 1)),
-                  opt(Icons.timer_outlined, '8 hours', const Duration(hours: 8)),
-                  opt(Icons.today_outlined, '1 day', const Duration(days: 1)),
-                  opt(Icons.date_range_outlined, '1 week', const Duration(days: 7)),
-                  opt(Icons.notifications_off_outlined, 'Forever', null),
-                ],
-                const Divider(height: 12),
-                SwitchListTile(
-                  value: mo,
-                  title: const Text('Mentions only'),
-                  subtitle: const Text('Only notify me for @mentions, replies and @all'),
-                  onChanged: (v) {
-                    HapticFeedback.selectionClick();
-                    final l = (_userSettings['mention_only_chats'] is List) ? List<dynamic>.from(_userSettings['mention_only_chats'] as List) : <dynamic>[];
-                    v ? l.add(widget.chatId) : l.remove(widget.chatId);
-                    _userSettings['mention_only_chats'] = l;
-                    setS(() {});
-                    _settingsRef.set({'mention_only_chats': v ? FieldValue.arrayUnion([widget.chatId]) : FieldValue.arrayRemove([widget.chatId])}, SetOptions(merge: true)).catchError((_) {});
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.music_note_outlined),
-                  title: const Text('Notification sound'),
-                  subtitle: Text(sndName),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await _pickSound();
-                    setS(() {});
-                  },
-                ),
-                const SizedBox(height: 8),
-              ]),
-            ),
-          ),
-        );
-      }),
-    );
-  }
-
-  Future<void> _pickSound() async {
-    final cur = (_mapOf(_userSettings['chat_sounds'])[widget.chatId] ?? 'default').toString();
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Notification sound'),
-        children: [
-          for (final s in _kSounds)
-            ListTile(
-              leading: Icon(s[0] == cur ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: s[0] == cur ? _kAccent : null),
-              title: Text(s[1]),
-              onTap: () {
-                if (s[0] == 'silent') {
-                  HapticFeedback.vibrate();
-                } else {
-                  SystemSound.play(SystemSoundType.alert);
-                }
-                Navigator.pop(ctx, s[0]);
-              },
-            ),
-        ],
-      ),
-    );
-    if (picked == null) return;
-    _userSettings['chat_sounds'] = {..._mapOf(_userSettings['chat_sounds']), widget.chatId: picked};
-    try {
-      await _settingsRef.set({'chat_sounds': {widget.chatId: picked}}, SetOptions(merge: true));
-    } catch (_) {}
-  }
-
-  // ───────────────────────── drafts ─────────────────────────
-  void _applyDraft() {
-    final d = _mapOf(_mapOf(_userSettings['drafts'])[widget.chatId]);
-    final t = (d['text'] ?? '').toString();
-    if (t.isNotEmpty && _messageController.text.isEmpty) {
-      _messageController.text = t;
-      _messageController.selection = TextSelection.collapsed(offset: t.length);
-      _lastDraftSaved = t;
-    }
-  }
-
-  void _scheduleDraftSave() {
-    _draftTimer?.cancel();
-    _draftTimer = Timer(const Duration(seconds: 2), _saveDraftNow);
-  }
-
-  void _saveDraftNow() {
-    _draftTimer?.cancel();
-    if (_currentUserId == null || !_draftApplied || _editingId != null) return;
-    final t = _messageController.text.trim();
-    if (t == _lastDraftSaved) return;
-    _lastDraftSaved = t;
-    _settingsRef.set({
-      'drafts': {widget.chatId: t.isEmpty ? FieldValue.delete() : {'text': t, 'at': FieldValue.serverTimestamp()}},
-    }, SetOptions(merge: true)).catchError((_) {});
-  }
-
-  void _clearDraftNow() => _saveDraftNow();
-
-  // ───────────────────────── permissions ─────────────────────────
-  static const Map<String, String> _kPermLabels = {
-    'send_text': 'Send messages',
-    'send_media': 'Send photos, videos & files',
-    'send_links': 'Send links',
-    'send_stickers': 'Send stickers & GIFs',
-    'send_polls': 'Create polls',
-    'send_voice': 'Send voice messages',
-  };
-
-  bool _can(String key) {
-    if (key.isEmpty || _isAdmin) return true;
-    final me = _currentUserId;
-    final personal = _chatData?['participants_data']?[me]?['perms']?[key];
-    if (personal is bool) return personal;
-    final def = _chatData?['permissions']?[key];
-    return def != false;
-  }
-
-  String? _permReason(String key) {
-    if (key.isEmpty || _can(key)) return null;
-    switch (key) {
-      case 'send_text':
-        return 'You are not allowed to send messages here';
-      case 'send_media':
-        return 'Media is disabled for you in this group';
-      case 'send_links':
-        return 'Links are not allowed for you in this group';
-      case 'send_stickers':
-        return 'Stickers and GIFs are disabled for you in this group';
-      case 'send_polls':
-        return 'Polls are disabled for you in this group';
-      case 'send_voice':
-        return 'Voice messages are disabled for you in this group';
-    }
-    return 'Not allowed';
-  }
-
-  String _permKeyFor(Map<String, dynamic> d) {
-    switch ((d['type'] ?? 'text').toString()) {
-      case 'image':
-      case 'video':
-      case 'file':
-      case 'location':
-      case 'live_location':
-      case 'contact':
-        return 'send_media';
-      case 'audio':
-        return d['waveform'] != null ? 'send_voice' : 'send_media';
-      case 'sticker':
-      case 'gif':
-        return 'send_stickers';
-      case 'poll':
-        return 'send_polls';
-      case 'text':
-        return _firstUrl((d['text'] ?? '').toString()) != null ? 'send_links' : 'send_text';
-    }
-    return '';
-  }
-
-  String? _commentBlockReason() {
-    if (_currentUserId == null) return 'Not signed in';
-    if (!_isMember) return 'You are no longer a member of this group';
-    final muted = _chatData?['participants_data']?[_currentUserId]?['is_muted'] == true;
-    if (muted) return 'You are muted in this group';
-    return _permReason('send_text');
-  }
-
-  // ───────────────────────── failed sends ─────────────────────────
-  String _shortErr(Object e) {
-    final t = e.toString().toLowerCase();
-    if (t.contains('permission')) return "You don't have permission to send here";
-    if (t.contains('unavailable') || t.contains('network') || t.contains('socket')) return 'No connection. Check your internet';
-    return 'Something went wrong';
-  }
-
-  void _registerFailed(String id, Map<String, dynamic> payload, Object error, {Future<void> Function()? retry}) {
-    if (!mounted) return;
-    final ghost = <String, dynamic>{
-      ...payload,
-      'id': id,
-      'created_at': Timestamp.now(),
-      '_failed': true,
-      '_error': error.toString(),
-    };
-    _failed[id] = ghost;
-    _failedRetry[id] = _FailedSend(payload, retry ?? () => _msgs.doc(id).set(payload));
-    setState(_refreshVisible);
-    _showSnack(_shortErr(error), kind: _ToastKind.error, title: 'Message not sent', actionLabel: 'Retry', onAction: () => _retryFailed(id));
-  }
-
-  void _failUpload(String type, File file, Future<void> Function() retry, {String? name}) {
-    final id = const Uuid().v4();
-    _registerFailed(
-      id,
-      {'type': type, 'media_type': type, 'local_path': file.path, if (name != null) 'file_name': name},
-      'Upload failed. Check your connection',
-      retry: retry,
-    );
-  }
-
-  Future<void> _retryFailed(String id) async {
-    final rec = _failedRetry[id];
-    if (rec == null) return;
-    HapticFeedback.selectionClick();
-    _failed.remove(id);
-    _failedRetry.remove(id);
-    if (mounted) setState(_refreshVisible);
-    rec.retry().catchError((e) {
-      _registerFailed(id, rec.payload, e, retry: rec.retry);
-    });
-  }
-
-  void _discardFailed(String id) {
-    _failed.remove(id);
-    _failedRetry.remove(id);
-    HapticFeedback.lightImpact();
-    if (mounted) setState(_refreshVisible);
-  }
-
-  Widget _failedRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
-    final id = m['id'].toString();
-    final type = (m['type'] ?? 'text').toString();
-    final local = m['local_path']?.toString();
-    const red = Color(0xFFFF453A);
-    Widget content;
-    if (type == 'image' && local != null && File(local).existsSync()) {
-      content = ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(File(local), width: 150, height: 150, fit: BoxFit.cover));
-    } else {
-      final txt = type == 'text' ? (m['text'] ?? '').toString() : _previewOf(m);
-      content = Text(txt.isEmpty ? 'Message' : txt, style: TextStyle(fontSize: 15.5, color: theme.colorScheme.onSurface));
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 3, 10, 3),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Container(
-              constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.7),
-              padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-              decoration: BoxDecoration(
-                color: red.withOpacity(isDark ? 0.16 : 0.09),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: red.withOpacity(0.55), width: 1),
-              ),
-              child: content,
-            ),
-            const SizedBox(height: 4),
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.error_outline, size: 15, color: red),
-              const SizedBox(width: 4),
-              const Text('Not sent', style: TextStyle(color: red, fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(width: 10),
-              GestureDetector(
-                onTap: () => _retryFailed(id),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(color: _kAccent, borderRadius: BorderRadius.circular(14)),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.refresh_rounded, size: 14, color: Colors.white),
-                    SizedBox(width: 4),
-                    Text('Retry', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
-                  ]),
-                ),
-              ),
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: () => _discardFailed(id),
-                child: Container(
-                  padding: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(color: Colors.grey.withOpacity(0.2), shape: BoxShape.circle),
-                  child: const Icon(Icons.close_rounded, size: 14),
-                ),
-              ),
-            ]),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── rows / albums ─────────────────────────
-  void _rebuildRows() {
-    final topicsOn = _chatData?['topics_enabled'] == true;
-    _albumRep.clear();
-    _replyCount.clear();
-    for (final m in _visible) {
-      final r = m['reply_to']?.toString();
-      if (r != null) _replyCount[r] = (_replyCount[r] ?? 0) + 1;
-    }
-    final out = <Map<String, dynamic>>[];
-    final members = <String, List<Map<String, dynamic>>>{};
-    for (final m in _visible) {
-      if (m['thread_root'] != null) continue;
-      if (topicsOn) {
-        final tid = (m['topic_id'] ?? '').toString();
-        if (tid != (_activeTopic ?? '')) continue;
-      }
-      final t = (m['type'] ?? '').toString();
-      final gid = m['group_id']?.toString();
-      if (gid != null && (t == 'image' || t == 'video') && m['view_once'] != true && m['_failed'] != true) {
-        if (out.isNotEmpty) {
-          final prev = out.last;
-          final pid = prev['id'].toString();
-          if (members.containsKey(pid) && prev['group_id']?.toString() == gid && prev['sender_id'] == m['sender_id']) {
-            members[pid]!.add(m);
-            continue;
-          }
-        }
-        members[m['id'].toString()] = [m];
-      }
-      out.add(m);
-    }
-    for (var i = 0; i < out.length; i++) {
-      final id = out[i]['id'].toString();
-      final list = members[id];
-      if (list == null || list.length < 2) continue;
-      final sorted = [...list]..sort((a, b) => ((a['group_index'] as num?) ?? 0).compareTo((b['group_index'] as num?) ?? 0));
-      final rep = Map<String, dynamic>.from(out[i]);
-      rep['_album'] = sorted;
-      final cap = sorted.map((e) => (e['text'] ?? '').toString()).firstWhere((t) => t.isNotEmpty, orElse: () => '');
-      rep['text'] = cap;
-      for (final x in sorted) {
-        _albumRep[x['id'].toString()] = id;
-      }
-      out[i] = rep;
-    }
-    _rows = out;
-  }
-
-  List<Map<String, dynamic>> _expandSelection(List<Map<String, dynamic>> list) {
-    final out = <Map<String, dynamic>>[];
-    final seen = <String>{};
-    for (final m in list) {
-      final id = m['id'].toString();
-      Map<String, dynamic>? row;
-      for (final r in _rows) {
-        if (r['id'].toString() == id) {
-          row = r;
-          break;
-        }
-      }
-      final al = row?['_album'];
-      if (al is List) {
-        for (final x in al) {
-          final xm = Map<String, dynamic>.from(x as Map);
-          if (seen.add(xm['id'].toString())) out.add(xm);
-        }
-      } else if (seen.add(id)) {
-        out.add(m);
-      }
-    }
-    return out;
-  }
-
-  Future<void> _deleteMany(List<Map<String, dynamic>> list, {required bool everyone}) async {
-    for (final x in list) {
-      final id = x['id'].toString();
-      if (everyone) {
-        await _deleteForEveryone(id);
-      } else {
-        await _deleteForMe(id);
-      }
-    }
-  }
-
-  List<int> _albumLayout(int n) {
-    if (n <= 1) return [1];
-    if (n == 2) return [2];
-    if (n == 3) return [1, 2];
-    if (n == 4) return [2, 2];
-    final rows = <int>[];
-    var rem = n;
-    while (rem > 0) {
-      if (rem == 4) {
-        rows.addAll([2, 2]);
-        rem = 0;
-      } else if (rem <= 3) {
-        rows.add(rem);
-        rem = 0;
-      } else {
-        rows.add(3);
-        rem -= 3;
-      }
-    }
-    return rows;
-  }
-
-  Widget _albumGrid(Map<String, dynamic> m, double w, bool isMe, Widget? overlayMeta) {
-    final items = (m['_album'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-    const gap = 2.0;
-    final layout = _albumLayout(items.length);
-    var idx = 0;
-    final rows = <Widget>[];
-    for (final k in layout) {
-      final tileW = (w - gap * (k - 1)) / k;
-      final tileH = k == 1 ? w * 0.62 : tileW;
-      final tiles = <Widget>[];
-      for (var j = 0; j < k && idx < items.length; j++, idx++) {
-        final it = items[idx];
-        final url = it['media_url']?.toString() ?? '';
-        tiles.add(SizedBox(
-          width: tileW,
-          height: tileH,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onLongPress: () => _showMessageMenu(it),
-            child: ClipRect(child: _mediaTile(it, url, (it['type'] ?? '') == 'video', tileW, isMe, null, forceH: tileH)),
-          ),
-        ));
-        if (j < k - 1) tiles.add(const SizedBox(width: gap));
-      }
-      rows.add(Row(mainAxisSize: MainAxisSize.min, children: tiles));
-      rows.add(const SizedBox(height: gap));
-    }
-    if (rows.isNotEmpty) rows.removeLast();
-    return Stack(children: [
-      Column(mainAxisSize: MainAxisSize.min, children: rows),
-      if (overlayMeta != null) Positioned(right: 6, bottom: 6, child: overlayMeta),
-    ]);
-  }
-
-  // ───────────────────────── view once ─────────────────────────
-  Widget _viewOnceTile(Map<String, dynamic> m, bool isMe, double w, Widget? overlayMeta) {
-    final me = _currentUserId;
-    final viewers = m['viewed_by'] is List ? (m['viewed_by'] as List).map((e) => e.toString()).toList() : <String>[];
-    final viewed = viewers.contains(me);
-    final isVideo = (m['type'] ?? '') == 'video';
-    final String sub;
-    if (isMe) {
-      final others = viewers.where((e) => e != me).length;
-      sub = others > 0 ? 'Opened by $others' : 'View once';
-    } else {
-      sub = viewed ? 'Opened' : 'Tap to view';
-    }
-    final active = !isMe && !viewed;
-    return GestureDetector(
-      onTap: (!active || _multiSelectMode) ? null : () => _openViewOnce(m),
-      child: Container(
-        width: w,
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        child: Row(children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: active ? _kAccent : Colors.grey.withOpacity(0.35)),
-            child: Icon(active ? Icons.filter_1_rounded : Icons.check_rounded, color: Colors.white, size: 24),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(isVideo ? 'Video' : 'Photo', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              Text(sub, style: TextStyle(fontSize: 12.5, color: Colors.grey[500])),
-            ]),
-          ),
-          if (overlayMeta != null) overlayMeta,
-        ]),
-      ),
-    );
-  }
-
-  Future<void> _openViewOnce(Map<String, dynamic> m) async {
-    final me = _currentUserId;
-    final url = m['media_url']?.toString();
-    if (me == null || url == null) return;
-    final id = m['id'].toString();
-    try {
-      await _msgDoc(id).update(<Object, Object?>{
-        'viewed_by': FieldValue.arrayUnion([me]),
-        FieldPath(['viewed_at', me]): FieldValue.serverTimestamp(),
-      });
-    } catch (e) {
-      _showSnack('Could not open: $e');
-      return;
-    }
-    HapticFeedback.mediumImpact();
-    await _setSecureNative(true);
-    if (!mounted) return;
-    await Navigator.push(context, MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => _ViewOnceViewer(url: url, isVideo: (m['type'] ?? '') == 'video')));
-    if (!_secureOn) await _setSecureNative(false);
-  }
-
-  // ───────────────────────── send options / scheduled ─────────────────────────
-  void _showSendOptions() {
-    if (_messageController.text.trim().isEmpty) return;
-    HapticFeedback.mediumImpact();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const SizedBox(height: 6),
-            _menuTile(Icons.notifications_off_outlined, 'Send without sound', () {
-              Navigator.pop(ctx);
-              _sendText(silent: true);
-            }),
-            _menuTile(Icons.schedule_send_rounded, 'Schedule message', () {
-              Navigator.pop(ctx);
-              _pickScheduleTime(silent: false);
-            }),
-            _menuTile(Icons.schedule_rounded, 'Schedule without sound', () {
-              Navigator.pop(ctx);
-              _pickScheduleTime(silent: true);
-            }),
-            const SizedBox(height: 6),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  Future<DateTime?> _askDateTime({DateTime? initial}) async {
-    final now = DateTime.now();
-    final base = initial ?? now.add(const Duration(hours: 1));
-    final d = await showDatePicker(context: context, initialDate: base, firstDate: now, lastDate: now.add(const Duration(days: 365)));
-    if (d == null || !mounted) return null;
-    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(base));
-    if (t == null) return null;
-    final at = DateTime(d.year, d.month, d.day, t.hour, t.minute);
-    if (!at.isAfter(DateTime.now().add(const Duration(seconds: 20)))) {
-      _showSnack('Pick a time in the future', kind: _ToastKind.warning);
-      return null;
-    }
-    return at;
-  }
-
-  Future<void> _pickScheduleTime({required bool silent}) async {
-    if (_e2eeOn) {
-      _showSnack("Scheduling isn't available in encrypted chats", kind: _ToastKind.warning);
-      return;
-    }
-    final at = await _askDateTime();
-    if (at == null) return;
-    await _sendText(silent: silent, scheduleAt: at);
-  }
-
-  Future<void> _scheduleMessage(Map<String, dynamic> body, DateTime at, {bool silent = false}) async {
-    final me = _currentUserId;
-    if (me == null) return;
-    final id = const Uuid().v4();
-    try {
-      await _chatRef.collection('scheduled').doc(id).set({
-        'id': id,
-        'sender_id': me,
-        'send_at': Timestamp.fromDate(at),
-        'created_at': FieldValue.serverTimestamp(),
-        'silent': silent,
-        'body': body,
-      });
-      HapticFeedback.mediumImpact();
-      _showSnack('Scheduled for ${DateFormat('MMM d, HH:mm').format(at)}', kind: _ToastKind.success, icon: Icons.schedule_send_rounded);
-    } catch (e) {
-      _showSnack('Could not schedule: $e');
-    }
-  }
-
-  void _flushScheduled(DateTime now) {
-    for (final s in _scheduled) {
-      final id = s['id'].toString();
-      if (_tsOf(s['send_at']).isAfter(now) || _flushing.contains(id)) continue;
-      _flushing.add(id);
-      _flushOne(s);
-    }
-  }
-
-  Future<void> _flushOne(Map<String, dynamic> s) async {
-    final id = s['id'].toString();
-    try {
-      final body = _mapOf(s['body']);
-      final sent = await _postMessage(body, silent: s['silent'] == true);
-      if (sent != null) {
-        await _chatRef.collection('scheduled').doc(id).delete();
-        _flushing.remove(id);
-      } else {
-        Future.delayed(const Duration(seconds: 45), () => _flushing.remove(id));
-      }
-    } catch (_) {
-      Future.delayed(const Duration(seconds: 45), () => _flushing.remove(id));
-    }
-  }
-
-  void _showScheduledSheet() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => ValueListenableBuilder<int>(
-        valueListenable: _infoTick,
-        builder: (ctx, _, __) => StatefulBuilder(builder: (ctx, setS) {
-          return SafeArea(
-            child: Container(
-              margin: const EdgeInsets.all(10),
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.65),
-              decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-              child: _scheduled.isEmpty
-                  ? const Padding(padding: EdgeInsets.all(30), child: Text('No scheduled messages', textAlign: TextAlign.center))
-                  : ListView(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      children: [
-                        const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('Scheduled messages', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-                        for (final s in _scheduled)
-                          ListTile(
-                            leading: const CircleAvatar(backgroundColor: _kAccent, child: Icon(Icons.schedule_send_rounded, color: Colors.white, size: 20)),
-                            title: Text((_mapOf(s['body'])['text'] ?? _previewOf(_mapOf(s['body']))).toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
-                            subtitle: Text('${DateFormat('MMM d, HH:mm').format(_tsOf(s['send_at']))}${s['silent'] == true ? ' · no sound' : ''}'),
-                            trailing: PopupMenuButton<String>(
-                              onSelected: (v) async {
-                                final id = s['id'].toString();
-                                if (v == 'now') {
-                                  _flushing.add(id);
-                                  await _flushOne(s);
-                                } else if (v == 'time') {
-                                  final at = await _askDateTime(initial: _tsOf(s['send_at']));
-                                  if (at != null) await _chatRef.collection('scheduled').doc(id).update({'send_at': Timestamp.fromDate(at)});
-                                } else {
-                                  await _chatRef.collection('scheduled').doc(id).delete();
-                                }
-                                setS(() {});
-                              },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(value: 'now', child: Text('Send now')),
-                                PopupMenuItem(value: 'time', child: Text('Change time')),
-                                PopupMenuItem(value: 'del', child: Text('Delete', style: TextStyle(color: Colors.red))),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-
-  // ───────────────────────── info strip (above composer) ─────────────────────────
-  Widget _buildInfoStrip(bool isDark) {
-    final chips = <Widget>[];
-    Widget chip(IconData ic, String label, Color c, {VoidCallback? onTap, VoidCallback? onClose}) => GestureDetector(
-          onTap: onTap,
-          child: Container(
-            margin: const EdgeInsets.only(right: 6, bottom: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(color: c.withOpacity(0.14), borderRadius: BorderRadius.circular(14), border: Border.all(color: c.withOpacity(0.4))),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(ic, size: 14, color: c),
-              const SizedBox(width: 5),
-              Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700))),
-              if (onClose != null) ...[
-                const SizedBox(width: 6),
-                GestureDetector(onTap: onClose, child: Icon(Icons.close_rounded, size: 14, color: c)),
-              ],
-            ]),
-          ),
-        );
-    if (_e2eeOn) chips.add(chip(Icons.lock_rounded, _e2eeReady ? 'End-to-end encrypted' : 'Setting up encryption…', const Color(0xFF34C759), onTap: _showE2eeInfo));
-    final dis = (_chatData?['disappear_after'] as num?)?.toInt() ?? 0;
-    if (dis > 0) chips.add(chip(Icons.timer_outlined, 'Disappearing: ${_disappearLabel(dis)}', const Color(0xFFFF9F0A), onTap: _isAdmin ? _showDisappearSheet : null));
-    if (_scheduled.isNotEmpty) chips.add(chip(Icons.schedule_send_rounded, '${_scheduled.length} scheduled', _kAccent, onTap: _showScheduledSheet));
-    final ext = _externalReply;
-    if (ext != null) {
-      chips.add(chip(Icons.reply_rounded, 'Private reply to ${ext['sender'] ?? 'message'}', _kAccent, onClose: () => setState(() => _externalReply = null)));
-    }
-    if (chips.isEmpty) return const SizedBox.shrink();
-    return Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 2), child: Align(alignment: Alignment.centerLeft, child: Wrap(children: chips)));
-  }
-
-  String _disappearLabel(int secs) {
-    if (secs >= 2592000) return '30 days';
-    if (secs >= 604800) return '7 days';
-    if (secs >= 86400) return '${secs ~/ 86400} day${secs >= 172800 ? 's' : ''}';
-    if (secs >= 3600) return '${secs ~/ 3600} hour${secs >= 7200 ? 's' : ''}';
-    return '${secs ~/ 60} min';
-  }
-
-  void _showDisappearSheet() {
-    final cur = (_chatData?['disappear_after'] as num?)?.toInt() ?? 0;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    const opts = [
-      [0, 'Off'], [3600, '1 hour'], [86400, '24 hours'], [604800, '7 days'], [2592000, '30 days'],
-    ];
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Align(alignment: Alignment.centerLeft, child: Text('Disappearing messages', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)))),
-            const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 6), child: Text('New messages will disappear for everyone after the timer.', style: TextStyle(color: Colors.grey, fontSize: 13))),
-            for (final o in opts)
-              ListTile(
-                leading: Icon((o[0] as int) == cur ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: (o[0] as int) == cur ? _kAccent : null),
-                title: Text(o[1] as String),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final secs = o[0] as int;
-                  await _chatUpdate({'disappear_after': secs});
-                  await _postMessage({
-                    'type': 'system',
-                    'media_type': 'system',
-                    'content': secs == 0
-                        ? '${_nameOf(_currentUserId)} turned off disappearing messages'
-                        : '${_nameOf(_currentUserId)} set disappearing messages to ${_disappearLabel(secs)}',
-                    'system_kind': 'disappear',
-                  }, system: true);
-                  _logAdmin('disappear', detail: secs == 0 ? 'off' : _disappearLabel(secs));
-                },
-              ),
-            const SizedBox(height: 6),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── message info ─────────────────────────
-  void _showMessageInfo(Map<String, dynamic> m) {
-    final id = m['id'].toString();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final me = _currentUserId;
-    final others = _memberIds().where((u) => u != me).toList();
-    for (final u in others) {
-      if (!_userCache.containsKey(u)) _fetchUser(u);
-    }
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.75),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-            stream: _msgDoc(id).snapshots(),
-            builder: (ctx, snap) {
-              final d = snap.data?.data() ?? m;
-              final rb = d['read_by'] is List ? (d['read_by'] as List).map((e) => e.toString()).toSet() : <String>{};
-              final dt = d['delivered_to'] is List ? (d['delivered_to'] as List).map((e) => e.toString()).toSet() : <String>{};
-              final readAt = _mapOf(d['read_at']);
-              final delAt = _mapOf(d['delivered_at']);
-              String fmt(Object? v) => v is Timestamp ? DateFormat('MMM d, HH:mm').format(v.toDate()) : '—';
-              final read = others.where((u) => rb.contains(u)).toList();
-              final delivered = others.where((u) => !rb.contains(u) && dt.contains(u)).toList();
-              final rest = others.where((u) => !rb.contains(u) && !dt.contains(u)).toList();
-              Widget person(String u, Object? ts, IconData ic, Color c) => ListTile(
-                    dense: true,
-                    leading: CircleAvatar(
-                      radius: 17,
-                      backgroundImage: _avatarOf(u) != null ? CachedNetworkImageProvider(_avatarOf(u)!) : null,
-                      child: _avatarOf(u) == null ? const Icon(Icons.person, size: 17) : null,
-                    ),
-                    title: Text(_nameOf(u)),
-                    subtitle: Row(children: [Icon(ic, size: 14, color: c), const SizedBox(width: 4), Text(fmt(ts))]),
-                  );
-              Widget head(String t, int n) => Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-                    child: Text('$t · $n', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Colors.grey)),
-                  );
-              return ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 10), children: [
-                const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 4), child: Text('Message info', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-                Container(
-                  margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: _kAccent.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
-                  child: Text(_previewOf(d), maxLines: 3, overflow: TextOverflow.ellipsis),
-                ),
-                if (!_readReceiptsOn)
-                  const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 0), child: Text('Your read receipts are off, so read times are hidden.', style: TextStyle(color: Colors.grey, fontSize: 12.5))),
-                if (_readReceiptsOn) ...[
-                  head('Read by', read.length),
-                  for (final u in read) person(u, readAt[u], Icons.done_all, const Color(0xFF4FC3F7)),
-                ],
-                head('Delivered to', delivered.length + (_readReceiptsOn ? 0 : read.length)),
-                for (final u in (_readReceiptsOn ? delivered : [...read, ...delivered])) person(u, delAt[u], Icons.done_all, Colors.grey),
-                if (rest.isNotEmpty) head('Not delivered yet', rest.length),
-                for (final u in rest) person(u, null, Icons.done, Colors.grey),
-              ]);
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── starred ─────────────────────────
-  Future<void> _toggleStar(Map<String, dynamic> m) async {
-    final me = _currentUserId;
-    if (me == null) return;
-    final id = m['id'].toString();
-    final ref = _settingsRef.collection('starred_messages').doc('${widget.chatId}_$id');
-    HapticFeedback.selectionClick();
-    try {
-      if (_starred.contains(id)) {
-        setState(() => _starred.remove(id));
-        await ref.delete();
-        _showSnack('Removed from starred', kind: _ToastKind.info, icon: Icons.star_border_rounded);
-      } else {
-        setState(() => _starred.add(id));
-        await ref.set({
-          'chat_id': widget.chatId,
-          'chat_name': (_chatData?['name'] ?? widget.chatName).toString(),
-          'message_id': id,
-          'sender_id': m['sender_id'],
-          'sender_name': _nameOf(m['sender_id']?.toString()),
-          'preview': _stripFormatting(_previewOf(m)),
-          'type': m['type'],
-          'media_url': m['media_url'],
-          'message_at': m['created_at'] is Timestamp ? m['created_at'] : Timestamp.now(),
-          'starred_at': FieldValue.serverTimestamp(),
-        });
-        _showSnack('Starred', kind: _ToastKind.success);
-      }
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  void _showStarredSheet() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        maxChildSize: 0.95,
-        minChildSize: 0.4,
-        expand: false,
-        builder: (ctx, sc) => Container(
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: const BorderRadius.vertical(top: Radius.circular(22))),
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: _settingsRef.collection('starred_messages').orderBy('starred_at', descending: true).limit(150).snapshots(),
-            builder: (ctx, snap) {
-              final docs = snap.data?.docs ?? [];
-              return ListView(controller: sc, padding: const EdgeInsets.only(bottom: 20), children: [
-                const Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 8), child: Text('Starred messages', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-                if (docs.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Text('Nothing starred yet. Long-press a message and tap Star.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
-                for (final d in docs)
-                  ListTile(
-                    leading: const CircleAvatar(backgroundColor: Color(0xFFFFB400), child: Icon(Icons.star_rounded, color: Colors.white)),
-                    title: Text((d.data()['preview'] ?? '').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
-                    subtitle: Text('${d.data()['sender_name'] ?? ''} · ${d.data()['chat_name'] ?? ''}'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      final cid = (d.data()['chat_id'] ?? '').toString();
-                      final mid = (d.data()['message_id'] ?? '').toString();
-                      if (cid == widget.chatId) {
-                        _jumpToMessage(mid);
-                      } else {
-                        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => GroupChatScreen(chatId: cid, chatName: (d.data()['chat_name'] ?? 'Chat').toString(), initialJumpId: mid)));
-                      }
-                    },
-                  ),
-              ]);
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── jump to date ─────────────────────────
-  Future<void> _jumpToDate() async {
-    final now = DateTime.now();
-    DateTime first = now.subtract(const Duration(days: 365));
-    try {
-      final q = await _msgs.orderBy('created_at').limit(1).get();
-      if (q.docs.isNotEmpty) {
-        final t = q.docs.first.data()['created_at'];
-        if (t is Timestamp) first = t.toDate();
-      }
-    } catch (_) {}
-    if (!mounted) return;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: now,
-      firstDate: DateTime(first.year, first.month, first.day),
-      lastDate: now,
-      helpText: 'Jump to date',
-    );
-    if (picked == null || !mounted) return;
-    final start = DateTime(picked.year, picked.month, picked.day);
-    _showSnack('Loading messages…', kind: _ToastKind.loading);
-    for (var i = 0; i < 80; i++) {
-      if (_visible.isNotEmpty && _msgTime(_visible.last).isBefore(start)) break;
-      if (_noMoreOlder) break;
-      await _loadOlder();
-    }
-    _hideToast();
-    Map<String, dynamic>? target;
-    for (final m in _visible.reversed) {
-      if (m['_failed'] == true || m['type'] == 'system') continue;
-      if (!_msgTime(m).isBefore(start)) {
-        target = m;
-        break;
-      }
-    }
-    if (target == null) {
-      _showSnack('No messages on or after this date', kind: _ToastKind.info, icon: Icons.event_busy_rounded);
-      return;
-    }
-    await _jumpToMessage(target['id'].toString());
-  }
-
-  // ───────────────────────── reply privately ─────────────────────────
-  Future<void> _replyPrivately(Map<String, dynamic> m) async {
-    final me = _currentUserId;
-    final other = m['sender_id']?.toString();
-    if (me == null || other == null) return;
-    _showSnack('Opening chat…', kind: _ToastKind.loading);
-    try {
-      final col = _chatRef.parent;
-      final q = await col.where('participants', arrayContains: me).limit(300).get();
-      String? dmId;
-      for (final d in q.docs) {
-        final p = d.data()['participants'];
-        if (p is List && p.length == 2 && p.contains(other) && d.data()['is_group'] != true) {
-          dmId = d.id;
-          break;
-        }
-      }
-      if (dmId == null) {
-        final ref = col.doc();
-        await ref.set({
-          'participants': [me, other],
-          'is_group': false,
-          'type': 'direct',
-          'created_at': FieldValue.serverTimestamp(),
-          'created_by': me,
-        });
-        dmId = ref.id;
-      }
-      _hideToast();
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => GroupChatScreen(
-            chatId: dmId!,
-            chatName: _nameOf(other),
-            chatAvatar: _avatarOf(other),
-            initialReply: {
-              'text': _stripFormatting(_previewOf(m)),
-              'sender': _nameOf(other),
-              'chat_id': widget.chatId,
-              'chat_name': (_chatData?['name'] ?? widget.chatName).toString(),
-            },
-          ),
-        ),
-      );
-    } catch (e) {
-      _showSnack('Could not open chat: $e');
-    }
-  }
-
-  // ───────────────────────── inline translate ─────────────────────────
-  String _translateTarget() {
-    final saved = _userSettings['translate_lang'];
-    if (saved is String && saved.isNotEmpty) return saved;
-    final code = ui.PlatformDispatcher.instance.locale.languageCode;
-    return _kLangNames[code] ?? 'English';
-  }
-
-  Future<void> _toggleInlineTranslate(Map<String, dynamic> m) async {
-    final id = m['id'].toString();
-    if (_translations.containsKey(id)) {
-      setState(() {
-        _translations.remove(id);
-        _translationLang.remove(id);
-      });
-      return;
-    }
-    final text = (m['text'] ?? '').toString();
-    if (text.isEmpty) return;
-    final lang = _translateTarget();
-    setState(() => _translating.add(id));
-    try {
-      final model = GenerativeModel(model: _kGeminiModel, apiKey: ApiConfig.geminiApiKey);
-      final r = await model.generateContent([
-        Content.text('Translate the following chat message to $lang. If it is already in $lang, return it unchanged. Output only the translation, no quotes or notes.\n\n$text'),
-      ]);
-      final out = (r.text ?? '').trim();
-      if (!mounted) return;
-      if (out.isEmpty) {
-        _showSnack('Translation failed');
-      } else {
-        setState(() {
-          _translations[id] = out;
-          _translationLang[id] = lang;
-        });
-      }
-    } catch (e) {
-      _showSnack('Translation failed: $e');
-    } finally {
-      if (mounted) setState(() => _translating.remove(id));
-    }
-  }
-
-  Widget? _translationBlock(Map<String, dynamic> m, bool isDark) {
-    final id = m['id'].toString();
-    if (_translating.contains(id)) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
-          const SizedBox(width: 8),
-          Text('Translating…', style: TextStyle(fontSize: 12.5, fontStyle: FontStyle.italic, color: Colors.grey[500])),
-        ]),
-      );
-    }
-    final t = _translations[id];
-    if (t == null) return null;
-    return GestureDetector(
-      onTap: () => _toggleInlineTranslate(m),
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-        padding: const EdgeInsets.only(left: 8),
-        decoration: const BoxDecoration(border: Border(left: BorderSide(color: _kAccent, width: 2.5))),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t, style: const TextStyle(fontSize: 15, height: 1.25)),
-          const SizedBox(height: 2),
-          Text('Translated to ${_translationLang[id] ?? ''} · tap to hide', style: TextStyle(fontSize: 11, color: Colors.grey[500])),
-        ]),
-      ),
-    );
-  }
-
-  // ───────────────────────── export ─────────────────────────
-  Future<void> _exportChat() async {
-    if (!(_canForward || _isAdmin)) {
-      _showSnack('Exporting is disabled in this chat', kind: _ToastKind.warning);
-      return;
-    }
-    _showSnack('Exporting chat…', kind: _ToastKind.loading);
-    try {
-      final lines = StringBuffer();
-      final name = (_chatData?['name'] ?? widget.chatName).toString();
-      lines.writeln('Chat export: $name');
-      lines.writeln('Exported ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}');
-      lines.writeln('');
-      DocumentSnapshot<Map<String, dynamic>>? last;
-      var count = 0;
-      while (true) {
-        var q = _msgs.orderBy('created_at').limit(500);
-        if (last != null) q = q.startAfterDocument(last);
-        final snap = await q.get();
-        if (snap.docs.isEmpty) break;
-        for (final d in snap.docs) {
-          final m = _e2eeOpen({...d.data(), 'id': d.id});
-          if (m['deleted_for_everyone'] == true) continue;
-          final df = m['deleted_for'];
-          if (df is List && df.contains(_currentUserId)) continue;
-          final t = m['created_at'] is Timestamp ? (m['created_at'] as Timestamp).toDate() : DateTime.now();
-          final who = m['type'] == 'system' ? '' : '${_nameOf(m['sender_id']?.toString())}: ';
-          final type = (m['type'] ?? 'text').toString();
-          String body;
-          if (type == 'text') {
-            body = (m['text'] ?? '').toString();
-          } else if (type == 'system') {
-            body = (m['content'] ?? '').toString();
-          } else if (type == 'poll') {
-            final p = _mapOf(m['poll']);
-            body = '📊 ${p['question']} — ${(p['options'] is List ? (p['options'] as List).map((o) => (o is Map ? o['text'] : '').toString()).join(' | ') : '')}';
-          } else {
-            body = '<${type[0].toUpperCase()}${type.substring(1)}${m['media_url'] != null ? ': ${m['media_url']}' : ''}>${(m['text'] ?? '').toString().isNotEmpty ? ' ${m['text']}' : ''}';
-          }
-          lines.writeln('[${DateFormat('yyyy-MM-dd HH:mm').format(t)}] $who$body');
-          count++;
-        }
-        last = snap.docs.last;
-        if (snap.docs.length < 500) break;
-      }
-      final dir = await getApplicationDocumentsDirectory();
-      final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9_\-]+'), '_');
-      final file = File('${dir.path}/chat_${safe}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.txt');
-      await file.writeAsString(lines.toString());
-      _hideToast();
-      _showSnack('Exported $count messages', kind: _ToastKind.success, icon: Icons.ios_share_rounded, actionLabel: 'Open', onAction: () => OpenFilex.open(file.path));
-      _logAdmin('export', detail: '$count messages');
-    } catch (e) {
-      _showSnack('Could not export: $e');
-    }
-  }
-
-  // ───────────────────────── more menu extras ─────────────────────────
-  List<Widget> _moreMenuExtras(VoidCallback close) {
-    return [
-      _menuTile(Icons.event_outlined, 'Jump to date', () {
-        close();
-        _jumpToDate();
-      }),
-      _menuTile(Icons.manage_search_rounded, 'Search all chats', () {
-        close();
-        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const GlobalChatSearchScreen()));
-      }),
-      _menuTile(Icons.star_outline_rounded, 'Starred messages', () {
-        close();
-        _showStarredSheet();
-      }),
-      if (_scheduled.isNotEmpty)
-        _menuTile(Icons.schedule_send_rounded, 'Scheduled messages (${_scheduled.length})', () {
-          close();
-          _showScheduledSheet();
-        }),
-      _menuTile(_notifMuted ? Icons.notifications_off_outlined : Icons.notifications_none_rounded, 'Notifications', () {
-        close();
-        _showNotificationSheet();
-      }),
-      _menuTile(Icons.privacy_tip_outlined, 'Privacy', () {
-        close();
-        _showPrivacySheet();
-      }),
-      if (_isAdmin)
-        _menuTile(Icons.history_rounded, 'Recent actions', () {
-          close();
-          _showAdminLog();
-        }),
-      if (_isAdmin && _joinRequests.isNotEmpty)
-        _menuTile(Icons.how_to_reg_outlined, 'Join requests (${_joinRequests.length})', () {
-          close();
-          _showJoinRequests();
-        }),
-      if (_isAdmin || _canForward)
-        _menuTile(Icons.ios_share_rounded, 'Export chat', () {
-          close();
-          _exportChat();
-        }),
-    ];
-  }
-}
-
-// ───────────────────────── view-once viewer ─────────────────────────
-class _ViewOnceViewer extends StatefulWidget {
-  final String url;
-  final bool isVideo;
-  const _ViewOnceViewer({required this.url, required this.isVideo});
-  @override
-  State<_ViewOnceViewer> createState() => _ViewOnceViewerState();
-}
-
-class _ViewOnceViewerState extends State<_ViewOnceViewer> {
-  VideoPlayerController? _vc;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.isVideo) {
-      _vc = VideoPlayerController.networkUrl(Uri.parse(widget.url))
-        ..initialize().then((_) {
-          if (mounted) {
-            setState(() {});
-            _vc?.play();
-          }
-        });
-    }
-  }
-
-  @override
-  void dispose() {
-    _vc?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(children: [
-        Center(
-          child: widget.isVideo
-              ? (_vc != null && _vc!.value.isInitialized
-                  ? AspectRatio(aspectRatio: _vc!.value.aspectRatio, child: VideoPlayer(_vc!))
-                  : const CircularProgressIndicator())
-              : InteractiveViewer(child: CachedNetworkImage(imageUrl: widget.url, fit: BoxFit.contain)),
-        ),
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(children: [
-              IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context)),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(14)),
-                child: const Row(children: [
-                  Icon(Icons.filter_1_rounded, color: Colors.white, size: 16),
-                  SizedBox(width: 4),
-                  Text('View once', style: TextStyle(color: Colors.white, fontSize: 12.5)),
-                ]),
-              ),
-            ]),
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// NEW FEATURES — groups / admin (log, permissions, join requests, topics,
-// vote-kick, limits, titles, ownership transfer, announcement threads)
-// ═══════════════════════════════════════════════════════════════════════════
-extension _GroupFeatures on _GroupChatScreenState {
-  Widget _sheetShell(bool isDark, List<Widget> kids, {double maxH = 0.75}) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(10),
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * maxH),
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: BorderRadius.circular(20)),
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: 8), children: kids),
-        ),
-      );
-
-  Widget _sheetTitle(String t, [String? sub]) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-          if (sub != null) Text(sub, style: const TextStyle(color: Colors.grey, fontSize: 13)),
-        ]),
-      );
-
-  // ───────────────────────── admin log ─────────────────────────
-  Future<void> _logAdmin(String action, {String? target, String? detail}) async {
-    final me = _currentUserId;
-    if (me == null) return;
-    try {
-      await _chatRef.collection('admin_log').add({
-        'actor': me,
-        'action': action,
-        if (target != null) 'target': target,
-        if (detail != null) 'detail': detail,
-        'at': FieldValue.serverTimestamp(),
-      });
-    } catch (_) {}
-  }
-
-  String _logText(Map<String, dynamic> d) {
-    final a = _nameOf(d['actor']?.toString());
-    final t = d['target'] != null ? _nameOf(d['target'].toString()) : '';
-    final det = (d['detail'] ?? '').toString();
-    switch (d['action']) {
-      case 'add_member':
-        return '$a added $det';
-      case 'remove_member':
-        return '$a removed $t';
-      case 'promote':
-        return '$a made $t an admin';
-      case 'demote':
-        return '$a dismissed $t as admin';
-      case 'mute':
-        return '$a muted $t';
-      case 'unmute':
-        return '$a unmuted $t';
-      case 'perm_default':
-        return '$a changed default permissions ($det)';
-      case 'perm_member':
-        return '$a changed permissions for $t ($det)';
-      case 'join_approval':
-        return '$a turned join approval $det';
-      case 'join_approved':
-        return '$a approved $t';
-      case 'join_rejected':
-        return '$a declined $t';
-      case 'topics':
-        return '$a turned topics $det';
-      case 'topic_new':
-        return '$a created topic "$det"';
-      case 'topic_close':
-        return '$a $det';
-      case 'announce':
-        return '$a turned announcement mode $det';
-      case 'votekick':
-        return '$a set vote-to-remove to $det';
-      case 'limit':
-        return '$a set the member limit to $det';
-      case 'disappear':
-        return '$a set disappearing messages: $det';
-      case 'title':
-        return '$a set title of $t to "$det"';
-      case 'transfer':
-        return '$a transferred ownership to $t';
-      case 'e2ee':
-        return '$a enabled end-to-end encryption';
-      case 'export':
-        return '$a exported the chat ($det)';
-      case 'poll_stop':
-        return '$a stopped a poll';
-    }
-    return '$a: ${d['action']}';
-  }
-
-  void _showAdminLog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        maxChildSize: 0.95,
-        minChildSize: 0.4,
-        expand: false,
-        builder: (ctx, sc) => Container(
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: const BorderRadius.vertical(top: Radius.circular(22))),
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: _chatRef.collection('admin_log').orderBy('at', descending: true).limit(100).snapshots(),
-            builder: (ctx, snap) {
-              final docs = snap.data?.docs ?? [];
-              for (final d in docs) {
-                for (final k in ['actor', 'target']) {
-                  final u = d.data()[k]?.toString();
-                  if (u != null && !_userCache.containsKey(u)) _fetchUser(u);
-                }
-              }
-              return ListView(controller: sc, children: [
-                _sheetTitle('Recent actions', 'Admin activity in this group'),
-                if (docs.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Text('No actions yet', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
-                for (final d in docs)
-                  ListTile(
-                    dense: true,
-                    leading: CircleAvatar(
-                      radius: 17,
-                      backgroundImage: _avatarOf(d.data()['actor']?.toString()) != null ? CachedNetworkImageProvider(_avatarOf(d.data()['actor']?.toString())!) : null,
-                      child: _avatarOf(d.data()['actor']?.toString()) == null ? const Icon(Icons.person, size: 16) : null,
-                    ),
-                    title: Text(_logText(d.data())),
-                    subtitle: Text(d.data()['at'] is Timestamp ? DateFormat('MMM d, HH:mm').format((d.data()['at'] as Timestamp).toDate()) : ''),
-                  ),
-              ]);
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── permissions ─────────────────────────
-  void _showPermissionsSheet() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => ValueListenableBuilder<int>(
-        valueListenable: _infoTick,
-        builder: (ctx, _, __) => _sheetShell(isDark, [
-          _sheetTitle('Default member permissions', 'What regular members can do. Admins can always do everything.'),
-          for (final e in _CoreFeatures._kPermLabels.entries)
-            SwitchListTile(
-              value: _chatData?['permissions']?[e.key] != false,
-              title: Text(e.value),
-              onChanged: (v) async {
-                HapticFeedback.selectionClick();
-                await _chatUpdate(<String, Object?>{'permissions.${e.key}': v});
-                _logAdmin('perm_default', detail: '${e.value}: ${v ? 'on' : 'off'}');
-                _infoTick.value++;
-              },
-            ),
-        ]),
-      ),
-    );
-  }
-
-  void _showMemberPermissions(String uid) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => ValueListenableBuilder<int>(
-        valueListenable: _infoTick,
-        builder: (ctx, _, __) => _sheetShell(isDark, [
-          _sheetTitle('Permissions for ${_nameOf(uid)}', 'Overrides the group defaults for this member only.'),
-          for (final e in _CoreFeatures._kPermLabels.entries)
-            Builder(builder: (_) {
-              final personal = _chatData?['participants_data']?[uid]?['perms']?[e.key];
-              final eff = personal is bool ? personal : _chatData?['permissions']?[e.key] != false;
-              return ListTile(
-                title: Text(e.value),
-                subtitle: Text(personal is bool ? 'Custom' : 'Group default', style: const TextStyle(fontSize: 12)),
-                trailing: Switch(
-                  value: eff,
-                  onChanged: (v) async {
-                    HapticFeedback.selectionClick();
-                    await _chatRef.update(<Object, Object?>{FieldPath(['participants_data', uid, 'perms', e.key]): v});
-                    _logAdmin('perm_member', target: uid, detail: '${e.value}: ${v ? 'on' : 'off'}');
-                    _infoTick.value++;
-                  },
-                ),
-                onLongPress: personal is bool
-                    ? () async {
-                        await _chatRef.update(<Object, Object?>{FieldPath(['participants_data', uid, 'perms', e.key]): FieldValue.delete()});
-                        _infoTick.value++;
-                      }
-                    : null,
-              );
-            }),
-          const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('Long-press a custom row to reset it to the group default.', style: TextStyle(color: Colors.grey, fontSize: 12))),
-        ]),
-      ),
-    );
-  }
-
-  // ───────────────────────── member limit / titles / transfer ─────────────────────────
-  int get _memberLimit => (_chatData?['member_limit'] as num?)?.toInt() ?? 0;
-
-  String? _titleOf(String? uid) {
-    final t = _chatData?['participants_data']?[uid]?['title'];
-    return (t is String && t.trim().isNotEmpty) ? t.trim() : null;
-  }
-
-  Future<void> _pickMemberLimit() async {
-    final v = await _promptText('Member limit (0 = unlimited)', _memberLimit == 0 ? '' : '$_memberLimit', maxLength: 6);
-    if (v == null) return;
-    final n = int.tryParse(v.trim()) ?? 0;
-    if (n < 0) return;
-    if (n > 0 && n < _memberIds().length) {
-      _showSnack('There are already ${_memberIds().length} members', kind: _ToastKind.warning);
-      return;
-    }
-    await _chatUpdate({'member_limit': n});
-    _logAdmin('limit', detail: n == 0 ? 'unlimited' : '$n');
-  }
-
-  Future<void> _setAdminTitle(String uid) async {
-    final v = await _promptText('Custom title', _titleOf(uid) ?? '', maxLength: 16);
-    if (v == null) return;
-    await _setMemberField(uid, 'title', v.trim().isEmpty ? FieldValue.delete() : v.trim());
-    _logAdmin('title', target: uid, detail: v.trim());
-  }
-
-  Future<void> _transferOwnership(String uid) async {
-    final ok = await _confirm('Transfer ownership?', '${_nameOf(uid)} will become the owner. You will become an admin. This cannot be undone by you.', action: 'Transfer');
-    if (!ok) return;
-    final me = _currentUserId;
-    try {
-      await _chatRef.update(<Object, Object?>{
-        FieldPath(['participants_data', uid, 'role']): 'owner',
-        FieldPath(['participants_data', me, 'role']): 'admin',
-        'created_by': uid,
-      });
-      await _postMessage({
-        'type': 'system',
-        'media_type': 'system',
-        'content': '${_nameOf(me)} transferred ownership to ${_nameOf(uid)}',
-        'system_kind': 'role',
-      }, system: true);
-      _logAdmin('transfer', target: uid);
-      _showSnack('Ownership transferred', kind: _ToastKind.success);
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  List<Widget> _manageTiles(BuildContext ctx, String uid, String role) {
-    final muted = _chatData?['participants_data']?[uid]?['is_muted'] == true;
-    return [
-      ListTile(
-        leading: const Icon(Icons.tune_rounded, color: _kAccent),
-        title: const Text('Permissions'),
-        onTap: () => _showMemberPermissions(uid),
-      ),
-      ListTile(
-        leading: Icon(muted ? Icons.volume_up_outlined : Icons.volume_off_outlined, color: _kAccent),
-        title: Text(muted ? 'Unmute in group' : 'Mute in group'),
-        onTap: () {
-          Navigator.pop(ctx);
-          _setMemberField(uid, 'is_muted', !muted);
-          _logAdmin(muted ? 'unmute' : 'mute', target: uid);
-        },
-      ),
-      if (role == 'admin' || role == 'owner')
-        ListTile(
-          leading: const Icon(Icons.badge_outlined, color: _kAccent),
-          title: const Text('Custom title'),
-          subtitle: Text(_titleOf(uid) ?? 'None'),
-          onTap: () {
-            Navigator.pop(ctx);
-            _setAdminTitle(uid);
-          },
-        ),
-      if (_myRole == 'owner')
-        ListTile(
-          leading: const Icon(Icons.workspace_premium_outlined, color: Color(0xFFE5B35C)),
-          title: const Text('Transfer ownership'),
-          onTap: () {
-            Navigator.pop(ctx);
-            _transferOwnership(uid);
-          },
-        ),
-    ];
-  }
-
-  // ───────────────────────── group info tiles ─────────────────────────
-  List<Widget> _groupMemberTiles(BuildContext ctx) {
-    void go(VoidCallback f) {
-      Navigator.pop(ctx);
-      f();
-    }
-
-    return [
-      ListTile(leading: const Icon(Icons.star_outline_rounded, color: _kAccent), title: const Text('Starred messages'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_showStarredSheet)),
-      ListTile(leading: const Icon(Icons.notifications_none_rounded, color: _kAccent), title: const Text('Notifications'), subtitle: Text(_notifMuted ? 'Muted' : 'On'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_showNotificationSheet)),
-      ListTile(leading: const Icon(Icons.privacy_tip_outlined, color: _kAccent), title: const Text('Privacy'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_showPrivacySheet)),
-      ListTile(leading: const Icon(Icons.manage_search_rounded, color: _kAccent), title: const Text('Search all chats'), trailing: const Icon(Icons.chevron_right), onTap: () => go(() => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const GlobalChatSearchScreen())))),
-      ListTile(leading: const Icon(Icons.event_outlined, color: _kAccent), title: const Text('Jump to date'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_jumpToDate)),
-      if (_isAdmin || _canForward) ListTile(leading: const Icon(Icons.ios_share_rounded, color: _kAccent), title: const Text('Export chat history'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_exportChat)),
-    ];
-  }
-
-  List<Widget> _groupAdminTiles(BuildContext ctx) {
-    void go(VoidCallback f) {
-      Navigator.pop(ctx);
-      f();
-    }
-
-    final thr = (_chatData?['votekick_threshold'] as num?)?.toInt() ?? 0;
-    final dis = (_chatData?['disappear_after'] as num?)?.toInt() ?? 0;
-    return [
-      ListTile(leading: const Icon(Icons.tune_rounded, color: _kAccent), title: const Text('Member permissions'), subtitle: const Text('Media, links, stickers, polls, voice'), trailing: const Icon(Icons.chevron_right), onTap: _showPermissionsSheet),
-      _infoSwitch('Approve new members', 'People must request to join', _chatData?['join_approval'] == true, (v) {
-        _chatUpdate({'join_approval': v});
-        _logAdmin('join_approval', detail: v ? 'on' : 'off');
-      }),
-      if (_joinRequests.isNotEmpty) ListTile(leading: const Icon(Icons.how_to_reg_outlined, color: _kAccent), title: Text('Join requests (${_joinRequests.length})'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_showJoinRequests)),
-      _infoSwitch('Topics', 'Split the group into separate threads', _chatData?['topics_enabled'] == true, (v) {
-        _chatUpdate({'topics_enabled': v});
-        _logAdmin('topics', detail: v ? 'on' : 'off');
-      }),
-      _infoSwitch('Announcement mode', 'Only admins post. Members comment in threads', _chatData?['announcement_mode'] == true, (v) {
-        _chatUpdate({'announcement_mode': v});
-        _logAdmin('announce', detail: v ? 'on' : 'off');
-      }),
-      ListTile(
-        title: const Text('Vote to remove members'),
-        subtitle: Text(thr == 0 ? 'Off' : 'Needs $thr votes'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () async {
-          final v = await _promptText('Votes needed (0 = off)', thr == 0 ? '' : '$thr', maxLength: 3);
-          if (v == null) return;
-          final n = (int.tryParse(v.trim()) ?? 0).clamp(0, 999);
-          await _chatUpdate({'votekick_threshold': n});
-          _logAdmin('votekick', detail: n == 0 ? 'off' : '$n votes');
-        },
-      ),
-      ListTile(title: const Text('Member limit'), subtitle: Text(_memberLimit == 0 ? 'Unlimited' : '$_memberLimit members'), trailing: const Icon(Icons.chevron_right), onTap: _pickMemberLimit),
-      ListTile(title: const Text('Disappearing messages'), subtitle: Text(dis == 0 ? 'Off' : _disappearLabel(dis)), trailing: const Icon(Icons.chevron_right), onTap: () => go(_showDisappearSheet)),
-      ListTile(leading: const Icon(Icons.history_rounded, color: _kAccent), title: const Text('Recent actions'), trailing: const Icon(Icons.chevron_right), onTap: () => go(_showAdminLog)),
-      if (_myRole == 'owner' && !_e2eeOn)
-        ListTile(leading: const Icon(Icons.lock_outline_rounded, color: Color(0xFF34C759)), title: const Text('Enable end-to-end encryption'), subtitle: const Text('Cannot be turned off'), onTap: () => go(_enableE2ee)),
-    ];
-  }
-
-  // ───────────────────────── join requests ─────────────────────────
-  void _syncJoinListeners() {
-    final me = _currentUserId;
-    if (me == null || _chatData == null) return;
-    final approval = _chatData?['join_approval'] == true;
-    if (_isAdmin && approval && !_joinListening) {
-      _joinListening = true;
-      _joinSub = _chatRef.collection('join_requests').where('status', isEqualTo: 'pending').snapshots().listen((s) {
-        if (!mounted) return;
-        setState(() => _joinRequests = s.docs.map((d) => {...d.data(), 'id': d.id}).toList());
-      }, onError: (_) {});
-    } else if ((!_isAdmin || !approval) && _joinListening) {
-      _joinListening = false;
-      _joinSub?.cancel();
-      if (_joinRequests.isNotEmpty) _joinRequests = [];
-    }
-    if (!_isMember && !_myJoinListening) {
-      _myJoinListening = true;
-      _myJoinSub = _chatRef.collection('join_requests').doc(me).snapshots().listen((d) {
-        if (!mounted) return;
-        setState(() => _myJoinRequest = d.data());
-      }, onError: (_) {});
-    }
-  }
-
-  Widget _buildJoinBar(bool isDark, String? reason) {
-    final approval = _chatData?['join_approval'] == true;
-    final pending = _myJoinRequest?['status'] == 'pending';
-    final rejected = _myJoinRequest?['status'] == 'rejected';
-    final full = _memberLimit > 0 && _memberIds().length >= _memberLimit;
-    final label = full
-        ? 'Group is full'
-        : pending
-            ? 'Request sent. Waiting for approval'
-            : rejected
-                ? 'Request declined'
-                : approval
-                    ? 'Request to join'
-                    : 'Join group';
-    final enabled = !full && !pending && !rejected;
-    return GestureDetector(
-      onTap: enabled ? _requestJoin : null,
-      child: Container(
-        height: 48,
-        alignment: Alignment.center,
-        decoration: _headerDecoration(isDark, radius: 26),
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(pending ? Icons.hourglass_top_rounded : Icons.login_rounded, size: 18, color: enabled ? _kAccent : Colors.grey),
-          const SizedBox(width: 8),
-          Text(label, style: TextStyle(color: enabled ? _kAccent : Colors.grey, fontWeight: FontWeight.w700, fontSize: 15)),
-        ]),
-      ),
-    );
-  }
-
-  Future<void> _requestJoin() async {
-    final me = _currentUserId;
-    if (me == null) return;
-    HapticFeedback.mediumImpact();
-    try {
-      if (_chatData?['join_approval'] == true) {
-        await _chatRef.collection('join_requests').doc(me).set({
-          'uid': me,
-          'name': _nameOf(me),
-          'status': 'pending',
-          'at': FieldValue.serverTimestamp(),
-        });
-        _showSnack('Request sent', kind: _ToastKind.success, icon: Icons.how_to_reg_outlined);
-      } else {
-        await _chatRef.update(<Object, Object?>{
-          'participants': FieldValue.arrayUnion([me]),
-          FieldPath(['participants_data', me]): {'role': 'member'},
-        });
-        _showSnack('Joined', kind: _ToastKind.success);
-      }
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  Future<void> _resolveJoin(Map<String, dynamic> r, bool approve) async {
-    final uid = (r['uid'] ?? r['id']).toString();
-    try {
-      if (approve) {
-        if (_memberLimit > 0 && _memberIds().length >= _memberLimit) {
-          _showSnack('Member limit reached', kind: _ToastKind.warning);
-          return;
-        }
-        await _chatRef.update(<Object, Object?>{
-          'participants': FieldValue.arrayUnion([uid]),
-          FieldPath(['participants_data', uid]): {'role': 'member'},
-        });
-        _e2eeShareKeys([uid]);
-      }
-      await _chatRef.collection('join_requests').doc(uid).update({'status': approve ? 'approved' : 'rejected', 'by': _currentUserId});
-      _logAdmin(approve ? 'join_approved' : 'join_rejected', target: uid);
-      if (approve) {
-        await _postMessage({'type': 'system', 'media_type': 'system', 'content': '${r['name'] ?? _nameOf(uid)} joined the group', 'system_kind': 'add'}, system: true);
-      }
-      HapticFeedback.selectionClick();
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  void _showJoinRequests() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => ValueListenableBuilder<int>(
-        valueListenable: _infoTick,
-        builder: (ctx, _, __) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: _chatRef.collection('join_requests').where('status', isEqualTo: 'pending').snapshots(),
-          builder: (ctx, snap) {
-            final list = (snap.data?.docs ?? []).map((d) => {...d.data(), 'id': d.id}).toList();
-            return _sheetShell(isDark, [
-              _sheetTitle('Join requests'),
-              if (list.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No pending requests', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
-              for (final r in list)
-                ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.person)),
-                  title: Text((r['name'] ?? 'Someone').toString()),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(icon: const Icon(Icons.close_rounded, color: Colors.red), onPressed: () => _resolveJoin(r, false)),
-                    IconButton(icon: const Icon(Icons.check_rounded, color: Color(0xFF34C759)), onPressed: () => _resolveJoin(r, true)),
-                  ]),
-                ),
-            ]);
-          },
-        ),
-      ),
-    );
-  }
-
-  // ───────────────────────── topics ─────────────────────────
-  bool _topicClosed(String? id) {
-    if (id == null) return false;
-    for (final t in _topics) {
-      if (t['id'] == id) return t['closed'] == true;
-    }
-    return false;
-  }
-
-  Widget _buildTopicBar(ThemeData theme, bool isDark) {
-    if (_chatData?['topics_enabled'] != true) return const SizedBox.shrink();
-    Widget pill(String? id, String label, {bool closed = false, String? emoji}) {
-      final sel = _activeTopic == id;
-      return GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() {
-            _activeTopic = id;
-            _rebuildRows();
-          });
-        },
-        onLongPress: (_isAdmin && id != null) ? () => _topicMenu(id) : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          margin: const EdgeInsets.only(right: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: sel ? _kAccent : (isDark ? const Color(0xFF1F2C34) : Colors.white),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (emoji != null) Text('$emoji ', style: const TextStyle(fontSize: 13)),
-            if (closed) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.lock_outline, size: 12, color: sel ? Colors.white : Colors.grey)),
-            Text(label, style: TextStyle(color: sel ? Colors.white : theme.colorScheme.onSurface, fontWeight: FontWeight.w700, fontSize: 13)),
-          ]),
-        ),
-      );
-    }
-
-    return SizedBox(
-      height: 40,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-        children: [
-          pill(null, 'General'),
-          for (final t in _topics) pill(t['id'].toString(), (t['name'] ?? 'Topic').toString(), closed: t['closed'] == true, emoji: t['emoji']?.toString()),
-          if (_isAdmin)
-            GestureDetector(
-              onTap: _createTopic,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(color: _kAccent.withOpacity(0.15), borderRadius: BorderRadius.circular(16)),
-                child: const Icon(Icons.add_rounded, size: 18, color: _kAccent),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _createTopic() async {
-    final v = await _promptText('New topic', '', maxLength: 24);
-    if (v == null || v.trim().isEmpty) return;
-    try {
-      final ref = await _chatRef.collection('topics').add({'name': v.trim(), 'closed': false, 'created_by': _currentUserId, 'created_at': FieldValue.serverTimestamp()});
-      _logAdmin('topic_new', detail: v.trim());
-      if (mounted) setState(() => _activeTopic = ref.id);
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  void _topicMenu(String id) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final t = _topics.firstWhere((e) => e['id'] == id, orElse: () => {});
-    final closed = t['closed'] == true;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _sheetShell(isDark, [
-        _sheetTitle((t['name'] ?? 'Topic').toString()),
-        _menuTile(Icons.edit_outlined, 'Rename', () async {
-          Navigator.pop(ctx);
-          final v = await _promptText('Rename topic', (t['name'] ?? '').toString(), maxLength: 24);
-          if (v != null && v.trim().isNotEmpty) await _chatRef.collection('topics').doc(id).update({'name': v.trim()});
-        }),
-        _menuTile(closed ? Icons.lock_open_rounded : Icons.lock_outline_rounded, closed ? 'Reopen' : 'Close topic', () async {
-          Navigator.pop(ctx);
-          await _chatRef.collection('topics').doc(id).update({'closed': !closed});
-          _logAdmin('topic_close', detail: '${closed ? 'reopened' : 'closed'} "${t['name']}"');
-        }),
-        _menuTile(Icons.delete_outline, 'Delete topic', () async {
-          Navigator.pop(ctx);
-          if (await _confirm('Delete topic?', 'Messages stay in the group but lose their topic.', action: 'Delete')) {
-            await _chatRef.collection('topics').doc(id).delete();
-            if (_activeTopic == id) setState(() => _activeTopic = null);
-          }
-        }, color: Colors.red),
-      ]),
-    );
-  }
-
-  // ───────────────────────── vote to kick ─────────────────────────
-  Future<void> _startVoteKick(String uid) async {
-    final thr = (_chatData?['votekick_threshold'] as num?)?.toInt() ?? 0;
-    if (thr <= 0) return;
-    for (final m in _visible) {
-      if (m['type'] == 'votekick' && m['target_id'] == uid && m['closed'] != true) {
-        _showSnack('A vote is already open for ${_nameOf(uid)}', kind: _ToastKind.info);
-        return;
-      }
-    }
-    if (!await _confirm('Start a vote?', 'Members will vote on removing ${_nameOf(uid)}. It needs $thr votes.', action: 'Start')) return;
-    await _postMessage({
-      'type': 'votekick',
-      'media_type': 'system',
-      'content': '${_nameOf(_currentUserId)} started a vote to remove ${_nameOf(uid)}',
-      'target_id': uid,
-      'threshold': thr,
-      'votes': [_currentUserId],
-      'closed': false,
-    }, system: true);
-  }
-
-  Widget _voteKickRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
-    final target = (m['target_id'] ?? '').toString();
-    final votes = (m['votes'] is List ? (m['votes'] as List).map((e) => e.toString()).toList() : <String>[]);
-    final thr = (m['threshold'] as num?)?.toInt() ?? 3;
-    final closed = m['closed'] == true || !_memberIds().contains(target);
-    final me = _currentUserId;
-    final voted = votes.contains(me);
-    final canVote = !closed && _isMember && !voted && me != target;
-    return Center(
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 24),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: isDark ? const Color(0xCC1F2C34) : Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.red.withOpacity(0.35))),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.how_to_vote_outlined, size: 18, color: Colors.red),
-            const SizedBox(width: 6),
-            Flexible(child: Text((m['content'] ?? '').toString(), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5))),
-          ]),
-          const SizedBox(height: 8),
-          ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: (votes.length / thr).clamp(0.0, 1.0), minHeight: 6, color: Colors.red, backgroundColor: Colors.red.withOpacity(0.15))),
-          const SizedBox(height: 4),
-          Text(closed ? (votes.length >= thr ? 'Vote passed' : 'Vote ended') : '${votes.length} / $thr votes', style: TextStyle(fontSize: 12, color: Colors.grey[500])),
-          if (canVote)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Colors.red, visualDensity: VisualDensity.compact),
-                onPressed: () => _castKickVote(m),
-                child: const Text('Vote to remove'),
-              ),
-            ),
-        ]),
-      ),
-    );
-  }
-
-  Future<void> _castKickVote(Map<String, dynamic> m) async {
-    final me = _currentUserId;
-    if (me == null) return;
-    HapticFeedback.mediumImpact();
-    try {
-      final ref = _msgDoc(m['id'].toString());
-      await ref.update({'votes': FieldValue.arrayUnion([me])});
-      final snap = await ref.get();
-      final votes = (snap.data()?['votes'] as List?) ?? [];
-      final thr = (m['threshold'] as num?)?.toInt() ?? 3;
-      final target = (m['target_id'] ?? '').toString();
-      if (votes.length >= thr && snap.data()?['closed'] != true) {
-        await ref.update({'closed': true});
-        await _chatRef.update(<Object, Object?>{
-          'participants': FieldValue.arrayRemove([target]),
-          FieldPath(['participants_data', target]): FieldValue.delete(),
-        });
-        await _postMessage({'type': 'system', 'media_type': 'system', 'content': '${_nameOf(target)} was removed by vote', 'system_kind': 'remove'}, system: true);
-        _e2eeRotate();
-      }
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  // ───────────────────────── threads (announcement comments + reply threads) ─────────────────────────
-  bool _hasThread(Map<String, dynamic> m) {
-    final id = m['id'].toString();
-    return (_replyCount[id] ?? 0) > 0 || (_chatData?['announcement_mode'] == true && m['type'] != 'system');
-  }
-
-  Widget? _threadChip(Map<String, dynamic> m, bool isMe) {
-    final id = m['id'].toString();
-    final n = (_replyCount[id] ?? 0) + ((m['comment_count'] as num?)?.toInt() ?? 0);
-    final ann = _chatData?['announcement_mode'] == true;
-    if (n == 0 && !ann) return null;
-    if (m['type'] == 'system' || m['thread_root'] != null) return null;
-    return GestureDetector(
-      onTap: () => _openThread(m),
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(color: _kAccent.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.forum_outlined, size: 15, color: _kAccent),
-          const SizedBox(width: 6),
-          Text(n == 0 ? 'Comment' : '$n ${n == 1 ? 'reply' : 'replies'}', style: const TextStyle(color: _kAccent, fontWeight: FontWeight.w700, fontSize: 12.5)),
-          const Icon(Icons.chevron_right, size: 16, color: _kAccent),
-        ]),
-      ),
-    );
-  }
-
-  void _openThread(Map<String, dynamic> m) {
-    final rootId = m['id'].toString();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ctrl = TextEditingController();
-    final ann = _chatData?['announcement_mode'] == true;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-        child: Container(
-          height: MediaQuery.of(ctx).size.height * 0.8,
-          decoration: BoxDecoration(color: isDark ? const Color(0xFF17212B) : Colors.white, borderRadius: const BorderRadius.vertical(top: Radius.circular(22))),
-          child: Column(children: [
-            _sheetTitle(ann ? 'Comments' : 'Thread'),
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 14),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: _kAccent.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
-              child: Row(children: [
-                Expanded(child: Text('${_nameOf(m['sender_id']?.toString())}: ${_stripFormatting(_previewOf(m))}', maxLines: 3, overflow: TextOverflow.ellipsis)),
-              ]),
-            ),
-            Expanded(
-              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: _msgs.where('thread_root', isEqualTo: rootId).snapshots(),
-                builder: (ctx, snap) {
-                  final fromServer = (snap.data?.docs ?? []).map((d) => _e2eeOpen({...d.data(), 'id': d.id})).toList();
-                  final replies = _visible.where((e) => e['reply_to']?.toString() == rootId && e['thread_root'] == null).toList();
-                  final all = [...fromServer, ...replies]..sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
-                  if (all.isEmpty) return const Center(child: Text('No replies yet', style: TextStyle(color: Colors.grey)));
-                  return ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: all.length,
-                    itemBuilder: (_, i) {
-                      final c = all[i];
-                      if (!_userCache.containsKey(c['sender_id'])) _fetchUser(c['sender_id'].toString());
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          CircleAvatar(radius: 15, backgroundImage: _avatarOf(c['sender_id']?.toString()) != null ? CachedNetworkImageProvider(_avatarOf(c['sender_id']?.toString())!) : null, child: _avatarOf(c['sender_id']?.toString()) == null ? const Icon(Icons.person, size: 14) : null),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('${_nameOf(c['sender_id']?.toString())} · ${DateFormat('HH:mm').format(_msgTime(c))}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: _kAccent)),
-                              Text(_previewOf(c)),
-                            ]),
-                          ),
-                        ]),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-            if (ann || _chatData?['announcement_mode'] != true)
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
-                  child: Row(children: [
-                    Expanded(
-                      child: TextField(
-                        controller: ctrl,
-                        minLines: 1,
-                        maxLines: 4,
-                        decoration: InputDecoration(hintText: ann ? 'Write a comment…' : 'Reply in thread…', border: OutlineInputBorder(borderRadius: BorderRadius.circular(22)), contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.send_rounded, color: _kAccent),
-                      onPressed: () async {
-                        final t = ctrl.text.trim();
-                        if (t.isEmpty) return;
-                        ctrl.clear();
-                        final id = await _postMessage({
-                          'type': 'text',
-                          'media_type': 'text',
-                          'text': t,
-                          'thread_root': rootId,
-                          'reply_to': rootId,
-                        }, comment: true, skipSlow: true);
-                        if (id != null) {
-                          _msgDoc(rootId).update({'comment_count': FieldValue.increment(1)}).catchError((_) {});
-                        }
-                      },
-                    ),
-                  ]),
-                ),
-              ),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// NEW FEATURES — polls (quiz, timed, anonymous, multiple, editable, pin)
-// ═══════════════════════════════════════════════════════════════════════════
-extension _PollFeatures on _GroupChatScreenState {
-  Map<String, dynamic> _pollOf(Map<String, dynamic> m) => m['poll'] is Map ? Map<String, dynamic>.from(m['poll'] as Map) : <String, dynamic>{};
-
-  List<Map<String, dynamic>> _pollOptions(Map<String, dynamic> p) =>
-      (p['options'] is List ? (p['options'] as List) : const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-
-  List<String> _votersOf(Map<String, dynamic> m, String optId) {
-    final v = m['votes'];
-    if (v is Map && v[optId] is List) return (v[optId] as List).map((e) => e.toString()).toList();
-    return <String>[];
-  }
-
-  DateTime? _pollCloseAt(Map<String, dynamic> m) {
-    final c = _pollOf(m)['closes_at'];
-    return c is Timestamp ? c.toDate() : null;
-  }
-
-  bool _pollClosed(Map<String, dynamic> m) {
-    if (_pollOf(m)['closed'] == true) return true;
-    final c = _pollCloseAt(m);
-    return c != null && !c.isAfter(DateTime.now());
-  }
-
-  Future<void> _closePoll(Map<String, dynamic> m) async {
-    try {
-      await _msgDoc(m['id'].toString()).update(<Object, Object?>{FieldPath(['poll', 'closed']): true});
-      _logAdmin('poll_stop');
-      _showSnack('Poll stopped', kind: _ToastKind.info, icon: Icons.stop_circle_outlined);
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-
-  Future<void> _votePoll(Map<String, dynamic> m, String optId) async {
-    final me = _currentUserId;
-    if (me == null || !_isMember) return;
-    if (_pollClosed(m)) {
-      _showSnack('This poll is closed', kind: _ToastKind.warning);
-      return;
-    }
-    final p = _pollOf(m);
-    final opts = _pollOptions(p);
-    final mine = [for (final o in opts) if (_votersOf(m, o['id'].toString()).contains(me)) o['id'].toString()];
-    final quiz = p['quiz'] == true;
-    final multiple = p['multiple'] == true;
-    if (quiz && mine.isNotEmpty) {
-      _showSnack('Quiz answers are final', kind: _ToastKind.info);
-      return;
-    }
-    HapticFeedback.selectionClick();
-    final upd = <Object, Object?>{};
-    if (mine.contains(optId)) {
-      upd[FieldPath(['votes', optId])] = FieldValue.arrayRemove([me]);
-    } else {
-      if (!multiple) {
-        for (final o in mine) {
-          upd[FieldPath(['votes', o])] = FieldValue.arrayRemove([me]);
-        }
-      }
-      upd[FieldPath(['votes', optId])] = FieldValue.arrayUnion([me]);
-    }
-    try {
-      await _msgDoc(m['id'].toString()).update(upd);
-      if (quiz) {
-        final ok = p['correct']?.toString() == optId;
-        if (ok) {
-          HapticFeedback.mediumImpact();
-          _showSnack('Correct!', kind: _ToastKind.success, icon: Icons.check_circle_rounded);
-        } else {
-          HapticFeedback.heavyImpact();
-          _showSnack((p['explanation'] ?? 'Wrong answer').toString().isEmpty ? 'Wrong answer' : (p['explanation']).toString(), kind: _ToastKind.error, title: 'Wrong answer');
-        }
-      }
-    } catch (e) {
-      _showSnack('Vote failed: $e');
-    }
-  }
-
-  Widget _buildPollBubble(Map<String, dynamic> m, bool isMe, ThemeData theme, bool isDark) {
-    final p = _pollOf(m);
-    final opts = _pollOptions(p);
-    final me = _currentUserId;
-    final closed = _pollClosed(m);
-    final anon = p['anonymous'] == true;
-    final quiz = p['quiz'] == true;
-    final multiple = p['multiple'] == true;
-    final correct = p['correct']?.toString();
-    final voters = <String>{};
-    for (final o in opts) {
-      voters.addAll(_votersOf(m, o['id'].toString()));
-    }
-    final total = voters.length;
-    final iVoted = voters.contains(me);
-    final reveal = !quiz || iVoted || closed;
-    final close = _pollCloseAt(m);
-    final w = math.min(MediaQuery.of(context).size.width * 0.74, 330.0);
-    final fg = theme.colorScheme.onSurface;
-    return SizedBox(
-      width: w,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(2, 2, 2, 2),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text((p['question'] ?? '').toString(), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: fg)),
-          const SizedBox(height: 2),
-          Wrap(spacing: 6, children: [
-            _pollTag(quiz ? 'Quiz' : (anon ? 'Anonymous poll' : 'Poll')),
-            if (multiple) _pollTag('Multiple answers'),
-            if (p['edited'] == true) _pollTag('edited'),
-            if (closed) _pollTag('Closed')
-            else if (close != null) _PollCountdown(until: close),
-          ]),
-          const SizedBox(height: 8),
-          for (final o in opts)
-            Builder(builder: (_) {
-              final id = o['id'].toString();
-              final vs = _votersOf(m, id);
-              final mineSel = vs.contains(me);
-              final pct = total == 0 ? 0.0 : vs.length / total;
-              final isCorrect = quiz && correct == id;
-              final wrongPick = quiz && mineSel && correct != id;
-              Color bar = _kAccent;
-              if (quiz && reveal) bar = isCorrect ? const Color(0xFF34C759) : (wrongPick ? const Color(0xFFFF453A) : Colors.grey);
-              return GestureDetector(
-                onTap: (_multiSelectMode || closed) ? null : () => _votePoll(m, id),
-                onLongPress: anon ? null : () => _showPollVoters(m),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 7),
-                  child: Stack(children: [
-                    Positioned.fill(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: reveal ? pct.clamp(0.02, 1.0) : 0.0,
-                          child: Container(decoration: BoxDecoration(color: bar.withOpacity(0.22), borderRadius: BorderRadius.circular(10))),
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: mineSel ? bar : fg.withOpacity(0.15), width: mineSel ? 1.6 : 1)),
-                      child: Row(children: [
-                        Icon(
-                          mineSel ? (multiple ? Icons.check_box_rounded : Icons.radio_button_checked) : (multiple ? Icons.check_box_outline_blank_rounded : Icons.radio_button_unchecked),
-                          size: 18,
-                          color: mineSel ? bar : fg.withOpacity(0.4),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text((o['text'] ?? '').toString(), style: TextStyle(color: fg, fontSize: 14.5))),
-                        if (quiz && reveal && isCorrect) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.check_circle, size: 16, color: Color(0xFF34C759))),
-                        if (reveal) Padding(padding: const EdgeInsets.only(left: 6), child: Text('${(pct * 100).round()}%', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: fg.withOpacity(0.7)))),
-                      ]),
-                    ),
-                  ]),
-                ),
-              );
-            }),
-          Row(children: [
-            Text('$total vote${total == 1 ? '' : 's'}', style: TextStyle(fontSize: 12, color: fg.withOpacity(0.55))),
-            const Spacer(),
-            if (!anon && total > 0)
-              GestureDetector(
-                onTap: () => _showPollVoters(m),
-                child: const Text('View votes', style: TextStyle(fontSize: 12, color: _kAccent, fontWeight: FontWeight.w700)),
-              ),
-          ]),
-          if (quiz && reveal && (p['explanation'] ?? '').toString().isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(top: 6),
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: const Color(0xFFFFB400).withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Icon(Icons.lightbulb_outline, size: 16, color: Color(0xFFFFB400)),
-                const SizedBox(width: 6),
-                Expanded(child: Text((p['explanation']).toString(), style: const TextStyle(fontSize: 12.5))),
-              ]),
-            ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _pollTag(String t) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(color: Colors.grey.withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
-        child: Text(t, style: TextStyle(fontSize: 10.5, color: Colors.grey[500], fontWeight: FontWeight.w700)),
-      );
-
-  void _showPollVoters(Map<String, dynamic> m) {
-    final p = _pollOf(m);
-    if (p['anonymous'] == true) return;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final opts = _pollOptions(p);
-    for (final o in opts) {
-      for (final u in _votersOf(m, o['id'].toString())) {
-        if (!_userCache.containsKey(u)) _fetchUser(u);
-      }
-    }
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _sheetShell(isDark, [
-        _sheetTitle('Votes', (p['question'] ?? '').toString()),
-        for (final o in opts) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-            child: Text('${o['text']} · ${_votersOf(m, o['id'].toString()).length}', style: const TextStyle(fontWeight: FontWeight.w800, color: _kAccent)),
-          ),
-          for (final u in _votersOf(m, o['id'].toString()))
-            ListTile(
-              dense: true,
-              leading: CircleAvatar(radius: 14, backgroundImage: _avatarOf(u) != null ? CachedNetworkImageProvider(_avatarOf(u)!) : null, child: _avatarOf(u) == null ? const Icon(Icons.person, size: 14) : null),
-              title: Text(_nameOf(u)),
-            ),
-        ],
-      ]),
-    );
-  }
-
-  // ───────────────────────── create / edit ─────────────────────────
-  Future<void> _createPollFlow() async {
-    if (_e2eeOn) {
-      _showSnack("Polls aren't available in encrypted chats", kind: _ToastKind.warning);
-      return;
-    }
-    final reason = _permReason('send_polls') ?? _blockReason();
-    if (reason != null) {
-      _showSnack(reason);
-      return;
-    }
-    final res = await Navigator.push<Map<String, dynamic>>(context, MaterialPageRoute(fullscreenDialog: true, builder: (_) => const _PollEditorScreen()));
-    if (res == null) return;
-    await _postMessage({
-      'type': 'poll',
-      'media_type': 'poll',
-      'poll': {...res, 'closed': false, 'creator': _currentUserId},
-      'votes': <String, dynamic>{},
-      ..._takeReplyFields(),
-    });
-    HapticFeedback.mediumImpact();
-  }
-
-  Future<void> _editPoll(Map<String, dynamic> m) async {
-    final p = _pollOf(m);
-    final res = await Navigator.push<Map<String, dynamic>>(
-      context,
-      MaterialPageRoute(fullscreenDialog: true, builder: (_) => _PollEditorScreen(initial: p, editing: true)),
-    );
-    if (res == null) return;
-    // Votes for removed options are dropped.
-    final keep = {for (final o in (res['options'] as List)) (o as Map)['id'].toString()};
-    final upd = <Object, Object?>{
-      FieldPath(['poll', 'question']): res['question'],
-      FieldPath(['poll', 'options']): res['options'],
-      FieldPath(['poll', 'closes_at']): res['closes_at'] ?? FieldValue.delete(),
-      FieldPath(['poll', 'explanation']): res['explanation'] ?? '',
-      FieldPath(['poll', 'correct']): res['correct'],
-      FieldPath(['poll', 'edited']): true,
-    };
-    for (final o in _pollOptions(p)) {
-      if (!keep.contains(o['id'].toString())) upd[FieldPath(['votes', o['id'].toString()])] = FieldValue.delete();
-    }
-    try {
-      await _msgDoc(m['id'].toString()).update(upd);
-      _showSnack('Poll updated', kind: _ToastKind.success);
-    } catch (e) {
-      _showSnack('Failed: $e');
-    }
-  }
-}
-
-class _PollCountdown extends StatefulWidget {
-  final DateTime until;
-  const _PollCountdown({required this.until});
-  @override
-  State<_PollCountdown> createState() => _PollCountdownState();
-}
-
-class _PollCountdownState extends State<_PollCountdown> {
-  Timer? _t;
-  @override
-  void initState() {
-    super.initState();
-    _t = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _t?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.until.difference(DateTime.now());
-    String s;
-    if (d.isNegative) {
-      s = 'Closing…';
-    } else if (d.inHours >= 24) {
-      s = '${d.inDays}d ${d.inHours % 24}h left';
-    } else if (d.inHours >= 1) {
-      s = '${d.inHours}h ${d.inMinutes % 60}m left';
-    } else {
-      s = '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')} left';
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(color: const Color(0xFFFF9F0A).withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.timer_outlined, size: 11, color: Color(0xFFFF9F0A)),
-        const SizedBox(width: 3),
-        Text(s, style: const TextStyle(fontSize: 10.5, color: Color(0xFFFF9F0A), fontWeight: FontWeight.w700)),
-      ]),
-    );
-  }
-}
-
-class _PollEditorScreen extends StatefulWidget {
-  final Map<String, dynamic>? initial;
-  final bool editing;
-  const _PollEditorScreen({this.initial, this.editing = false});
-  @override
-  State<_PollEditorScreen> createState() => _PollEditorScreenState();
-}
-
-class _PollEditorScreenState extends State<_PollEditorScreen> {
-  final _q = TextEditingController();
-  final _expl = TextEditingController();
-  final List<TextEditingController> _opts = [];
-  final List<String> _ids = [];
-  bool _anon = false, _multiple = false, _quiz = false;
-  int _correct = 0;
-  DateTime? _closeAt;
-
-  @override
-  void initState() {
-    super.initState();
-    final i = widget.initial;
-    if (i != null) {
-      _q.text = (i['question'] ?? '').toString();
-      for (final o in (i['options'] as List? ?? [])) {
-        _opts.add(TextEditingController(text: ((o as Map)['text'] ?? '').toString()));
-        _ids.add(o['id'].toString());
-      }
-      _anon = i['anonymous'] == true;
-      _multiple = i['multiple'] == true;
-      _quiz = i['quiz'] == true;
-      _expl.text = (i['explanation'] ?? '').toString();
-      final c = i['correct']?.toString();
-      final ci = _ids.indexOf(c ?? '');
-      _correct = ci < 0 ? 0 : ci;
-      final ca = i['closes_at'];
-      if (ca is Timestamp) _closeAt = ca.toDate();
-    }
-    while (_opts.length < 2) {
-      _opts.add(TextEditingController());
-      _ids.add(const Uuid().v4().substring(0, 8));
-    }
-  }
-
-  @override
-  void dispose() {
-    _q.dispose();
-    _expl.dispose();
-    for (final c in _opts) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _pickClose() async {
-    final now = DateTime.now();
-    final d = await showDatePicker(context: context, initialDate: _closeAt ?? now, firstDate: now, lastDate: now.add(const Duration(days: 30)));
-    if (d == null || !mounted) return;
-    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_closeAt ?? now.add(const Duration(hours: 1))));
-    if (t == null) return;
-    final at = DateTime(d.year, d.month, d.day, t.hour, t.minute);
-    if (!at.isAfter(now)) {
-      _LumaToast.show(context, 'Pick a time in the future', kind: _ToastKind.warning);
-      return;
-    }
-    setState(() => _closeAt = at);
-  }
-
-  void _submit() {
-    final q = _q.text.trim();
-    final opts = <Map<String, String>>[];
-    var correctId = '';
-    for (var i = 0; i < _opts.length; i++) {
-      final t = _opts[i].text.trim();
-      if (t.isEmpty) continue;
-      opts.add({'id': _ids[i], 'text': t});
-      if (i == _correct) correctId = _ids[i];
-    }
-    if (q.isEmpty) {
-      _LumaToast.show(context, 'Add a question', kind: _ToastKind.warning);
-      return;
-    }
-    if (opts.length < 2) {
-      _LumaToast.show(context, 'Add at least two options', kind: _ToastKind.warning);
-      return;
-    }
-    if (_quiz && correctId.isEmpty) {
-      _LumaToast.show(context, 'Mark the correct answer', kind: _ToastKind.warning);
-      return;
-    }
-    Navigator.pop(context, <String, dynamic>{
-      'question': q,
-      'options': opts,
-      'anonymous': _anon,
-      'multiple': _quiz ? false : _multiple,
-      'quiz': _quiz,
-      'correct': _quiz ? correctId : null,
-      'explanation': _quiz ? _expl.text.trim() : '',
-      'closes_at': _closeAt == null ? null : Timestamp.fromDate(_closeAt!),
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final locked = widget.editing; // type flags cannot change after publishing
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.editing ? 'Edit poll' : 'New poll'),
-        actions: [TextButton(onPressed: _submit, child: Text(widget.editing ? 'Save' : 'Send', style: const TextStyle(fontWeight: FontWeight.w800)))],
-      ),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        TextField(controller: _q, maxLength: 200, decoration: const InputDecoration(labelText: 'Question', border: OutlineInputBorder())),
-        const SizedBox(height: 8),
-        const Text('Options', style: TextStyle(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 6),
-        for (var i = 0; i < _opts.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(children: [
-              if (_quiz)
-                IconButton(
-                  icon: Icon(_correct == i ? Icons.check_circle : Icons.radio_button_unchecked, color: _correct == i ? const Color(0xFF34C759) : null),
-                  tooltip: 'Correct answer',
-                  onPressed: () => setState(() => _correct = i),
-                ),
-              Expanded(child: TextField(controller: _opts[i], maxLength: 100, decoration: InputDecoration(hintText: 'Option ${i + 1}', counterText: '', border: const OutlineInputBorder()))),
-              if (_opts.length > 2)
-                IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => setState(() {
-                    _opts.removeAt(i).dispose();
-                    _ids.removeAt(i);
-                    if (_correct >= _opts.length) _correct = 0;
-                  }),
-                ),
-            ]),
-          ),
-        if (_opts.length < 10)
-          TextButton.icon(
-            icon: const Icon(Icons.add),
-            label: const Text('Add option'),
-            onPressed: () => setState(() {
-              _opts.add(TextEditingController());
-              _ids.add(const Uuid().v4().substring(0, 8));
-            }),
-          ),
-        const Divider(height: 24),
-        SwitchListTile(title: const Text('Anonymous voting'), value: _anon, onChanged: locked ? null : (v) => setState(() => _anon = v)),
-        SwitchListTile(title: const Text('Multiple answers'), value: _multiple && !_quiz, onChanged: (locked || _quiz) ? null : (v) => setState(() => _multiple = v)),
-        SwitchListTile(title: const Text('Quiz mode'), subtitle: const Text('One correct answer, shown after voting'), value: _quiz, onChanged: locked ? null : (v) => setState(() => _quiz = v)),
-        if (_quiz) TextField(controller: _expl, maxLength: 200, decoration: const InputDecoration(labelText: 'Explanation (optional)', border: OutlineInputBorder())),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.timer_outlined),
-          title: const Text('Auto-close'),
-          subtitle: Text(_closeAt == null ? 'Never' : DateFormat('MMM d, HH:mm').format(_closeAt!)),
-          trailing: _closeAt == null ? null : IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _closeAt = null)),
-          onTap: _pickClose,
-        ),
-      ]),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// NEW FEATURES — search across all chats (client-side, recent messages)
-// ═══════════════════════════════════════════════════════════════════════════
-class GlobalChatSearchScreen extends StatefulWidget {
-  const GlobalChatSearchScreen({super.key});
-  @override
-  State<GlobalChatSearchScreen> createState() => _GlobalChatSearchScreenState();
-}
-
-class _GlobalHit {
-  final String chatId, chatName, messageId, text, sender;
-  final String? avatar;
-  final DateTime at;
-  _GlobalHit(this.chatId, this.chatName, this.avatar, this.messageId, this.text, this.sender, this.at);
-}
-
-class _GlobalChatSearchScreenState extends State<GlobalChatSearchScreen> {
-  final _c = TextEditingController();
-  Timer? _deb;
-  bool _loading = true;
-  final List<QueryDocumentSnapshot<Map<String, dynamic>>> _chats = [];
-  final Map<String, List<Map<String, dynamic>>> _cache = {};
-  List<_GlobalHit> _hits = [];
-  List<QueryDocumentSnapshot<Map<String, dynamic>>> _chatHits = [];
-  bool _searching = false;
-  String get _me {
-    final a = Provider.of<LumaAuthProvider>(context, listen: false);
-    return (a.user?.uid ?? a.mockUserId ?? '').toString();
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _deb?.cancel();
-    _c.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final q = await FirebaseFirestore.instance.collection('chats').where('participants', arrayContains: _me).limit(60).get();
-      _chats.addAll(q.docs);
-    } catch (_) {}
-    if (mounted) setState(() => _loading = false);
-  }
-
-  Future<List<Map<String, dynamic>>> _recent(String chatId) async {
-    final hit = _cache[chatId];
-    if (hit != null) return hit;
-    try {
-      final s = await FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').orderBy('created_at', descending: true).limit(300).get();
-      final list = s.docs.map((d) => {...d.data(), 'id': d.id}).toList();
-      _cache[chatId] = list;
-      return list;
-    } catch (_) {
-      return _cache[chatId] = [];
-    }
-  }
-
-  void _onChanged(String v) {
-    _deb?.cancel();
-    _deb = Timer(const Duration(milliseconds: 350), () => _run(v.trim()));
-  }
-
-  Future<void> _run(String q) async {
-    if (q.length < 2) {
-      setState(() {
-        _hits = [];
-        _chatHits = [];
-      });
-      return;
-    }
-    setState(() => _searching = true);
-    final ql = q.toLowerCase();
-    final hits = <_GlobalHit>[];
-    final nameHits = _chats.where((d) => (d.data()['name'] ?? '').toString().toLowerCase().contains(ql)).toList();
-    for (var i = 0; i < _chats.length; i += 6) {
-      final batch = _chats.skip(i).take(6).toList();
-      final lists = await Future.wait(batch.map((d) => _recent(d.id)));
-      for (var j = 0; j < batch.length; j++) {
-        final d = batch[j];
-        if (d.data()['e2ee'] == true) continue;
-        final name = (d.data()['name'] ?? 'Chat').toString();
-        for (final m in lists[j]) {
-          if (m['deleted_for_everyone'] == true) continue;
-          final df = m['deleted_for'];
-          if (df is List && df.contains(_me)) continue;
-          final txt = '${m['text'] ?? ''} ${m['file_name'] ?? ''}'.trim();
-          if (txt.toLowerCase().contains(ql)) {
-            final ts = m['created_at'];
-            hits.add(_GlobalHit(d.id, name, d.data()['avatar_url']?.toString() ?? d.data()['photo_url']?.toString(), m['id'].toString(), txt, (m['sender_name'] ?? '').toString(), ts is Timestamp ? ts.toDate() : DateTime.now()));
-          }
-        }
-      }
-      if (!mounted || _c.text.trim() != q) return;
-    }
-    hits.sort((a, b) => b.at.compareTo(a.at));
-    if (!mounted) return;
-    setState(() {
-      _hits = hits.take(200).toList();
-      _chatHits = nameHits;
-      _searching = false;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: TextField(
-          controller: _c,
-          autofocus: true,
-          onChanged: _onChanged,
-          decoration: const InputDecoration(hintText: 'Search all chats', border: InputBorder.none),
-        ),
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(children: [
-              if (_searching) const LinearProgressIndicator(minHeight: 2),
-              if (_chatHits.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(16, 10, 16, 4), child: Text('Chats', style: TextStyle(fontWeight: FontWeight.w800, color: _kAccent))),
-              for (final d in _chatHits)
-                ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.group)),
-                  title: Text((d.data()['name'] ?? 'Chat').toString()),
-                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => GroupChatScreen(chatId: d.id, chatName: (d.data()['name'] ?? 'Chat').toString()))),
-                ),
-              if (_hits.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(16, 10, 16, 4), child: Text('Messages', style: TextStyle(fontWeight: FontWeight.w800, color: _kAccent))),
-              for (final h in _hits)
-                ListTile(
-                  title: Text(h.text, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${h.chatName}${h.sender.isNotEmpty ? ' · ${h.sender}' : ''} · ${DateFormat('MMM d, HH:mm').format(h.at)}'),
-                  onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => GroupChatScreen(chatId: h.chatId, chatName: h.chatName, chatAvatar: h.avatar, initialJumpId: h.messageId))),
-                ),
-              if (_c.text.trim().length >= 2 && !_searching && _hits.isEmpty && _chatHits.isEmpty)
-                const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('No results', style: TextStyle(color: Colors.grey)))),
-              if (_c.text.trim().length < 2)
-                const Padding(padding: EdgeInsets.all(30), child: Text('Searches chat names and the most recent messages of each of your chats.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
-            ]),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// NEW FEATURES — end-to-end encryption
-//   X25519 key agreement · HChaCha20 key derivation · ChaCha20-Poly1305 AEAD.
-//   One symmetric key per chat epoch; it is wrapped for every member with their
-//   public key (chats/{id}/e2ee_keys/{uid}). Private keys never leave the device.
-//   Encrypted: text, file names, contact & location data, reply previews.
-//   NOT encrypted: media files themselves (they live on Cloudinary), metadata.
-// ═══════════════════════════════════════════════════════════════════════════
-class _E2ee {
-  static const int _m = 0xFFFFFFFF;
-  static final math.Random _rng = math.Random.secure();
-
-  static Uint8List random(int n) => Uint8List.fromList(List<int>.generate(n, (_) => _rng.nextInt(256)));
-
-  static String hex(List<int> b) => b.map((e) => e.toRadixString(16).padLeft(2, '0')).join();
-  static Uint8List unhex(String s) => Uint8List.fromList([for (var i = 0; i + 1 < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)]);
-
-  static int _rotl(int v, int n) => ((v << n) & _m) | (v >> (32 - n));
-  static void _qr(List<int> s, int a, int b, int c, int d) {
-    s[a] = (s[a] + s[b]) & _m;
-    s[d] = _rotl(s[d] ^ s[a], 16);
-    s[c] = (s[c] + s[d]) & _m;
-    s[b] = _rotl(s[b] ^ s[c], 12);
-    s[a] = (s[a] + s[b]) & _m;
-    s[d] = _rotl(s[d] ^ s[a], 8);
-    s[c] = (s[c] + s[d]) & _m;
-    s[b] = _rotl(s[b] ^ s[c], 7);
-  }
-
-  static int _le32(List<int> b, int o) => b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
-  static void _rounds(List<int> w) {
-    for (var i = 0; i < 10; i++) {
-      _qr(w, 0, 4, 8, 12);
-      _qr(w, 1, 5, 9, 13);
-      _qr(w, 2, 6, 10, 14);
-      _qr(w, 3, 7, 11, 15);
-      _qr(w, 0, 5, 10, 15);
-      _qr(w, 1, 6, 11, 12);
-      _qr(w, 2, 7, 8, 13);
-      _qr(w, 3, 4, 9, 14);
-    }
-  }
-
-  static const List<int> _sigma = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
-
-  static Uint8List _block(Uint8List key, int counter, Uint8List nonce) {
-    final s = <int>[..._sigma, for (var i = 0; i < 8; i++) _le32(key, i * 4), counter & _m, for (var i = 0; i < 3; i++) _le32(nonce, i * 4)];
-    final w = List<int>.from(s);
-    _rounds(w);
-    final out = Uint8List(64);
-    for (var i = 0; i < 16; i++) {
-      final v = (w[i] + s[i]) & _m;
-      out[i * 4] = v & 255;
-      out[i * 4 + 1] = (v >> 8) & 255;
-      out[i * 4 + 2] = (v >> 16) & 255;
-      out[i * 4 + 3] = (v >> 24) & 255;
-    }
-    return out;
-  }
-
-  /// HChaCha20: derives a 32-byte subkey from a 32-byte secret and a 16-byte input.
-  static Uint8List hchacha(Uint8List key, Uint8List n16) {
-    final s = <int>[..._sigma, for (var i = 0; i < 8; i++) _le32(key, i * 4), for (var i = 0; i < 4; i++) _le32(n16, i * 4)];
-    _rounds(s);
-    final out = Uint8List(32);
-    var o = 0;
-    for (final i in const [0, 1, 2, 3, 12, 13, 14, 15]) {
-      final v = s[i];
-      out[o++] = v & 255;
-      out[o++] = (v >> 8) & 255;
-      out[o++] = (v >> 16) & 255;
-      out[o++] = (v >> 24) & 255;
-    }
-    return out;
-  }
-
-  static Uint8List _xor(Uint8List key, int counter, Uint8List nonce, Uint8List data) {
-    final out = Uint8List(data.length);
-    for (var i = 0; i < data.length; i += 64) {
-      final ks = _block(key, counter + (i >> 6), nonce);
-      final n = math.min(64, data.length - i);
-      for (var j = 0; j < n; j++) {
-        out[i + j] = data[i + j] ^ ks[j];
-      }
-    }
-    return out;
-  }
-
-  static BigInt _le(List<int> b) {
-    var r = BigInt.zero;
-    for (var i = b.length - 1; i >= 0; i--) {
-      r = (r << 8) | BigInt.from(b[i]);
-    }
-    return r;
-  }
-
-  static Uint8List _toLe(BigInt v, int n) {
-    final out = Uint8List(n);
-    var x = v;
-    final ff = BigInt.from(255);
-    for (var i = 0; i < n; i++) {
-      out[i] = (x & ff).toInt();
-      x = x >> 8;
-    }
-    return out;
-  }
-
-  static Uint8List _poly1305(Uint8List key, Uint8List msg) {
-    final r = _le(key.sublist(0, 16)) & BigInt.parse('0ffffffc0ffffffc0ffffffc0fffffff', radix: 16);
-    final s = _le(key.sublist(16, 32));
-    final p = (BigInt.one << 130) - BigInt.from(5);
-    var a = BigInt.zero;
-    for (var i = 0; i < msg.length; i += 16) {
-      final end = math.min(i + 16, msg.length);
-      final chunk = Uint8List(end - i + 1)..setRange(0, end - i, msg, i);
-      chunk[end - i] = 1;
-      a = ((a + _le(chunk)) * r) % p;
-    }
-    final tag = (a + s) & ((BigInt.one << 128) - BigInt.one);
-    return _toLe(tag, 16);
-  }
-
-  static Uint8List _pad16(int n) => Uint8List((16 - n % 16) % 16);
-
-  static Uint8List _macData(Uint8List aad, Uint8List ct) {
-    final b = BytesBuilder();
-    b.add(aad);
-    b.add(_pad16(aad.length));
-    b.add(ct);
-    b.add(_pad16(ct.length));
-    b.add(_toLe(BigInt.from(aad.length), 8));
-    b.add(_toLe(BigInt.from(ct.length), 8));
-    return b.toBytes();
-  }
-
-  /// ChaCha20-Poly1305 (RFC 8439). Returns ciphertext || 16-byte tag.
-  static Uint8List seal(Uint8List key, Uint8List nonce, Uint8List pt, Uint8List aad) {
-    final otk = _block(key, 0, nonce).sublist(0, 32);
-    final ct = _xor(key, 1, nonce, pt);
-    final tag = _poly1305(otk, _macData(aad, ct));
-    return Uint8List.fromList([...ct, ...tag]);
-  }
-
-  /// Returns null if authentication fails.
-  static Uint8List? open(Uint8List key, Uint8List nonce, Uint8List boxed, Uint8List aad) {
-    if (boxed.length < 16) return null;
-    final ct = boxed.sublist(0, boxed.length - 16);
-    final tag = boxed.sublist(boxed.length - 16);
-    final otk = _block(key, 0, nonce).sublist(0, 32);
-    final exp = _poly1305(otk, _macData(aad, ct));
-    var diff = 0;
-    for (var i = 0; i < 16; i++) {
-      diff |= exp[i] ^ tag[i];
-    }
-    if (diff != 0) return null;
-    return _xor(key, 1, nonce, ct);
-  }
-
-  static final BigInt _p = (BigInt.one << 255) - BigInt.from(19);
-
-  /// X25519 (RFC 7748).
-  static Uint8List x25519(Uint8List k, Uint8List u) {
-    final kk = Uint8List.fromList(k);
-    kk[0] &= 248;
-    kk[31] &= 127;
-    kk[31] |= 64;
-    final kn = _le(kk);
-    final x1 = _le(u) & ((BigInt.one << 255) - BigInt.one);
-    var x2 = BigInt.one, z2 = BigInt.zero, x3 = x1, z3 = BigInt.one;
-    var swap = 0;
-    final a24 = BigInt.from(121665);
-    for (var t = 254; t >= 0; t--) {
-      final kt = ((kn >> t) & BigInt.one).toInt();
-      swap ^= kt;
-      if (swap == 1) {
-        final tx = x2;
-        x2 = x3;
-        x3 = tx;
-        final tz = z2;
-        z2 = z3;
-        z3 = tz;
-      }
-      swap = kt;
-      final a = (x2 + z2) % _p;
-      final aa = a * a % _p;
-      final b = (x2 - z2) % _p;
-      final bb = b * b % _p;
-      final e = (aa - bb) % _p;
-      final c = (x3 + z3) % _p;
-      final d = (x3 - z3) % _p;
-      final da = d * a % _p;
-      final cb = c * b % _p;
-      x3 = (da + cb) % _p;
-      x3 = x3 * x3 % _p;
-      z3 = (da - cb) % _p;
-      z3 = z3 * z3 % _p * x1 % _p;
-      x2 = aa * bb % _p;
-      z2 = e * ((aa + a24 * e) % _p) % _p;
-    }
-    if (swap == 1) {
-      final tx = x2;
-      x2 = x3;
-      x3 = tx;
-      final tz = z2;
-      z2 = z3;
-      z3 = tz;
-    }
-    return _toLe(x2 * z2.modPow(_p - BigInt.two, _p) % _p, 32);
-  }
-
-  static Uint8List publicFor(Uint8List priv) {
-    final base = Uint8List(32)..[0] = 9;
-    return x25519(priv, base);
-  }
-
-  /// Wraps a 32-byte chat key for the holder of [recipientPub].
-  static Map<String, String> wrap(Uint8List chatKey, Uint8List recipientPub) {
-    final eph = random(32);
-    final shared = x25519(eph, recipientPub);
-    final kek = hchacha(shared, Uint8List(16));
-    final ct = seal(kek, Uint8List(12), chatKey, Uint8List(0));
-    return {'eph': hex(publicFor(eph)), 'ct': hex(ct)};
-  }
-
-  static Uint8List? unwrap(Map<String, dynamic> w, Uint8List myPriv) {
-    try {
-      final shared = x25519(myPriv, unhex((w['eph'] ?? '').toString()));
-      final kek = hchacha(shared, Uint8List(16));
-      return open(kek, Uint8List(12), unhex((w['ct'] ?? '').toString()), Uint8List(0));
-    } catch (_) {
-      return null;
-    }
-  }
-}
-
-const List<String> _kE2eeFields = [
-  'text', 'file_name', 'contact_name', 'contact_phone', 'contact_phones', 'contact_avatar',
-  'latitude', 'longitude', 'lat', 'lng', 'address', 'reply_to_content', 'forwarded_from',
-];
-
-extension _E2eeFeatures on _GroupChatScreenState {
-  Future<File> _e2eeKeyFile() async {
-    final dir = await getApplicationSupportDirectory();
-    return File('${dir.path}/e2ee_${_currentUserId ?? 'anon'}.key');
-  }
-
-  Future<void> _e2eeInit() async {
-    final me = _currentUserId;
-    if (me == null) return;
-    try {
-      final f = await _e2eeKeyFile();
-      Uint8List priv;
-      if (await f.exists()) {
-        priv = _E2ee.unhex((await f.readAsString()).trim());
-      } else {
-        priv = _E2ee.random(32);
-        await f.writeAsString(_E2ee.hex(priv), flush: true);
-      }
-      _e2eePriv = priv;
-      _e2eePub = _E2ee.publicFor(priv);
-      final udoc = FirebaseFirestore.instance.collection('users').doc(me);
-      final cur = (await udoc.get()).data()?['e2ee_pub'];
-      if (cur != _E2ee.hex(_e2eePub!)) {
-        await udoc.set({'e2ee_pub': _E2ee.hex(_e2eePub!)}, SetOptions(merge: true));
-      }
-      _e2eeSync();
-    } catch (_) {}
-  }
-
-  /// Starts / refreshes key listeners and hands out keys to members who lack them.
-  void _e2eeSync() {
-    if (!_e2eeOn || _e2eePriv == null || _currentUserId == null || !mounted) return;
-    if (_e2eeKeySub == null) {
-      final me = _currentUserId!;
-      final col = _chatRef.collection('e2ee_keys');
-      final stream = _isAdmin ? col.snapshots().map((s) => {for (final d in s.docs) d.id: d.data()}) : col.doc(me).snapshots().map((d) => <String, Map<String, dynamic>>{if (d.exists) me: d.data() ?? {}});
-      _e2eeKeySub = stream.listen((docs) {
-        _e2eeKeyDocs = docs;
-        _e2eeLoadKeys();
-        _e2eeHandOut();
-      }, onError: (_) {});
-    }
-    final ep = (_chatData?['e2ee_epoch'] as num?)?.toInt() ?? 1;
-    if (ep != _e2eeEpoch) {
-      _e2eeEpoch = ep;
-      _e2eeReady = _e2eeKeys.containsKey(ep);
-    }
-    _e2eeHandOut();
-  }
-
-  void _e2eeLoadKeys() {
-    final me = _currentUserId;
-    final mine = _e2eeKeyDocs[me];
-    final eps = mine?['epochs'];
-    var changed = false;
-    if (eps is Map && _e2eePriv != null) {
-      eps.forEach((k, v) {
-        final e = int.tryParse(k.toString());
-        if (e == null || _e2eeKeys.containsKey(e) || v is! Map) return;
-        final key = _E2ee.unwrap(Map<String, dynamic>.from(v), _e2eePriv!);
-        if (key != null) {
-          _e2eeKeys[e] = key;
-          changed = true;
-        }
-      });
-    }
-    final ep = (_chatData?['e2ee_epoch'] as num?)?.toInt() ?? 1;
-    _e2eeEpoch = ep;
-    final ready = _e2eeKeys.containsKey(ep);
-    if (changed || ready != _e2eeReady) {
-      _e2eeReady = ready;
-      _e2eeCache.removeWhere((k, v) => v['_fail'] == true);
-      if (mounted) setState(_refreshVisible);
-    }
-  }
-
-  bool _handingOut = false;
-  Future<void> _e2eeHandOut() async {
-    if (_handingOut || !_isAdmin || _e2eeKeys.isEmpty || !_e2eeOn) return;
-    final missing = <String>[];
-    for (final u in _memberIds()) {
-      final eps = _e2eeKeyDocs[u]?['epochs'];
-      final have = eps is Map ? eps.keys.map((e) => e.toString()).toSet() : <String>{};
-      if (_e2eeKeys.keys.any((e) => !have.contains('$e'))) missing.add(u);
-    }
-    if (missing.isEmpty) return;
-    _handingOut = true;
-    try {
-      await _e2eeShareKeys(missing);
-    } finally {
-      Future.delayed(const Duration(seconds: 20), () => _handingOut = false);
-    }
-  }
-
-  Future<void> _e2eeShareKeys(List<String> uids) async {
-    if (_e2eeKeys.isEmpty) return;
-    for (final u in uids) {
-      try {
-        final ud = await FirebaseFirestore.instance.collection('users').doc(u).get();
-        final pubHex = ud.data()?['e2ee_pub'];
-        if (pubHex is! String || pubHex.length != 64) continue; // user has not opened the app since E2EE shipped
-        final pub = _E2ee.unhex(pubHex);
-        final eps = <String, dynamic>{};
-        final existing = _e2eeKeyDocs[u]?['epochs'];
-        _e2eeKeys.forEach((e, k) {
-          if (existing is Map && existing.containsKey('$e')) return;
-          eps['$e'] = _E2ee.wrap(k, pub);
-        });
-        if (eps.isEmpty) continue;
-        await _chatRef.collection('e2ee_keys').doc(u).set({'epochs': eps}, SetOptions(merge: true));
-      } catch (_) {}
-    }
-  }
-
-  Future<void> _enableE2ee() async {
-    if (_e2eePriv == null) {
-      _showSnack('Encryption keys are not ready yet. Try again in a moment', kind: _ToastKind.warning);
-      return;
-    }
-    final ok = await _confirm(
-      'Enable end-to-end encryption?',
-      'Message text, file names, contacts and locations will be encrypted so only members can read them. This cannot be turned off. Forwarding, scheduling, polls and server-side search stop working here. Photos and videos themselves are not encrypted. If a member loses this device\'s key (reinstall), they cannot read encrypted history.',
-      action: 'Enable',
-    );
-    if (!ok || _e2eeBusy) return;
-    _e2eeBusy = true;
-    try {
-      final key = _E2ee.random(32);
-      _e2eeKeys[1] = key;
-      final me = _currentUserId!;
-      await _chatRef.collection('e2ee_keys').doc(me).set({'epochs': {'1': _E2ee.wrap(key, _e2eePub!)}}, SetOptions(merge: true));
-      await _chatRef.update({'e2ee': true, 'e2ee_epoch': 1, 'restrict_forwarding': true});
-      await _postMessage({'type': 'system', 'media_type': 'system', 'content': 'Messages in this group are now end-to-end encrypted', 'system_kind': 'e2ee'}, system: true);
-      _logAdmin('e2ee');
-      _e2eeShareKeys(_memberIds().where((u) => u != me).toList());
-      HapticFeedback.heavyImpact();
-      _showSnack('End-to-end encryption enabled', kind: _ToastKind.success, icon: Icons.lock_rounded);
-    } catch (e) {
-      _e2eeKeys.remove(1);
-      _showSnack('Failed: $e');
-    } finally {
-      _e2eeBusy = false;
-    }
-  }
-
-  /// New key epoch after members leave, so removed members cannot read future messages.
-  Future<void> _e2eeRotate() async {
-    if (!_e2eeOn || !_isAdmin || _e2eeKeys.isEmpty || _e2eePub == null) return;
-    try {
-      final fresh = await _chatRef.get();
-      final members = ((fresh.data()?['participants'] as List?) ?? []).map((e) => e.toString()).toList();
-      final next = ((fresh.data()?['e2ee_epoch'] as num?)?.toInt() ?? _e2eeEpoch) + 1;
-      final key = _E2ee.random(32);
-      _e2eeKeys[next] = key;
-      final me = _currentUserId!;
-      await _chatRef.collection('e2ee_keys').doc(me).set({'epochs': {'$next': _E2ee.wrap(key, _e2eePub!)}}, SetOptions(merge: true));
-      await _chatRef.update({'e2ee_epoch': next});
-      _e2eeEpoch = next;
-      _e2eeReady = true;
-      await _e2eeShareKeys(members.where((u) => u != me).toList());
-    } catch (_) {}
-  }
-
-  Map<String, dynamic> _e2eeSeal(Map<String, dynamic> data) {
-    final key = _e2eeKeys[_e2eeEpoch];
-    if (key == null) return data;
-    final secret = <String, dynamic>{};
-    final out = <String, dynamic>{};
-    data.forEach((k, v) {
-      if (_kE2eeFields.contains(k)) {
-        secret[k] = v;
-      } else {
-        out[k] = v;
-      }
-    });
-    if (secret.isEmpty) return data;
-    final nonce = _E2ee.random(12);
-    final ct = _E2ee.seal(key, nonce, Uint8List.fromList(utf8.encode(jsonEncode(secret))), Uint8List.fromList(utf8.encode(widget.chatId)));
-    out['enc'] = {'v': 1, 'e': _e2eeEpoch, 'n': base64Encode(nonce), 'c': base64Encode(ct)};
-    out['e2ee'] = true;
-    return out;
-  }
-
-  Map<String, dynamic> _e2eeOpen(Map<String, dynamic> m) {
-    final enc = m['enc'];
-    if (enc is! Map) return m;
-    final id = (m['id'] ?? '').toString();
-    final cached = _e2eeCache[id];
-    if (cached != null && cached['_enc'] == enc['c']) {
-      return {...m, ...cached}..remove('_enc');
-    }
-    Map<String, dynamic>? plain;
-    final key = _e2eeKeys[(enc['e'] as num?)?.toInt() ?? 1];
-    if (key != null) {
-      try {
-        final pt = _E2ee.open(key, base64Decode(enc['n'].toString()), base64Decode(enc['c'].toString()), Uint8List.fromList(utf8.encode(widget.chatId)));
-        if (pt != null) plain = Map<String, dynamic>.from(jsonDecode(utf8.decode(pt)) as Map);
-      } catch (_) {}
-    }
-    if (plain == null) {
-      return {...m, 'text': '🔒 Encrypted message (waiting for key)', '_undecryptable': true};
-    }
-    _e2eeCache[id] = {...plain, '_enc': enc['c']};
-    return {...m, ...plain};
-  }
-
-  void _showE2eeInfo() {
-    final pub = _e2eePub == null ? '' : _E2ee.hex(_e2eePub!.sublist(0, 16)).toUpperCase();
-    final groups = [for (var i = 0; i < pub.length; i += 4) pub.substring(i, i + 4)].join(' ');
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(children: [Icon(Icons.lock_rounded, color: Color(0xFF34C759)), SizedBox(width: 8), Text('End-to-end encrypted')]),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Text, file names, contacts and locations in this chat are encrypted on your device. Photos, videos and files are stored normally and are not encrypted.'),
-          const SizedBox(height: 12),
-          Text(_e2eeReady ? 'Your key is ready.' : 'Waiting for an admin to share the chat key with this device.', style: const TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          const Text('Your key fingerprint', style: TextStyle(color: Colors.grey, fontSize: 12)),
-          SelectableText(groups, style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
-        ]),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
       ),
     );
   }
