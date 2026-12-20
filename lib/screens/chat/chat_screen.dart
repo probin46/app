@@ -3010,7 +3010,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: _kAccent, fontWeight: FontWeight.w600),
           ),
         ),
-      if (m['reply_to'] != null) _quotedReply(m),
+      if (m['status_reply_to'] != null) _statusQuotedReply(m)
+      else if (m['reply_to'] != null) _quotedReply(m),
       ..._contentWidgets(
         m,
         isMe,
@@ -3119,6 +3120,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onReply: () => _startReply(m),
         child: row,
       ),
+    );
+  }
+
+  Widget _statusQuotedReply(Map<String, dynamic> m) {
+    final caption = (m['status_reply_caption'] ?? 'Status update').toString();
+    final media = m['status_reply_media_url']?.toString();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.all(7),
+      decoration: BoxDecoration(
+        color: _kAccent.withOpacity(0.12),
+        border: const Border(left: BorderSide(color: _kAccent, width: 3)),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (media != null && media.isNotEmpty)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: CachedNetworkImage(imageUrl: media, width: 42, height: 42, fit: BoxFit.cover,
+              errorWidget: (_, __, ___) => const SizedBox(width: 42, height: 42, child: Icon(Icons.camera_alt_outlined))),
+          )
+        else
+          const SizedBox(width: 42, height: 42, child: Icon(Icons.camera_alt_outlined, color: _kAccent)),
+        const SizedBox(width: 9),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Replied to your status', style: TextStyle(color: _kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
+          Text(caption, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+        ])),
+      ]),
     );
   }
 
