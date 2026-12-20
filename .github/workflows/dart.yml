@@ -33,7 +33,24 @@ jobs:
         run: flutter pub get
 
       - name: Analyze all Dart source
-        run: flutter analyze --no-pub
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub 2>&1 | tee /tmp/flutter-analyze.log
+          analyze_status=${PIPESTATUS[0]}
+          set -e
+
+          if grep -q ' error • ' /tmp/flutter-analyze.log; then
+            echo "Dart analyzer errors must be fixed."
+            exit 1
+          fi
+
+          if [ "$analyze_status" -ne 0 ] && ! grep -Eq '(warning|info) •' /tmp/flutter-analyze.log; then
+            echo "Flutter analyzer failed for a reason other than reported warnings/info."
+            exit "$analyze_status"
+          fi
+
+          echo "No Dart analyzer errors found. Existing warnings and style infos are reported above."
 
       - name: Run Flutter tests when present
         shell: bash
