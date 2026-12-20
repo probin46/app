@@ -42,6 +42,7 @@ import 'chat_extras.dart';
 import 'rich_composer.dart';
 import 'sticker_kit.dart';
 import 'luma_map.dart';
+import '../../services/luma_notifications.dart';
 import 'emoji_effect.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -502,6 +503,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _messageController.addListener(_onComposerChanged);
+    LumaNotifications.instance.activeChatId = widget.chatId;
     _scrollController.addListener(_onScroll);
     // Safety net: the list can never be stuck on a spinner.
     _loadingFallback = Timer(const Duration(seconds: 5), () {
@@ -559,6 +561,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     final cid = _chatId;
+    if (LumaNotifications.instance.activeChatId == cid) LumaNotifications.instance.activeChatId = null;
     if (cid != null) {
       final t = _messageController.text.trim();
       if (t.isEmpty || _editingId != null) {
@@ -704,8 +707,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _chatId = id;
+        LumaNotifications.instance.activeChatId = id;
         _chatExists = true;
       });
+      LumaNotifications.instance.markChatSeen(id);
       _startListeners();
     } catch (e) {
       if (mounted) {
