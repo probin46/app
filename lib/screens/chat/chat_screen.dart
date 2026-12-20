@@ -816,6 +816,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       setState(() {
         _chatData = data;
+        final sharedWallpaper = data['wallpaper'];
+        _wallpaper = sharedWallpaper is String ? sharedWallpaper : null;
         _refreshVisible();
       });
       if (_otherId == null) {
@@ -938,8 +940,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (doc.exists && mounted) {
         final data = doc.data();
         final walls = data?['chat_wallpapers'];
-        String? v;
-        if (walls is Map && cid != null && walls[cid] is String) v = walls[cid] as String;
+        String? v = _chatData?['wallpaper'] is String ? _chatData!['wallpaper'] as String : null;
+        if (v == null && walls is Map && cid != null && walls[cid] is String) v = walls[cid] as String;
         v ??= data?['default_wallpaper'] is String ? data!['default_wallpaper'] as String : null;
         final nn = data?['nicknames'];
         final notes = data?['contact_notes'];
@@ -2324,6 +2326,43 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ],
             ),
           ),
+          ValueListenableBuilder<Map<String, dynamic>?>(
+            valueListenable: CallScreen.minimizedCall,
+            builder: (context, call, _) {
+              if (call == null) return const SizedBox.shrink();
+              final duration = (call['duration'] as num?)?.toInt() ?? 0;
+              final avatar = call['avatar']?.toString();
+              return Positioned(
+                left: 12, right: 12, bottom: 86,
+                child: Material(
+                  color: const Color(0xFF183A32), borderRadius: BorderRadius.circular(18), elevation: 8,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () {
+                      CallScreen.minimizedCall.value = null;
+                      Navigator.pop(context);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      child: Row(children: [
+                        CircleAvatar(radius: 18,
+                          backgroundImage: avatar != null && avatar.startsWith('http') ? NetworkImage(avatar) : null,
+                          child: avatar == null || !avatar.startsWith('http') ? const Icon(Icons.call, color: Colors.white) : null),
+                        const SizedBox(width: 10),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Call with \${call['name'] ?? 'Contact'}',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                          Text('\${call['status'] ?? 'Connected'} • \${_fmtDur(duration)}',
+                            style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        ])),
+                        const Icon(Icons.open_in_full, color: Colors.white),
+                      ]),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -2770,9 +2809,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ),
             if (!mine)
               TextButton.icon(
-                onPressed: () => _setAsMyAvatar(url),
-                icon: const Icon(Icons.account_circle_outlined, size: 18),
-                label: const Text('Set as my profile picture'),
+                onPressed: () => _setWallpaper(url),
+                icon: const Icon(Icons.wallpaper_outlined, size: 18),
+                label: const Text('Set as wallpaper'),
               ),
           ],
         ),
@@ -2780,17 +2819,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _setAsMyAvatar(String url) async {
-    final me = _currentUserId;
-    if (me == null) return;
-    try {
-      await FirebaseFirestore.instance.collection('users').doc(me).set({_kUserAvatarField: url}, SetOptions(merge: true));
-      if (mounted) setState(() => _myData = {...?_myData, _kUserAvatarField: url});
-      _showSnack('Profile picture updated', icon: Icons.check_circle_outline);
-    } catch (e) {
-      _showSnack('Could not update: $e', icon: Icons.error_outline);
-    }
-  }
 
   Widget _systemRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
     final text = (m['content'] ?? m['text'] ?? '').toString();
@@ -2865,8 +2893,49 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildCallLogRow(Map<String, dynamic> m, ThemeData theme, bool isDark) {
+    final missed = m['call_status'] == 'missed';
+    final video = m['call_type'] == 'video';
+    final seconds = (m['duration_seconds'] as num?)?.toInt() ?? 0;
+    final sender = m['sender_id']?.toString();
+    final targetId = sender == _currentUserId ? _otherId : sender;
+    final label = missed ? 'Missed \${video ? 'video' : 'voice'} call' : '\${video ? 'Video' : 'Voice'} call';
+    final detail = missed ? 'Tap to call back' : _fmtDur(seconds);
+    return Align(
+      alignment: sender == _currentUserId ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(color: isDark ? const Color(0xFF1F2C34) : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: missed ? Colors.redAccent.withOpacity(0.35) : _kAccent.withOpacity(0.25))),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          CircleAvatar(radius: 19, backgroundColor: (missed ? Colors.redAccent : _kAccent).withOpacity(0.14),
+            child: Icon(missed ? Icons.call_missed : (video ? Icons.videocam : Icons.call),
+              color: missed ? Colors.redAccent : _kAccent, size: 19)),
+          const SizedBox(width: 10),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface)),
+            Text(detail, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withOpacity(0.6))),
+          ]),
+          if (missed && targetId != null) ...[
+            const SizedBox(width: 12),
+            IconButton(visualDensity: VisualDensity.compact, tooltip: 'Call back',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen.outgoing(
+                targetUserId: targetId,
+                targetUserName: sender == _currentUserId ? _otherName() : (m['sender_name']?.toString() ?? 'Contact'),
+                targetUserAvatar: sender == _currentUserId ? _otherAvatar() : m['sender_avatar']?.toString(),
+                isVideoCall: video))),
+              icon: const Icon(Icons.call, color: Color(0xFF4CAF50))),
+          ],
+        ]),
+      ),
+    );
+  }
+
   Widget _buildMessageRow(Map<String, dynamic> m, Map<String, dynamic>? newer, ThemeData theme, bool isDark) {
     if (m['type'] == 'system') return _systemRow(m, theme, isDark);
+    if (m['is_call_log'] == true) return _buildCallLogRow(m, theme, isDark);
 
     final id = m['id'].toString();
     final senderId = m['sender_id']?.toString();
@@ -4457,8 +4526,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (me == null || cid == null) return;
     setState(() => _wallpaper = value);
     try {
-      await FirebaseFirestore.instance.collection('user_settings').doc(me).set({
-        'chat_wallpapers': {cid: value ?? FieldValue.delete()},
+      await FirebaseFirestore.instance.collection('chats').doc(cid).set({
+        'wallpaper': value ?? FieldValue.delete(),
+        'wallpaper_updated_by': me,
+        'wallpaper_updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       _showSnack(value == null ? 'Wallpaper removed' : 'Wallpaper changed', icon: Icons.wallpaper);
       // In-chat notification like Telegram
