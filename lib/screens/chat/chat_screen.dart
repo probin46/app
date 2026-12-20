@@ -43,6 +43,7 @@ import 'rich_composer.dart';
 import 'sticker_kit.dart';
 import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
+import '../../utils/luma_toast.dart';
 import 'emoji_effect.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3632,7 +3633,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         }
       } catch (_) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No app found to open this')));
+          LumaToast.error(context, 'No app found to open this');
         }
       }
     }
