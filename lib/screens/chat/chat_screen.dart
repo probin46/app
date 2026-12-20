@@ -1269,8 +1269,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (ad > 0 && !system) 'expires_at': Timestamp.fromDate(DateTime.now().add(Duration(seconds: ad))),
       'sent_to_fcm': system ? true : false,
       ...data,
+      if (!system && !data.containsKey('reply_to') && _replyingTo != null) 'reply_to': _replyingTo,
+      if (!system && !data.containsKey('reply_to_content') && _replyingTo != null && _findMessage(_replyingTo!) != null)
+        'reply_to_content': _stripFormatting(_previewOf(_findMessage(_replyingTo!)!)),
+      if (!system && !data.containsKey('reply_to_sender') && _replyingTo != null && _findMessage(_replyingTo!) != null)
+        'reply_to_sender': _nameOf(_findMessage(_replyingTo!)!['sender_id']?.toString()),
     };
     _writeMessage(msgId, payload);
+    if (!system && _replyingTo != null && !data.containsKey('reply_to')) {
+      setState(() => _replyingTo = null);
+    }
     _chatRef.update({
       'last_message': _stripFormatting(_previewOf(payload)),
       'last_message_at': FieldValue.serverTimestamp(),
@@ -2095,6 +2103,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         .timeout(const Duration(seconds: 15));
     final futures = snap.docs.map((d) async {
       final data = d.data();
+      final kind = (data['type'] ?? 'direct').toString().toLowerCase();
+      final participants = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? [];
+      if (data['is_locked'] == true || data['locked'] == true || data['isLocked'] == true) return null;
+      if (kind == 'channel') {
+        final admins = (data['admins'] ?? data['admin_ids'] ?? const []) as List;
+        final owner = (data['owner_id'] ?? data['created_by'] ?? data['creator_id'])?.toString();
+        if (owner != me && !admins.map((e) => e.toString()).contains(me)) return null;
+      }
+      if (kind == 'group' && data['members_can_forward'] == false) return null;
+      if (participants.any((id) => id != me && _myBlocked.contains(id))) return null;
       var title = (data['name'] ?? data['group_name'] ?? '').toString();
       String? avatar = (data['avatar_url'] ?? data['photo_url'])?.toString();
       final parts = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? [];
@@ -2111,7 +2129,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (title.isEmpty) title = 'Chat';
       return _ChatChoice(id: d.id, title: title, avatar: avatar);
     });
-    return Future.wait(futures);
+    final resolved = await Future.wait(futures);
+    return resolved.whereType<_ChatChoice>().toList();
   }
 
   Map<String, dynamic> _forwardPayload(Map<String, dynamic> m) {
