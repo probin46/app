@@ -2,6 +2,9 @@ package com.lumachat.app
 
 import android.media.MediaRecorder
 import android.os.Build
+import android.app.PictureInPictureParams
+import android.util.Rational
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -29,6 +32,18 @@ MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/secu
             result.success(null)
         } else result.notImplemented()
     }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/pip")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "enterPictureInPicture") {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        try {
+                            val params = PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16)).build()
+                            result.success(enterPictureInPictureMode(params))
+                        } catch (e: Exception) { result.error("PIP_FAILED", e.message, null) }
+                    } else result.error("PIP_UNSUPPORTED", "Picture-in-picture requires Android 8.0 or newer", null)
+                } else result.notImplemented()
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
