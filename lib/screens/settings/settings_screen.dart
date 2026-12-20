@@ -15,6 +15,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
 import '../../services/cloudinary_service.dart';
 import 'luma_premium_screen.dart';
+import 'user_qr_screen.dart';
 import '../../services/account_manager.dart';
 
 const String _cloudName = 'dn2mwp1lc';
@@ -1650,7 +1651,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icon(Icons.qr_code,
                               color:
                                   theme.colorScheme.onSurface.withOpacity(0.7)),
-                          onPressed: () {},
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const UserQrScreen())),
                         ),
                       ],
                     ),
