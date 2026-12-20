@@ -1004,9 +1004,11 @@ class _MainAppScreenState extends State<MainAppScreen> {
                 ]));
                 return ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
                   final data = docs[index].data();
-                  final peer = (data['other_user_id'] ?? data['peer_id'] ?? '').toString();
-                  final name = (data['other_user_name'] ?? data['peer_name'] ?? 'Luma user').toString();
+                  final caller = (data['caller_id'] ?? '').toString();
+                  final receiver = (data['receiver_id'] ?? '').toString();
+                  final peer = caller == uid ? receiver : caller;
                   final missed = data['status'] == 'missed';
+                  final name = (data['other_user_name'] ?? data['peer_name'] ?? (caller == uid ? 'Outgoing call' : 'Incoming call')).toString();
                   return ListTile(
                     leading: CircleAvatar(child: Icon(missed ? Icons.call_missed : Icons.call, color: missed ? Colors.red : Colors.green)),
                     title: Text(name),
