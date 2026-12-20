@@ -25,6 +25,7 @@ const Color _kDockBg = Color(0xFF182533);
 const Color _kCircleBg = Color(0xFF243447);
 
 class CallScreen extends StatefulWidget {
+  static final ValueNotifier<Map<String, dynamic>?> minimizedCall = ValueNotifier(null);
   final String? targetUserId;
   final String? targetUserName;
   final String? targetUserAvatar;
@@ -1168,7 +1169,10 @@ class _CallScreenState extends State<CallScreen>
   void _startDurationTimer() {
     if (_durationTimer != null) return;
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _callDurationSeconds++);
+      if (mounted) {
+        setState(() => _callDurationSeconds++);
+        if (CallScreen.minimizedCall.value != null) _publishMinimizedCall();
+      }
     });
   }
 
@@ -1415,6 +1419,7 @@ class _CallScreenState extends State<CallScreen>
   Future<void> _endWith(String reason, {bool notifyPeer = true, String? detail}) async {
     if (_ending) return;
     _ending = true;
+    CallScreen.minimizedCall.value = null;
     _timeoutTimer?.cancel();
     _connectTimer?.cancel();
     _durationTimer?.cancel();
@@ -1460,43 +1465,33 @@ class _CallScreenState extends State<CallScreen>
     if (nav.canPop()) nav.pop();
   }
 
+  void _publishMinimizedCall() {
+    CallScreen.minimizedCall.value = {
+      'name': _displayName, 'avatar': _peerAvatar,
+      'duration': _callDurationSeconds,
+      'status': _phase == _Phase.connected ? 'Connected' : _statusText,
+    };
+  }
+
+  void _minimizeCall() {
+    if (_ending || (_callState != CallState.outgoing && _callState != CallState.active)) return;
+    if (_peerId == null || _isGroup) return;
+    _publishMinimizedCall();
+    Navigator.pushNamed(context, '/chat', arguments: {
+      'userId': _peerId, 'username': _peerName, 'avatar': _peerAvatar,
+    });
+  }
+
   Future<bool> _onBackPressed() async {
     if (_ending) {
-      _closeCallScreen(); // already over: just leave
+      _closeCallScreen();
       return false;
     }
-    if (_callState != CallState.outgoing && _callState != CallState.active) return true;
-
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _kDockBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(_phase == _Phase.connected ? 'End call?' : 'Cancel call?',
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: Text(
-          _phase == _Phase.connected
-              ? 'Leaving this screen ends the call.'
-              : 'The call has not connected yet.',
-          style: const TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Stay', style: TextStyle(color: Colors.white70)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(_phase == _Phase.connected ? 'End call' : 'Cancel call',
-                style: const TextStyle(color: Color(0xFFE53935))),
-          ),
-        ],
-      ),
-    );
-    if (leave == true) {
-      _endWith(_phase == _Phase.connected ? 'Call ended' : 'Call cancelled');
+    if (_callState == CallState.outgoing || _callState == CallState.active) {
+      _minimizeCall();
+      return false;
     }
-    return false;
+    return true;
   }
 
   @override
@@ -1768,7 +1763,7 @@ class _CallScreenState extends State<CallScreen>
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
       child: Row(
         children: [
-          _roundIcon(Icons.keyboard_arrow_down, _onBackPressed),
+          _roundIcon(Icons.keyboard_arrow_down, _minimizeCall),
           const SizedBox(width: 10),
           Expanded(
             child: video
