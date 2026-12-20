@@ -159,20 +159,20 @@ class _ToastViewState extends State<_ToastView> with SingleTickerProviderStateMi
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final top = MediaQuery.of(context).padding.top + 10;
+    final bottom = MediaQuery.of(context).padding.bottom + 76;
     final color = _color;
 
     return Positioned(
-      top: top,
-      left: 14,
-      right: 14,
+      bottom: bottom,
+      left: 18,
+      right: 18,
       child: AnimatedBuilder(
         animation: _c,
         builder: (_, child) {
           final t = Curves.easeOutBack.transform(_c.value.clamp(0.0, 1.0));
           return Opacity(
             opacity: _c.value.clamp(0.0, 1.0),
-            child: Transform.translate(offset: Offset(0, -40 * (1 - t)), child: child),
+            child: Transform.translate(offset: Offset(0, 36 * (1 - t)), child: child),
           );
         },
         child: Material(
@@ -183,10 +183,10 @@ class _ToastViewState extends State<_ToastView> with SingleTickerProviderStateMi
             },
             onTap: _close,
             child: Container(
-              padding: const EdgeInsets.fromLTRB(10, 10, 14, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xF21B1B22) : const Color(0xFAFFFFFF),
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: color.withOpacity(0.45), width: 1),
                 boxShadow: [
                   BoxShadow(color: color.withOpacity(0.25), blurRadius: 18, offset: const Offset(0, 6)),
@@ -196,8 +196,8 @@ class _ToastViewState extends State<_ToastView> with SingleTickerProviderStateMi
               child: Row(
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 26,
+                    height: 26,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       gradient: LinearGradient(
@@ -206,16 +206,16 @@ class _ToastViewState extends State<_ToastView> with SingleTickerProviderStateMi
                         colors: [color, Color.lerp(color, Colors.black, 0.25)!],
                       ),
                     ),
-                    child: Icon(_icon, color: Colors.white, size: 20),
+                    child: Icon(_icon, color: Colors.white, size: 16),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Text(
                       widget.message,
-                      maxLines: 3,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: isDark ? Colors.white : const Color(0xFF16161A),
                       ),
