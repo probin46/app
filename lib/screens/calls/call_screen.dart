@@ -130,6 +130,8 @@ class _CallScreenState extends State<CallScreen>
   bool _engineReleased = false;
   bool _reconnecting = false;
   bool _closed = false;
+  bool _isMinimized = false;
+  Route<dynamic>? _callRoute;
   bool _tokenFailed = false;
   String? _tokenError; // why the token could not be fetched
   String? _serverHint; // "Waking up the call server…"
@@ -171,6 +173,9 @@ class _CallScreenState extends State<CallScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _callRoute = ModalRoute.of(context);
+    });
     _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))
       ..repeat();
     CallServer.warmUp();
@@ -1462,7 +1467,11 @@ class _CallScreenState extends State<CallScreen>
       }
     }
     final nav = Navigator.of(context);
-    if (nav.canPop()) nav.pop();
+    if (_isMinimized && _callRoute != null) {
+      nav.removeRoute(_callRoute!);
+    } else if (nav.canPop()) {
+      nav.pop();
+    }
   }
 
   void _publishMinimizedCall() {
@@ -1476,6 +1485,7 @@ class _CallScreenState extends State<CallScreen>
   void _minimizeCall() {
     if (_ending || (_callState != CallState.outgoing && _callState != CallState.active)) return;
     if (_peerId == null || _isGroup) return;
+    _isMinimized = true;
     _publishMinimizedCall();
     Navigator.pushNamed(context, '/chat', arguments: {
       'userId': _peerId, 'username': _peerName, 'avatar': _peerAvatar,
