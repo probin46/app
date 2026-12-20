@@ -3629,11 +3629,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       try {
         final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
         if (!ok && mounted) {
-          AppToast.LumaToast.error(context, 'No app found to open this');
+          AppToast.AppToast.LumaToast.error(context, 'No app found to open this');
         }
       } catch (_) {
         if (mounted) {
-          LumaToast.error(context, 'No app found to open this');
+          AppToast.LumaToast.error(context, 'No app found to open this');
         }
       }
     }
@@ -3675,7 +3675,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               tile(Icons.copy, 'Copy coordinates', () {
                 Navigator.of(sheetCtx).pop();
                 Clipboard.setData(ClipboardData(text: '$lat, $lng'));
-                AppToast.LumaToast.success(context, 'Coordinates copied');
+                AppToast.AppToast.LumaToast.success(context, 'Coordinates copied');
               }),
               const SizedBox(height: 8),
             ],
