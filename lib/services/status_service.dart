@@ -221,12 +221,18 @@ class StatusService {
     final List<Map<String, dynamic>> contacts = [];
     for (final doc in snap.docs) {
       final data = doc.data();
-      final cid = data['contact_user_id'] as String?;
-      if (cid != null && cid.isNotEmpty) {
-        contacts.add({
-          'id': cid,
-          'name': data['display_name'] ?? 'Unknown',
-        });
+      final cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? doc.id).toString();
+      if (cid.isNotEmpty && cid != userId) {
+        var name = (data['display_name'] ?? data['name'] ?? data['username'] ?? '').toString();
+        var avatar = (data['avatar_url'] ?? data['photo_url'])?.toString();
+        if (name.isEmpty || name == 'Unknown') {
+          try {
+            final user = await _db.collection('users').doc(cid).get();
+            name = (user.data()?['display_name'] ?? user.data()?['username'] ?? 'Contact').toString();
+            avatar ??= user.data()?['avatar_url']?.toString();
+          } catch (_) {}
+        }
+        contacts.add({'id': cid, 'name': name.isEmpty ? 'Contact' : name, 'avatar': avatar});
       }
     }
     return contacts;
