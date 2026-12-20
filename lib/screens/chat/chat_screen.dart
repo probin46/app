@@ -2350,9 +2350,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           child: avatar == null || !avatar.startsWith('http') ? const Icon(Icons.call, color: Colors.white) : null),
                         const SizedBox(width: 10),
                         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('Call with \${call['name'] ?? 'Contact'}',
+                          Text('Call with ${call['name'] ?? 'Contact'}',
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                          Text('\${call['status'] ?? 'Connected'} • \${_fmtDur(duration)}',
+                          Text('${call['status'] ?? 'Connected'} • ${_fmtDur(duration)}',
                             style: const TextStyle(color: Colors.white70, fontSize: 12)),
                         ])),
                         const Icon(Icons.open_in_full, color: Colors.white),
@@ -2899,7 +2899,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final seconds = (m['duration_seconds'] as num?)?.toInt() ?? 0;
     final sender = m['sender_id']?.toString();
     final targetId = sender == _currentUserId ? _otherId : sender;
-    final label = missed ? 'Missed \${video ? 'video' : 'voice'} call' : '\${video ? 'Video' : 'Voice'} call';
+    final label = missed ? 'Missed ${video ? 'video' : 'voice'} call' : '${video ? 'Video' : 'Voice'} call';
     final detail = missed ? 'Tap to call back' : _fmtDur(seconds);
     return Align(
       alignment: sender == _currentUserId ? Alignment.centerRight : Alignment.centerLeft,
