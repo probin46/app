@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/status_service.dart';
+import '../../utils/luma_toast.dart';
 import 'status_editor.dart';
 import 'status_shared.dart';
 import 'status_viewer.dart';
@@ -1126,133 +1127,10 @@ class _PrivacySheetState extends State<PrivacySheet> {
 }
 
 
-// ════════════════════════════════════════════════════════════════════════════
-// STATUS TOAST (small Telegram-style pill, lives inside this file)
-// ════════════════════════════════════════════════════════════════════════════
+// Status feedback delegates to the app-wide Luma toast.
 class StatusToast {
-  static OverlayEntry? _entry;
-  static GlobalKey<_StatusToastViewState>? _key;
-  static Timer? _timer;
-
-  static void success(BuildContext c, String m) => _show(c, m, Icons.check_circle_rounded, const Color(0xFF4CD964));
-  static void error(BuildContext c, String m) => _show(c, m, Icons.error_rounded, const Color(0xFFFF5A52));
-  static void warning(BuildContext c, String m) => _show(c, m, Icons.warning_amber_rounded, const Color(0xFFFFB340));
-  static void info(BuildContext c, String m) => _show(c, m, Icons.info_rounded, const Color(0xFF6AB3F3));
-
-  static void _show(BuildContext context, String message, IconData icon, Color color) {
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    if (overlay == null) return;
-    _removeNow();
-    final key = GlobalKey<_StatusToastViewState>();
-    _key = key;
-    late OverlayEntry entry;
-    entry = OverlayEntry(
-      builder: (_) => _StatusToastView(
-        key: key,
-        message: message,
-        icon: icon,
-        color: color,
-        onGone: () {
-          if (identical(_entry, entry)) _removeNow();
-        },
-      ),
-    );
-    _entry = entry;
-    overlay.insert(entry);
-    _timer = Timer(const Duration(milliseconds: 2400), () {
-      final s = _key?.currentState;
-      if (s != null) {
-        s.dismiss();
-      } else {
-        _removeNow();
-      }
-    });
-  }
-
-  static void _removeNow() {
-    _timer?.cancel();
-    try {
-      _entry?.remove();
-    } catch (_) {}
-    _entry = null;
-    _key = null;
-  }
-}
-
-class _StatusToastView extends StatefulWidget {
-  final String message;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onGone;
-  const _StatusToastView({super.key, required this.message, required this.icon, required this.color, required this.onGone});
-
-  @override
-  State<_StatusToastView> createState() => _StatusToastViewState();
-}
-
-class _StatusToastViewState extends State<_StatusToastView> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
-  bool _closing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _c.forward();
-  }
-
-  Future<void> dismiss() async {
-    if (_closing) return;
-    _closing = true;
-    try {
-      await _c.reverse();
-    } catch (_) {}
-    widget.onGone();
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
-    final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic, reverseCurve: Curves.easeIn);
-    return Positioned(
-      left: 24,
-      right: 24,
-      bottom: mq.viewInsets.bottom + mq.padding.bottom + 96,
-      child: IgnorePointer(
-        child: SlideTransition(
-          position: Tween<Offset>(begin: const Offset(0, 0.5), end: Offset.zero).animate(curve),
-          child: FadeTransition(
-            opacity: curve,
-            child: Center(
-              child: Material(
-                color: const Color(0xE61C1C1E),
-                borderRadius: BorderRadius.circular(14),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 340),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(widget.icon, size: 17, color: widget.color),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(widget.message, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.2)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  static void success(BuildContext context, String message) => LumaToast.success(context, message);
+  static void error(BuildContext context, String message) => LumaToast.error(context, message);
+  static void warning(BuildContext context, String message) => LumaToast.warning(context, message);
+  static void info(BuildContext context, String message) => LumaToast.info(context, message);
 }
