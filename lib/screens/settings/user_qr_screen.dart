@@ -6,6 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../chat/chat_screen.dart';
+import '../../utils/luma_toast.dart';
 
 class UserQrScreen extends StatefulWidget {
   const UserQrScreen({super.key});
@@ -36,8 +37,7 @@ class _UserQrScreenState extends State<UserQrScreen> {
     final me = context.read<LumaAuthProvider>().user?.uid ??
         context.read<LumaAuthProvider>().mockUserId;
     if (me == null || uid == me) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Scan another Luma user QR code')));
+      if (mounted) LumaToast.warning(context, 'Scan another Luma user QR code');
       return;
     }
     _handled = true;
@@ -54,8 +54,7 @@ class _UserQrScreenState extends State<UserQrScreen> {
     } catch (e) {
       _handled = false;
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+        LumaToast.error(context, e.toString().replaceFirst('Exception: ', ''));
         setState(() => _scanning = false);
       }
     }
