@@ -43,7 +43,7 @@ import 'rich_composer.dart';
 import 'sticker_kit.dart';
 import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
-import '../../utils/luma_toast.dart';
+import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3629,7 +3629,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       try {
         final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
         if (!ok && mounted) {
-          LumaToast.error(context, 'No app found to open this');
+          AppToast.LumaToast.error(context, 'No app found to open this');
         }
       } catch (_) {
         if (mounted) {
@@ -3675,7 +3675,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               tile(Icons.copy, 'Copy coordinates', () {
                 Navigator.of(sheetCtx).pop();
                 Clipboard.setData(ClipboardData(text: '$lat, $lng'));
-                LumaToast.success(context, 'Coordinates copied');
+                AppToast.LumaToast.success(context, 'Coordinates copied');
               }),
               const SizedBox(height: 8),
             ],
