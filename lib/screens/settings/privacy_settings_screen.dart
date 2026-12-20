@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/settings_provider.dart';
+import '../../utils/luma_toast.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class PrivacySettingsScreen extends StatefulWidget {
