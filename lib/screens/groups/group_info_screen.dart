@@ -641,6 +641,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           final myRole = (data['participants_data']?[userId]?['role'] ??
               'member') as String;
           final canManage = myRole == 'owner' || myRole == 'admin';
+          final canAddMembers = canManage || (!widget.isChannel && data['members_can_invite'] == true);
           final isOwner = myRole == 'owner';
 
           return SingleChildScrollView(
@@ -790,15 +791,17 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 if (!_isEditing)
                   Row(
                     children: [
-                      Expanded(
-                        child: _buildActionButton(
-                          theme,
-                          icon: Icons.person_add_outlined,
-                          label: 'Add',
-                          onTap: () => _showAddMembersSheet(context),
+                      if (canAddMembers) ...[
+                        Expanded(
+                          child: _buildActionButton(
+                            theme,
+                            icon: Icons.person_add_outlined,
+                            label: 'Add',
+                            onTap: () => _showAddMembersSheet(context),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
+                        const SizedBox(width: 12),
+                      ],
                       Expanded(
                         child: _buildActionButton(
                           theme,
@@ -1342,6 +1345,25 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                               final currentUserId =
                                   authProvider.user?.uid ??
                                       authProvider.mockUserId;
+
+                              // Re-check the group's current setting before adding.
+                              final groupDoc = await FirebaseFirestore.instance
+                                  .collection('chats')
+                                  .doc(widget.chatId)
+                                  .get();
+                              final groupData = groupDoc.data() ?? <String, dynamic>{};
+                              final currentRole = (groupData['participants_data']?[currentUserId]?['role'] ?? 'member').toString();
+                              final currentlyAllowed = currentRole == 'owner' ||
+                                  currentRole == 'admin' ||
+                                  (!widget.isChannel && groupData['members_can_invite'] == true);
+                              if (!currentlyAllowed) {
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                    const SnackBar(content: Text('Only admins can add members unless members are allowed to invite people')),
+                                  );
+                                }
+                                return;
+                              }
 
                               final userDoc = await FirebaseFirestore
                                   .instance
