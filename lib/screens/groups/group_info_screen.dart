@@ -641,7 +641,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
           final myRole = (data['participants_data']?[userId]?['role'] ??
               'member') as String;
           final canManage = myRole == 'owner' || myRole == 'admin';
-          final canAddMembers = canManage || (!widget.isChannel && data['members_can_invite'] == true);
+          final groupSettings = data['settings'] as Map<String, dynamic>? ?? {};
+          final canAddMembers = canManage ||
+              (!widget.isChannel && groupSettings['members_can_invite'] == true);
           final isOwner = myRole == 'owner';
 
           return SingleChildScrollView(
@@ -1353,9 +1355,12 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                                   .get();
                               final groupData = groupDoc.data() ?? <String, dynamic>{};
                               final currentRole = (groupData['participants_data']?[currentUserId]?['role'] ?? 'member').toString();
+                              final currentSettings =
+                                  groupData['settings'] as Map<String, dynamic>? ?? {};
                               final currentlyAllowed = currentRole == 'owner' ||
                                   currentRole == 'admin' ||
-                                  (!widget.isChannel && groupData['members_can_invite'] == true);
+                                  (!widget.isChannel &&
+                                      currentSettings['members_can_invite'] == true);
                               if (!currentlyAllowed) {
                                 if (ctx.mounted) {
                                   ScaffoldMessenger.of(ctx).showSnackBar(
@@ -1387,19 +1392,60 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                                 return;
                               }
 
-                              await FirebaseFirestore.instance
+                              final chatRef = FirebaseFirestore.instance
                                   .collection('chats')
-                                  .doc(widget.chatId)
-                                  .update({
-                                'participants':
-                                    FieldValue.arrayUnion([user['id']]),
-                                'participants_data.${user['id']}': {
-                                  'role': 'member',
-                                  'joined_at':
-                                      FieldValue.serverTimestamp(),
-                                },
-                                'member_count': FieldValue.increment(1),
+                                  .doc(widget.chatId);
+                              final addResult = await FirebaseFirestore.instance
+                                  .runTransaction<String>((transaction) async {
+                                final latest = await transaction.get(chatRef);
+                                if (!latest.exists) return 'missing';
+                                final latestData = latest.data()!;
+                                final latestParticipants =
+                                    List<String>.from(latestData['participants'] ?? []);
+                                if (latestParticipants.contains(user['id'])) {
+                                  return 'already_added';
+                                }
+                                final latestRole = (latestData['participants_data']
+                                            ?[currentUserId]?['role'] ??
+                                        'member')
+                                    .toString();
+                                final latestSettings = latestData['settings']
+                                        as Map<String, dynamic>? ??
+                                    {};
+                                final allowed = latestRole == 'owner' ||
+                                    latestRole == 'admin' ||
+                                    (!widget.isChannel &&
+                                        latestSettings['members_can_invite'] == true);
+                                if (!allowed) return 'not_allowed';
+                                final bannedUsers = List<String>.from(
+                                    latestData['banned_users'] ?? []);
+                                if (bannedUsers.contains(user['id'])) {
+                                  return 'banned';
+                                }
+                                transaction.update(chatRef, {
+                                  'participants': FieldValue.arrayUnion([user['id']]),
+                                  'participants_data.${user['id']}': {
+                                    'role': 'member',
+                                    'joined_at': FieldValue.serverTimestamp(),
+                                  },
+                                  'member_count': FieldValue.increment(1),
+                                });
+                                return 'added';
                               });
+
+                              if (addResult != 'added') {
+                                if (!ctx.mounted) return;
+                                final message = switch (addResult) {
+                                  'already_added' => '${user['username']} is already a member',
+                                  'banned' => 'This user is banned from the group',
+                                  'not_allowed' => 'You no longer have permission to add members',
+                                  _ => 'Unable to add this member',
+                                };
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  SnackBar(content: Text(message)),
+                                );
+                                return;
+                              }
 
                               await FirebaseFirestore.instance
                                   .collection('chats')
@@ -1815,6 +1861,15 @@ class _GroupSettingsSheetState extends State<GroupSettingsSheet> {
                           value: settings['polls_enabled'] ?? true,
                           onChanged: (v) =>
                               _updateSetting('polls_enabled', v)),
+                      if (!widget.isChannel)
+                        _buildToggle(theme,
+                            label: 'Allow Members to Add People',
+                            subtitle: 'Let regular group members invite new members',
+                            value: settings['members_can_invite'] ?? false,
+                            onChanged: (widget.currentRole == 'owner' ||
+                                    widget.currentRole == 'admin')
+                                ? (v) => _updateSetting('members_can_invite', v)
+                                : null),
                       _buildToggle(theme,
                           label: 'Enable Reactions',
                           value: settings['reactions_enabled'] ?? true,
