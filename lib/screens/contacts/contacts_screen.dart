@@ -61,6 +61,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
 
     try {
       final status = await Permission.contacts.request();
+      if (!mounted) return;
       if (status.isDenied || status.isPermanentlyDenied) {
         setState(() {
           _permissionDenied = true;
@@ -70,9 +71,11 @@ class _ContactsScreenState extends State<ContactsScreen> {
       }
 
       final contacts = await FlutterContacts.getContacts(withProperties: true);
+      if (!mounted) return;
 
       final lumaUsersSnap =
           await FirebaseFirestore.instance.collection('users').get();
+      if (!mounted) return;
 
       // Build a lookup: normalized phone -> user data.
       // PhoneEntryScreen stores the number in "phone" (older docs may use
