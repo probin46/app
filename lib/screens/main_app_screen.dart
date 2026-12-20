@@ -20,6 +20,7 @@ import 'chat/chat_screen.dart';
 import 'contacts/contacts_screen.dart';
 import 'status/status_screen.dart';
 import 'settings/settings_screen.dart';
+import 'calls/call_screen.dart';
 
 // ⚠️ Where statuses live in Firestore. If the status rings do not show up, change these
 // three names to match what CreateStatusScreen writes.
@@ -912,16 +913,114 @@ class _MainAppScreenState extends State<MainAppScreen> {
       },
       child: Scaffold(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: IndexedStack(
-          index: _bottomIndex,
+        body: Stack(
           children: [
-            _buildChatsTab(),
-            const StatusScreen(),
-            const SettingsScreen(),
+            IndexedStack(
+              index: _bottomIndex,
+              children: [
+                _buildChatsTab(),
+                const StatusScreen(),
+                _buildCallsTab(),
+                const SettingsScreen(),
+              ],
+            ),
+            ValueListenableBuilder<Map<String, dynamic>?>(
+              valueListenable: CallScreen.minimizedCall,
+              builder: (context, call, _) {
+                if (call == null) return const SizedBox.shrink();
+                final seconds = (call['duration'] as num?)?.toInt() ?? 0;
+                final avatar = call['avatar']?.toString();
+                final mm = (seconds ~/ 60).toString().padLeft(2, '0');
+                final ss = (seconds % 60).toString().padLeft(2, '0');
+                return Positioned(
+                  left: 14, right: 14, bottom: 14,
+                  child: Material(
+                    color: const Color(0xFF183A32),
+                    borderRadius: BorderRadius.circular(18), elevation: 8,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => Navigator.pop(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        child: Row(children: [
+                          CircleAvatar(radius: 19,
+                            backgroundImage: avatar != null && avatar.startsWith('http') ? NetworkImage(avatar) : null,
+                            child: avatar == null || !avatar.startsWith('http') ? const Icon(Icons.call, color: Colors.white) : null),
+                          const SizedBox(width: 10),
+                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('Call with ${call['name'] ?? 'Contact'}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                            Text('${call['status'] ?? 'Calling'} • $mm:$ss', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                          ])),
+                          const Icon(Icons.open_in_full, color: Colors.white),
+                        ]),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
         floatingActionButton: _buildFAB(),
         bottomNavigationBar: _buildBottomNav(),
+      ),
+    );
+  }
+
+  Widget _buildCallsTab() {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty) {
+      return const Center(child: Text('Sign in to view calls'));
+    }
+    return SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+            child: Row(children: [
+              const Expanded(child: Text('Calls', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800))),
+              IconButton(
+                tooltip: 'New call',
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CallScreen.options())),
+                icon: const Icon(Icons.add_call),
+              ),
+            ]),
+          ),
+          Expanded(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('call_logs')
+                .where('participants', arrayContains: uid)
+                .orderBy('created_at', descending: true).limit(60).snapshots(),
+              builder: (context, snap) {
+                if (snap.hasError) return const Center(child: Text('Could not load recent calls'));
+                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                final docs = snap.data!.docs;
+                if (docs.isEmpty) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.call_outlined, size: 52, color: Theme.of(context).colorScheme.onSurface.withOpacity(.35)),
+                  const SizedBox(height: 12), const Text('No recent calls yet'),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CallScreen.options())),
+                    icon: const Icon(Icons.add_call), label: const Text('Start a call')),
+                ]));
+                return ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
+                  final data = docs[index].data();
+                  final peer = (data['other_user_id'] ?? data['peer_id'] ?? '').toString();
+                  final name = (data['other_user_name'] ?? data['peer_name'] ?? 'Luma user').toString();
+                  final missed = data['status'] == 'missed';
+                  return ListTile(
+                    leading: CircleAvatar(child: Icon(missed ? Icons.call_missed : Icons.call, color: missed ? Colors.red : Colors.green)),
+                    title: Text(name),
+                    subtitle: Text(missed ? 'Missed call' : (data['call_type'] ?? 'Voice call').toString()),
+                    trailing: IconButton(icon: const Icon(Icons.call, color: Colors.green),
+                      onPressed: peer.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen.outgoing(
+                        targetUserId: peer, targetUserName: name, targetUserAvatar: data['other_user_avatar']?.toString(),
+                        isVideoCall: data['call_type'] == 'video')))),
+                  );
+                });
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -956,7 +1055,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
             children: [
               _navItem(index: 0, icon: Icons.forum_rounded, label: 'Chats', badge: unreadChats),
               _navItem(index: 1, icon: Icons.motion_photos_on_rounded, label: 'Status', dot: _hasStatus(_myUid) == false && _statusTimes.isNotEmpty),
-              _navItem(index: 2, icon: Icons.settings_rounded, label: 'Settings'),
+              _navItem(index: 2, icon: Icons.call_rounded, label: 'Calls'),
+              _navItem(index: 3, icon: Icons.settings_rounded, label: 'Settings'),
               _profileNavItem(avatar),
             ],
           ),
