@@ -176,7 +176,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   }
 
   Future<String?> _findLumaUserIdByPhone(String countryCode, String input) async {
-    final digits = input.replaceAll(RegExp(r'\\D'), '');
+    final digits = input.replaceAll(RegExp(r'\D'), '');
     final noZero = digits.replaceFirst(RegExp(r'^0+'), '');
     if (noZero.isEmpty) return null;
     final candidates = ['+$countryCode$noZero', '+${countryCode}0$noZero', '+$countryCode$digits'];
