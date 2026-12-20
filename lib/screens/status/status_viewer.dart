@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../services/status_service.dart';
+import '../../utils/luma_toast.dart';
 import 'status_shared.dart';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -227,10 +228,10 @@ class _StatusViewerState extends State<StatusViewer>
     final id = _item['id'] as String;
     _reply.clear();
     _replyFocus.unfocus();
-    await StatusService.replyToStatus(id, widget.uid, text);
+    final sent = await StatusService.replyToStatus(id, widget.uid, text);
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Reply sent')));
+      if (sent) { LumaToast.success(context, 'Status reply sent to chat'); }
+      else { LumaToast.error(context, 'Could not send status reply'); }
     }
   }
 
