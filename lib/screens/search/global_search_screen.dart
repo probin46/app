@@ -267,6 +267,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     // ── 1. Chats I'm already in (direct + groups + channels) ──
     final scoredChats = <MapEntry<int, Map<String, dynamic>>>[];
     final usersWithChat = <String>{};
+    final seenDirectUsers = <String>{};
 
     for (final c in _myChats) {
       final type = (c['type'] as String?) ?? 'direct';
@@ -275,6 +276,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         final other = parts.firstWhere((id) => id != _myUid, orElse: () => '');
         if (other.isEmpty) continue;
         usersWithChat.add(other);
+        if (!seenDirectUsers.add(other)) continue;
         final u = _usersById[other];
         if (u == null) continue;
         final s = _scoreUser(q, u);
@@ -866,12 +868,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
           fontSize: 13,
         ),
       ),
-      trailing: IconButton(
-        icon: const Icon(Icons.person_outline, size: 20),
-        color: theme.colorScheme.onSurface.withOpacity(0.6),
-        tooltip: 'View profile',
-        onPressed: () => _viewPublicProfile(user),
-      ),
+
     );
   }
 
