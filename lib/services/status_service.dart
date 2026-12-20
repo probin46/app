@@ -139,12 +139,22 @@ class StatusService {
           await _db.collection('users').doc(userId).collection('contacts').get();
       for (final doc in contactsSnap.docs) {
         final data = doc.data();
-        final cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'])?.toString();
-        if (cid != null && cid.isNotEmpty) {
-          ids.add(cid);
-        } else if (!doc.id.startsWith('phone_')) {
-          ids.add(doc.id); // legacy contact documents keyed by Luma user ID
+        var cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'])?.toString();
+        final phone = (data['phone_number'] ?? data['phone'])?.toString();
+        if ((cid == null || cid.isEmpty) && phone != null && phone.isNotEmpty) {
+          for (final field in ['phone', 'phone_number']) {
+            try {
+              final match = await _db.collection('users').where(field, isEqualTo: phone).limit(1).get();
+              if (match.docs.isNotEmpty) { cid = match.docs.first.id; break; }
+            } catch (_) {}
+          }
         }
+        if ((cid == null || cid.isEmpty) && !doc.id.startsWith('phone_')) {
+          try {
+            if ((await _db.collection('users').doc(doc.id).get()).exists) cid = doc.id;
+          } catch (_) {}
+        }
+        if (cid != null && cid.isNotEmpty && cid != userId) ids.add(cid);
       }
     } catch (e) {
       debugPrint('[STATUS] contacts read failed: $e');
@@ -225,8 +235,22 @@ class StatusService {
     final List<Map<String, dynamic>> contacts = [];
     for (final doc in snap.docs) {
       final data = doc.data();
-      final cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? (doc.id.startsWith('phone_') ? '' : doc.id)).toString();
-      if (cid.isNotEmpty && cid != userId) {
+      var cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'])?.toString();
+      final phone = (data['phone_number'] ?? data['phone'])?.toString();
+      if ((cid == null || cid.isEmpty) && phone != null && phone.isNotEmpty) {
+        for (final field in ['phone', 'phone_number']) {
+          try {
+            final match = await _db.collection('users').where(field, isEqualTo: phone).limit(1).get();
+            if (match.docs.isNotEmpty) { cid = match.docs.first.id; break; }
+          } catch (_) {}
+        }
+      }
+      if ((cid == null || cid.isEmpty) && !doc.id.startsWith('phone_')) {
+        try {
+          if ((await _db.collection('users').doc(doc.id).get()).exists) cid = doc.id;
+        } catch (_) {}
+      }
+      if (cid != null && cid.isNotEmpty && cid != userId) {
         var name = (data['display_name'] ?? data['name'] ?? data['username'] ?? '').toString();
         var avatar = (data['avatar_url'] ?? data['photo_url'])?.toString();
         if (name.isEmpty || name == 'Unknown') {
