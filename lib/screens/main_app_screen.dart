@@ -417,6 +417,27 @@ class _MainAppScreenState extends State<MainAppScreen> {
     return t != null && DateTime.now().millisecondsSinceEpoch - t < _kStatusLife.inMilliseconds;
   }
 
+  bool _isUserOnline(Map<String, dynamic>? user) {
+    if (user == null || user['is_online'] != true) return false;
+    final raw = user['last_seen'];
+    DateTime? lastSeen;
+    if (raw is Timestamp) {
+      lastSeen = raw.toDate();
+    } else if (raw is DateTime) {
+      lastSeen = raw;
+    } else if (raw is String) {
+      lastSeen = DateTime.tryParse(raw);
+    } else if (raw is num) {
+      final value = raw.toInt();
+      lastSeen = DateTime.fromMillisecondsSinceEpoch(
+        value < 1000000000000 ? value * 1000 : value,
+      );
+    }
+    if (lastSeen == null) return false;
+    final age = DateTime.now().difference(lastSeen);
+    return !age.isNegative && age < const Duration(minutes: 2);
+  }
+
   Future<void> _fetchOtherUser(String uid) async {
     if (uid.isEmpty || _userCache.containsKey(uid) || _inFlight.contains(uid)) return;
     _inFlight.add(uid);
@@ -445,6 +466,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
           'email': d['email'],
           'is_bot': d['is_bot'] == true,
           'is_premium': d['is_premium'] == true,
+          'is_online': d['is_online'] == true,
+          'last_seen': d['last_seen'],
         };
         _saveSmall('cached_users', _userCache);
       }
@@ -458,7 +481,21 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
   String _formatChatTime(dynamic lastMessageAt) {
     if (lastMessageAt == null) return '';
-    DateTime dt = lastMessageAt is Timestamp ? lastMessageAt.toDate() : DateTime.now();
+    DateTime? parsed;
+    if (lastMessageAt is Timestamp) {
+      parsed = lastMessageAt.toDate();
+    } else if (lastMessageAt is DateTime) {
+      parsed = lastMessageAt;
+    } else if (lastMessageAt is num) {
+      final value = lastMessageAt.toInt();
+      parsed = DateTime.fromMillisecondsSinceEpoch(
+        value < 1000000000000 ? value * 1000 : value,
+      );
+    } else if (lastMessageAt is String) {
+      parsed = DateTime.tryParse(lastMessageAt);
+    }
+    if (parsed == null) return '';
+    final dt = parsed;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final msgDay = DateTime(dt.year, dt.month, dt.day);
@@ -1431,6 +1468,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     final isBlockedByMe = isDirect && otherUserId != null && otherUserId.isNotEmpty && _myBlockedUsers.contains(otherUserId);
     final isSelected = !archivedView && _selectedChats.contains(chatId);
     final hasStatus = isDirect && otherUserId != null && _hasStatus(otherUserId);
+    final isOnline = isDirect && otherUserId != null && _isUserOnline(_userCache[otherUserId]);
 
     final isSticker = lastMessage.toString().toLowerCase().contains('sticker');
     final previewText = isBlockedByMe ? 'Blocked' : isSticker ? '🌟 Sticker' : lastMessage.toString();
@@ -1479,6 +1517,23 @@ class _MainAppScreenState extends State<MainAppScreen> {
                     fallbackIcon: isChannel ? Icons.campaign : isGroup ? Icons.group : isBot ? Icons.smart_toy : Icons.person,
                   ),
                 ),
+                if (isOnline && !isSelected)
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      width: 13,
+                      height: 13,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF25D366),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isDark ? Colors.black : Colors.white,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
                 if (isSelected)
                   Positioned(
                     right: -1,
