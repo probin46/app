@@ -16,6 +16,7 @@ import '../../utils/verified_badge.dart';
 import '../../services/cloudinary_service.dart';
 import 'luma_premium_screen.dart';
 import 'user_qr_screen.dart';
+import '../../utils/luma_toast.dart';
 import '../../services/account_manager.dart';
 
 const String _cloudName = 'dn2mwp1lc';
@@ -1185,9 +1186,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _toast(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+    LumaToast.info(context, msg);
+  }
+
+  Future<void> _setGlobalChatWallpaper() async {
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    final uid = auth.user?.uid ?? auth.mockUserId;
+    if (uid == null) return;
+    final ref = FirebaseFirestore.instance.collection('user_settings').doc(uid);
+    final current = await ref.get();
+    final controller = TextEditingController(text: current.data()?['default_wallpaper']?.toString() ?? '');
+    if (!mounted) return;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Wallpaper for all chats'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            hintText: 'Image URL, color:FF17212B or grad:FF123456,FF654321',
+            helperText: 'Leave empty to remove your default wallpaper.',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Remove')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: const Text('Save')),
+        ],
+      ),
     );
+    controller.dispose();
+    if (value == null) return;
+    try {
+      await ref.set({
+        'default_wallpaper': value.isEmpty ? FieldValue.delete() : value,
+        'default_wallpaper_updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) LumaToast.success(context, value.isEmpty ? 'Default wallpaper removed' : 'Default wallpaper saved for all chats');
+    } catch (e) {
+      if (mounted) LumaToast.error(context, 'Could not save wallpaper');
+    }
   }
 
   // =========================================================================
@@ -1708,6 +1746,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: AppLocalizations.get('chats'),
                     subtitle: AppLocalizations.get('theme_wallpapers'),
                     onTap: () => Navigator.pushNamed(context, '/appearance'),
+                  ),
+                  _tile(
+                    theme,
+                    icon: Icons.wallpaper_outlined,
+                    title: 'Default chat wallpaper',
+                    subtitle: 'Use one wallpaper across all your chats',
+                    onTap: _setGlobalChatWallpaper,
                   ),
                   _tile(
                     theme,
