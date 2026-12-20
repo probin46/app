@@ -175,6 +175,21 @@ class _ContactsScreenState extends State<ContactsScreen> {
     }
   }
 
+  Future<String?> _findLumaUserIdByPhone(String countryCode, String input) async {
+    final digits = input.replaceAll(RegExp(r'\\D'), '');
+    final noZero = digits.replaceFirst(RegExp(r'^0+'), '');
+    if (noZero.isEmpty) return null;
+    final candidates = ['+$countryCode$noZero', '+${countryCode}0$noZero', '+$countryCode$digits'];
+    for (final field in ['phone', 'phone_number']) {
+      try {
+        final snap = await FirebaseFirestore.instance.collection('users')
+            .where(field, whereIn: candidates).limit(1).get();
+        if (snap.docs.isNotEmpty) return snap.docs.first.id;
+      } catch (_) {}
+    }
+    return null;
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // NEW CONTACT MODAL
   // ═══════════════════════════════════════════════════════════════════════
@@ -433,16 +448,18 @@ class _ContactsScreenState extends State<ContactsScreen> {
                                     }
 
                                     // Save to Firestore
-                                    await FirebaseFirestore.instance
-                                        .collection('users')
-                                        .doc(_currentUserId)
+                                    final matchedUid = await _findLumaUserIdByPhone(
+                                      selectedCountry!.phoneCode, digits);
+                                    final contactRef = FirebaseFirestore.instance
+                                        .collection('users').doc(_currentUserId)
                                         .collection('contacts')
-                                        .add({
+                                        .doc(matchedUid ?? 'phone_$digits');
+                                    await contactRef.set({
                                       'display_name': name,
                                       'phone_number': fullPhone,
-                                      'created_at':
-                                          FieldValue.serverTimestamp(),
-                                    });
+                                      if (matchedUid != null) 'contact_user_id': matchedUid,
+                                      'created_at': FieldValue.serverTimestamp(),
+                                    }, SetOptions(merge: true));
 
                                     if (!mounted) return;
                                     Navigator.pop(ctx);
