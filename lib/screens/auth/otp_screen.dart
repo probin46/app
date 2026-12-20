@@ -150,18 +150,13 @@ class _OtpScreenState extends State<OtpScreen> {
             return;
           }
 
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('pending_phone', widget.cleanPhoneNumber);
           setState(() => _isLoading = false);
           if (mounted) {
             Navigator.pushReplacement(
               context,
-              MaterialPageRoute(
-                builder: (context) => EmailVerificationScreen(
-                  userId: existingUser['id'] as String,
-                  backendUrl: 'https://aurachat-backend-5utu.onrender.com',
-                  autoDetectedEmail: existingEmail,
-                  isLoginFlow: true,
-                ),
-              ),
+              MaterialPageRoute(builder: (context) => const EmailVerificationScreen()),
             );
           }
         } else {
@@ -172,18 +167,14 @@ class _OtpScreenState extends State<OtpScreen> {
       } else {
         // ========== NEW USER ==========
         await authProvider.createMockUser();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('pending_phone', widget.cleanPhoneNumber);
         setState(() => _isLoading = false);
         if (mounted) {
           // New users: go to email verification to collect email
           Navigator.pushReplacement(
             context,
-            MaterialPageRoute(
-              builder: (context) => EmailVerificationScreen(
-                userId: authProvider.mockUserId!,
-                backendUrl: 'https://aurachat-backend-5utu.onrender.com',
-                isLoginFlow: false,
-              ),
-            ),
+            MaterialPageRoute(builder: (context) => const EmailVerificationScreen()),
           );
         }
       }
