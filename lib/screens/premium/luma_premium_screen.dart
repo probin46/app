@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class LumaPremiumScreen extends StatefulWidget {
   const LumaPremiumScreen({super.key});
