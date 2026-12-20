@@ -1487,9 +1487,7 @@ class _CallScreenState extends State<CallScreen>
     if (_peerId == null || _isGroup) return;
     _isMinimized = true;
     _publishMinimizedCall();
-    Navigator.pushNamed(context, '/chat', arguments: {
-      'userId': _peerId, 'username': _peerName, 'avatar': _peerAvatar,
-    });
+    Navigator.pushNamed(context, '/main');
   }
 
   Future<bool> _onBackPressed() async {
