@@ -987,6 +987,7 @@ class _CallScreenState extends State<CallScreen>
       if (currentUserId == null) return;
 
       await FirebaseFirestore.instance.collection('call_logs').add({
+        'participants': [signal.callerId, currentUserId],
         'caller_id': signal.callerId,
         'receiver_id': currentUserId,
         'call_type': signal.isVideoCall == true ? 'video' : 'voice',
@@ -1335,6 +1336,7 @@ class _CallScreenState extends State<CallScreen>
     final kind = _isVideoActive ? 'video' : 'voice';
     try {
       await FirebaseFirestore.instance.collection('call_logs').add({
+        'participants': [_myId, widget.targetUserId],
         'caller_id': _myId,
         'receiver_id': widget.targetUserId,
         'call_type': kind,
