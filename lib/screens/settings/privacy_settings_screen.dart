@@ -227,12 +227,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   onTap: () {
                     settings.lock();
                     if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('App locked'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
+                    LumaToast.success(context, 'App locked');
                   },
                 ),
 
@@ -309,12 +304,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     } catch (e) {
       debugPrint('Sync privacy settings failed: $e');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Failed to sync. Will retry when online.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      LumaToast.error(context, 'Failed to sync. Will retry when online.');
     }
   }
 
