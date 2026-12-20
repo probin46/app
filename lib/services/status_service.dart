@@ -377,24 +377,39 @@ class StatusService {
     }).toList();
   }
 
-  static Future<bool> replyToStatus(
-      String statusId, String userId, String text) async {
+  static Future<bool> replyToStatus(String statusId, String userId, String text) async {
     try {
-      final status = await _db.collection(_statuses).doc(statusId).get();
-      if (!status.exists) return false;
-      await _db.collection('messages').add({
-        'sender_id': userId,
-        'recipient_id': status.data()!['user_id'],
-        'text': text,
-        'status_reply_to': statusId,
-        'created_at': Timestamp.now(),
-        'read': false,
-      });
+      final statusSnap = await _db.collection(_statuses).doc(statusId).get();
+      if (!statusSnap.exists) return false;
+      final status = statusSnap.data()!;
+      final owner = (status['user_id'] ?? status['uid'] ?? status['owner_id'] ?? '').toString();
+      if (owner.isEmpty || owner == userId) return false;
+      final chats = await _db.collection('chats').where('participants', arrayContains: userId).limit(300).get();
+      String? chatId;
+      for (final chat in chats.docs) {
+        final data = chat.data();
+        final participants = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? [];
+        final kind = (data['type'] ?? 'direct').toString();
+        if (kind != 'group' && kind != 'channel' && participants.length == 2 && participants.contains(owner)) { chatId = chat.id; break; }
+      }
+      final chatRef = chatId == null ? _db.collection('chats').doc() : _db.collection('chats').doc(chatId);
+      final messageRef = chatRef.collection('messages').doc();
+      final preview = (status['caption'] ?? (status['type'] == 'text' ? status['text'] : 'Status update')).toString();
+      final batch = _db.batch();
+      if (chatId == null) {
+        batch.set(chatRef, {'participants': [userId, owner], 'type': 'direct', 'created_at': FieldValue.serverTimestamp(),
+          'last_message': 'Replied to your status', 'last_message_at': FieldValue.serverTimestamp(), 'last_message_sender_id': userId});
+      } else {
+        batch.update(chatRef, {'last_message': 'Replied to your status: $preview',
+          'last_message_at': FieldValue.serverTimestamp(), 'last_message_sender_id': userId});
+      }
+      batch.set(messageRef, {'id': messageRef.id, 'sender_id': userId, 'text': text, 'type': 'text', 'media_type': 'text',
+        'status_reply_to': statusId, 'status_reply_owner_id': owner, 'status_reply_media_url': status['media_url'],
+        'status_reply_media_type': status['type'], 'status_reply_caption': preview, 'reply_to_content': 'Status: $preview',
+        'created_at': FieldValue.serverTimestamp(), 'timestamp': FieldValue.serverTimestamp(), 'is_read': false, 'read_by': [userId]});
+      await batch.commit();
       return true;
-    } catch (e) {
-      debugPrint('[STATUS] reply failed: $e');
-      return false;
-    }
+    } catch (e) { debugPrint('[STATUS] reply failed: $e'); return false; }
   }
 
   // ── Contacts ──────────────────────────────────────────────────────────────
