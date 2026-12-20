@@ -2129,6 +2129,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final me = _currentUserId;
     if (me == null) return;
     final list = msgs.where((m) => m['type'] != 'system' && m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
+    for (final message in list) {
+      final originalSender = message['sender_id']?.toString();
+      if (originalSender != null && originalSender.isNotEmpty) {
+        final privacy = await FirebaseFirestore.instance.collection('user_settings').doc(originalSender).get();
+        if (privacy.data()?['forwarded_messages'] == false) {
+          _showSnack('The sender does not allow this message to be forwarded', icon: Icons.block);
+          return;
+        }
+      }
+    }
     if (list.isEmpty) {
       _showSnack('These messages can\'t be forwarded', icon: Icons.block);
       return;
