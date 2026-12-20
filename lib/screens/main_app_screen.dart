@@ -994,7 +994,13 @@ class _MainAppScreenState extends State<MainAppScreen> {
               builder: (context, snap) {
                 if (snap.hasError) return const Center(child: Text('Could not load recent calls'));
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-                final docs = snap.data!.docs;
+                final docs = [...snap.data!.docs]..sort((a, b) {
+                  final at = a.data()['created_at'];
+                  final bt = b.data()['created_at'];
+                  final am = at is Timestamp ? at.millisecondsSinceEpoch : 0;
+                  final bm = bt is Timestamp ? bt.millisecondsSinceEpoch : 0;
+                  return bm.compareTo(am);
+                });
                 if (docs.isEmpty) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.call_outlined, size: 52, color: Theme.of(context).colorScheme.onSurface.withOpacity(.35)),
                   const SizedBox(height: 12), const Text('No recent calls yet'),
