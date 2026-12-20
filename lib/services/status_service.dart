@@ -138,9 +138,13 @@ class StatusService {
       final contactsSnap =
           await _db.collection('users').doc(userId).collection('contacts').get();
       for (final doc in contactsSnap.docs) {
-        final cid = doc.data()['contact_user_id']?.toString();
-        if (cid != null && cid.isNotEmpty) ids.add(cid);
-        ids.add(doc.id);
+        final data = doc.data();
+        final cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'])?.toString();
+        if (cid != null && cid.isNotEmpty) {
+          ids.add(cid);
+        } else if (!doc.id.startsWith('phone_')) {
+          ids.add(doc.id); // legacy contact documents keyed by Luma user ID
+        }
       }
     } catch (e) {
       debugPrint('[STATUS] contacts read failed: $e');
@@ -221,7 +225,7 @@ class StatusService {
     final List<Map<String, dynamic>> contacts = [];
     for (final doc in snap.docs) {
       final data = doc.data();
-      final cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? doc.id).toString();
+      final cid = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? (doc.id.startsWith('phone_') ? '' : doc.id)).toString();
       if (cid.isNotEmpty && cid != userId) {
         var name = (data['display_name'] ?? data['name'] ?? data['username'] ?? '').toString();
         var avatar = (data['avatar_url'] ?? data['photo_url'])?.toString();
