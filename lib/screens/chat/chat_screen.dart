@@ -2103,12 +2103,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         .timeout(const Duration(seconds: 15));
     final futures = snap.docs.map((d) async {
       final data = d.data();
-      final kind = (data['type'] ?? 'direct').toString().toLowerCase();
+      final kind = (data['type'] ?? (data['is_channel'] == true || data['isChannel'] == true ? 'channel' : data['is_group'] == true ? 'group' : 'direct')).toString().toLowerCase();
       final participants = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? [];
-      if (data['is_locked'] == true || data['locked'] == true || data['isLocked'] == true) return null;
+      if (data['is_locked'] == true || data['locked'] == true || data['isLocked'] == true ||
+          data['locked_group'] == true || data['is_locked_group'] == true || data['is_blocked'] == true) return null;
       if (kind == 'channel') {
-        final admins = (data['admins'] ?? data['admin_ids'] ?? const []) as List;
-        final owner = (data['owner_id'] ?? data['created_by'] ?? data['creator_id'])?.toString();
+        final adminsRaw = data['admins'] ?? data['admin_ids'] ?? data['admin_uids'] ?? const [];
+        final admins = adminsRaw is List ? adminsRaw : const [];
+        final owner = (data['owner_id'] ?? data['created_by'] ?? data['creator_id'] ?? data['created_by_uid'])?.toString();
         if (owner != me && !admins.map((e) => e.toString()).contains(me)) return null;
       }
       if (kind == 'group' && data['members_can_forward'] == false) return null;
