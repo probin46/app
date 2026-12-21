@@ -190,6 +190,12 @@ class LumaNotifications {
   Future<void> showFromData(Map<String, dynamic> data) async {
     final chatId = data['chatId']?.toString() ?? '';
     if (chatId.isEmpty || (data['kind'] ?? 'message') != 'message') return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final isChannel = data['isChannel'] == true || data['isChannel']?.toString() == 'true';
+    final isGroup = data['isGroup'] == true || data['isGroup']?.toString() == 'true';
+    if (isChannel && prefs.getBool('channel_notifications') == false) return;
+    if (isGroup && prefs.getBool('group_notifications') == false) return;
     if (activeChatId == chatId) return; 
     await ensurePlugin();
 
@@ -224,8 +230,7 @@ class LumaNotifications {
     final isChannel = info['isChannel']?.toString() == 'true';
     final isGroup = info['isGroup']?.toString() == 'true';
     final silent = info['silent']?.toString() == 'true' ||
-        prefs.getBool('message_tones') == false ||
-        prefs.getBool('in_app_sounds') == false;
+        prefs.getBool('message_tones') == false;
     final vibrationEnabled = prefs.getBool('in_app_vibrate') ?? true;
     final showPreview = prefs.getBool('show_preview') ?? true;
     final shared = isChannel || isGroup;
