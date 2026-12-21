@@ -1375,12 +1375,17 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                                   .collection('users')
                                   .doc(user['id'])
                                   .get();
+                              final privacyDoc = await FirebaseFirestore
+                                  .instance
+                                  .collection('user_settings')
+                                  .doc(user['id'])
+                                  .get();
                               final privacySettings =
-                                  userDoc.data()?['privacy_settings'] ??
-                                      {};
+                                  userDoc.data()?['privacy_settings'] as Map<String, dynamic>? ?? {};
                               final allowAddToGroups =
+                                  privacyDoc.data()?['add_to_groups'] ??
                                   privacySettings['allow_add_to_groups'] ??
-                                      true;
+                                  true;
 
                               if (!allowAddToGroups) {
                                 if (!ctx.mounted) return;
