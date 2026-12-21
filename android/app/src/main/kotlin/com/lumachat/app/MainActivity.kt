@@ -1,6 +1,9 @@
 package com.lumachat.app
 
 import android.media.MediaRecorder
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.app.PictureInPictureParams
 import android.util.Rational
@@ -15,6 +18,8 @@ class MainActivity : FlutterFragmentActivity() {
     private val CHANNEL = "com.lumachat.app/recorder"
     private var recorder: MediaRecorder? = null
     private var currentPath: String? = null
+    private var ringtonePickerResult: MethodChannel.Result? = null
+    private val ringtonePickerRequestCode = 7301
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -32,6 +37,28 @@ MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/secu
             result.success(null)
         } else result.notImplemented()
     }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/system_ringtone")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "pickCallRingtone") {
+                    try {
+                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose call ringtone")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            val current = call.argument<String>("uri")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                                current?.let { Uri.parse(it) } ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+                        }
+                        ringtonePickerResult = result
+                        startActivityForResult(intent, ringtonePickerRequestCode)
+                    } catch (e: Exception) {
+                        ringtonePickerResult = null
+                        result.error("RINGTONE_PICKER_FAILED", e.message, null)
+                    }
+                } else result.notImplemented()
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/pip")
             .setMethodCallHandler { call, result ->
@@ -141,6 +168,19 @@ MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/secu
             if (f.exists()) f.delete()
         }
         currentPath = null
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ringtonePickerRequestCode) {
+            val pending = ringtonePickerResult
+            ringtonePickerResult = null
+            if (resultCode == RESULT_OK) {
+                val uri = data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                pending?.success(uri?.toString())
+            } else pending?.success(null)
+        }
     }
 
     override fun onDestroy() {
