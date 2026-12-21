@@ -240,71 +240,65 @@ class SettingsProvider extends ChangeNotifier {
 
   void setMockUserId(String? id) {
     _mockUserId = id;
+    if (_auth.currentUser == null) _watchSettingsForUser(id);
+  }
+
+  StreamSubscription<User?>? _authSubscription;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _settingsSubscription;
+
+  void _watchSettingsForUser(String? userId) {
+    _settingsSubscription?.cancel();
+    if (userId == null || userId.isEmpty) return;
+    _settingsSubscription = _firestore
+        .collection('user_settings')
+        .doc(userId)
+        .snapshots()
+        .listen((doc) {
+      if (!doc.exists) return;
+      final data = doc.data()!;
+      _twoStepVerification = data['two_step_verification'] ?? _twoStepVerification;
+      _appPasscode = data['app_passcode'] ?? _appPasscode;
+      _biometricLock = data['biometric_lock'] ?? _biometricLock;
+      _passcode = data['passcode'] ?? _passcode;
+      _autoLockTimeout = (data['auto_lock_timeout'] as num?)?.toInt() ?? _autoLockTimeout;
+
+      _messageTones = data['message_tones'] ?? _messageTones;
+      _groupNotifications = data['group_notifications'] ?? _groupNotifications;
+      _channelNotifications = data['channel_notifications'] ?? _channelNotifications;
+      _voiceVideoCalls = data['voice_video_calls'] ?? _voiceVideoCalls;
+      _inAppSounds = data['in_app_sounds'] ?? _inAppSounds;
+      _inAppVibrate = data['in_app_vibrate'] ?? _inAppVibrate;
+      _showPreview = data['show_preview'] ?? _showPreview;
+      _callRingtone = data['call_ringtone'] ?? _callRingtone;
+
+      _phoneNumberVisible = data['phone_number_visible'] ?? _phoneNumberVisible;
+      _lastSeenVisible = data['last_seen_visible'] ?? _lastSeenVisible;
+      _profilePhotoVisible = data['profile_photo_visible'] ?? _profilePhotoVisible;
+      _forwardedMessages = data['forwarded_messages'] ?? _forwardedMessages;
+      _addToGroups = data['add_to_groups'] ?? _addToGroups;
+      _voiceVideoCallsVisible = data['voice_video_calls_visible'] ?? _voiceVideoCallsVisible;
+      _findByPhone = data['find_by_phone'] ?? _findByPhone;
+      _findByUsername = data['find_by_username'] ?? _findByUsername;
+
+      final themeString = data['theme_mode'] ?? 'dark';
+      _themeMode = themeString == 'light'
+          ? ThemeMode.light
+          : themeString == 'system' ? ThemeMode.system : ThemeMode.dark;
+      _language = data['language'] ?? _language;
+      _autoDownloadMedia = data['auto_download_media'] ?? _autoDownloadMedia;
+      _autoDownloadDocuments = data['auto_download_documents'] ?? _autoDownloadDocuments;
+      _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
+      notifyListeners();
+    }, onError: (Object error) {
+      debugPrint('Settings realtime sync error: $error');
+    });
   }
 
   Future<void> _syncFromFirebase() async {
-    try {
-      final userId = _auth.currentUser?.uid ?? _mockUserId;
-      if (userId == null) return;
-
-      final doc =
-          await _firestore.collection('user_settings').doc(userId).get();
-
-      if (doc.exists) {
-        final data = doc.data()!;
-        _twoStepVerification =
-            data['two_step_verification'] ?? _twoStepVerification;
-        _appPasscode = data['app_passcode'] ?? _appPasscode;
-        _biometricLock = data['biometric_lock'] ?? _biometricLock;
-        _passcode = data['passcode'] ?? _passcode;
-        _autoLockTimeout = data['auto_lock_timeout'] ?? _autoLockTimeout;
-
-        _messageTones = data['message_tones'] ?? _messageTones;
-        _groupNotifications =
-            data['group_notifications'] ?? _groupNotifications;
-        _channelNotifications =
-            data['channel_notifications'] ?? _channelNotifications;
-        _voiceVideoCalls = data['voice_video_calls'] ?? _voiceVideoCalls;
-        _inAppSounds = data['in_app_sounds'] ?? _inAppSounds;
-        _inAppVibrate = data['in_app_vibrate'] ?? _inAppVibrate;
-        _showPreview = data['show_preview'] ?? _showPreview;
-
-        _callRingtone = data['call_ringtone'] ?? _callRingtone;
-
-        _phoneNumberVisible =
-            data['phone_number_visible'] ?? _phoneNumberVisible;
-        _lastSeenVisible =
-            data['last_seen_visible'] ?? _lastSeenVisible;
-        _profilePhotoVisible =
-            data['profile_photo_visible'] ?? _profilePhotoVisible;
-        _forwardedMessages =
-            data['forwarded_messages'] ?? _forwardedMessages;
-        _addToGroups = data['add_to_groups'] ?? _addToGroups;
-        _voiceVideoCallsVisible =
-            data['voice_video_calls_visible'] ?? _voiceVideoCallsVisible;
-        _findByPhone = data['find_by_phone'] ?? _findByPhone;
-        _findByUsername = data['find_by_username'] ?? _findByUsername;
-
-        final themeString = data['theme_mode'] ?? 'dark';
-        _themeMode = themeString == 'light'
-            ? ThemeMode.light
-            : themeString == 'system'
-                ? ThemeMode.system
-                : ThemeMode.dark;
-
-        _language = data['language'] ?? _language;
-
-        _autoDownloadMedia =
-            data['auto_download_media'] ?? _autoDownloadMedia;
-        _autoDownloadDocuments =
-            data['auto_download_documents'] ?? _autoDownloadDocuments;
-        _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
-
-        notifyListeners();
-      }
-    } catch (e) {
-      debugPrint('Sync from Firebase error: $e');
-    }
+    _authSubscription ??= _auth.authStateChanges().listen((user) {
+      _watchSettingsForUser(user?.uid ?? _mockUserId);
+    });
+    _watchSettingsForUser(_auth.currentUser?.uid ?? _mockUserId);
   }
 
   Future<void> _saveToFirebase() async {
@@ -649,4 +643,12 @@ class SettingsProvider extends ChangeNotifier {
     _foregroundTimer?.cancel();
     super.dispose();
   }
+  @override
+  void dispose() {
+    _settingsSubscription?.cancel();
+    _authSubscription?.cancel();
+    _foregroundTimer?.cancel();
+    super.dispose();
+  }
+
 }
