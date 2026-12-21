@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../providers/theme_provider.dart';
+import '../../providers/settings_provider.dart';
 
 class AppearanceScreen extends StatelessWidget {
   const AppearanceScreen({super.key});
@@ -8,7 +8,7 @@ class AppearanceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final themeProvider = Provider.of<ThemeProvider>(context);
+    final settingsProvider = Provider.of<SettingsProvider>(context);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -26,22 +26,22 @@ class AppearanceScreen extends StatelessWidget {
             title: 'Light',
             subtitle: 'Clean and bright',
             icon: Icons.wb_sunny_outlined,
-            isSelected: themeProvider.isLightMode,
-            onTap: () => themeProvider.setLightMode(),
+            isSelected: settingsProvider.themeMode == ThemeMode.light,
+            onTap: () => settingsProvider.setThemeMode(ThemeMode.light),
           ),
           _ThemeOption(
             title: 'Dark',
             subtitle: 'Easy on the eyes',
             icon: Icons.nights_stay_outlined,
-            isSelected: themeProvider.isDarkMode,
-            onTap: () => themeProvider.setDarkMode(),
+            isSelected: settingsProvider.themeMode == ThemeMode.dark,
+            onTap: () => settingsProvider.setThemeMode(ThemeMode.dark),
           ),
           _ThemeOption(
             title: 'System Default',
             subtitle: 'Follows your device settings',
             icon: Icons.settings_suggest_outlined,
-            isSelected: themeProvider.isSystemMode,
-            onTap: () => themeProvider.setSystemMode(),
+            isSelected: settingsProvider.themeMode == ThemeMode.system,
+            onTap: () => settingsProvider.setThemeMode(ThemeMode.system),
           ),
 
           Divider(height: 0.5, color: theme.dividerColor),
