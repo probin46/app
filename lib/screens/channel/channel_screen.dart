@@ -34,6 +34,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
+import '../../services/notification_api_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -1539,12 +1540,17 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       if (scheduleAt != null) 'scheduled_at': Timestamp.fromDate(scheduleAt),
       'views': 0,
       'is_read': true,
+      'sent_to_fcm': system || silentPost || scheduleAt != null,
       if (silentPost) 'is_silent': true,
       if (!system && _signaturesEnabled) 'signature': _mySignature,
       ...data,
     };
     // Not awaited: the local snapshot shows the post immediately (works offline too).
-    _msgs.doc(msgId).set(payload).catchError((e) {
+    _msgs.doc(msgId).set(payload).then((_) {
+      if (!system && !silentPost && scheduleAt == null) {
+        unawaited(NotificationApiService.notifyMessage(chatId: widget.channelId, messageId: msgId));
+      }
+    }).catchError((e) {
       _showSnack('Post failed: $e');
     });
     if (scheduleAt == null) {
