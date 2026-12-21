@@ -1764,12 +1764,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!settings.autoDownloadMedia) return;
     for (final message in messages) {
       final type = (message['type'] ?? '').toString().toLowerCase();
-      if (type != 'image' && type != 'video') continue;
       final url = message['media_url']?.toString();
-      if (url == null || url.isEmpty || _dlActive.contains(url)) continue;
-      final ext = type == 'video' ? 'mp4' : 'jpg';
-      if (_existingLocal(url, ext) != null) continue;
-      _startMediaDownload(message);
+      if (url == null || url.isEmpty) continue;
+      if (type == 'image' || type == 'video') {
+        if (_dlActive.contains(url)) continue;
+        final ext = type == 'video' ? 'mp4' : 'jpg';
+        if (_existingLocal(url, ext) != null) continue;
+        _startMediaDownload(message);
+      } else if (settings.autoDownloadDocuments && type == 'file') {
+        final name = (message['file_name'] ?? 'file').toString();
+        final ext = name.contains('.') ? name.split('.').last.toLowerCase() : 'bin';
+        if (_existingLocal(url, ext) != null) continue;
+        _download(url, ext: ext, fileName: name).then((_) {}).catchError((Object _) {});
+      }
     }
   }
 
