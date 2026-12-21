@@ -993,7 +993,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
               // Sort the small, bounded result set locally below instead.
               stream: FirebaseFirestore.instance.collection('call_logs')
                 .where('participants', arrayContains: uid)
-                .limit(60).snapshots(),
+                .snapshots(),
               builder: (context, snap) {
                 if (snap.hasError) return const Center(child: Text('Could not load recent calls'));
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
@@ -1004,6 +1004,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
                   final bm = bt is Timestamp ? bt.millisecondsSinceEpoch : 0;
                   return bm.compareTo(am);
                 });
+                if (docs.length > 60) docs.removeRange(60, docs.length);
                 if (docs.isEmpty) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.call_outlined, size: 52, color: Theme.of(context).colorScheme.onSurface.withOpacity(.35)),
                   const SizedBox(height: 12), const Text('No recent calls yet'),
