@@ -362,9 +362,28 @@ Future<List<Contact>> loadContacts(String uid) async {
   final saved = await db.collection('users').doc(uid).collection('contacts').get();
   for (final doc in saved.docs) {
     final data = doc.data();
-    final id = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? doc.id)
+    var id = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? doc.id)
         .toString()
         .trim();
+    if (id.startsWith('phone_') || id.isEmpty) {
+      final phone = (data['phone_number'] ?? data['phone'])?.toString().trim();
+      if (phone != null && phone.isNotEmpty) {
+        for (final field in ['phone', 'phone_number']) {
+          try {
+            final match = await db.collection('users')
+                .where(field, isEqualTo: phone)
+                .limit(1)
+                .get();
+            if (match.docs.isNotEmpty) {
+              id = match.docs.first.id;
+              break;
+            }
+          } catch (_) {
+            // Try the alternate phone field before skipping this contact.
+          }
+        }
+      }
+    }
     if (id.isNotEmpty && id != uid && !id.startsWith('phone_')) {
       ids.add(id);
     }
