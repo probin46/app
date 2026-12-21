@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/cloudinary_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 class CreateStatusScreen extends StatefulWidget {
   const CreateStatusScreen({super.key});
@@ -45,14 +46,13 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   // ─── Pickers ───
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 80,
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Choose status photo',
     );
-    if (pickedFile != null) {
-      setState(() => _selectedImage = File(pickedFile.path));
-    }
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file != null) setState(() => _selectedImage = file);
   }
 
   Future<void> _takePhoto() async {
