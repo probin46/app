@@ -223,7 +223,11 @@ class LumaNotifications {
 
     final isChannel = info['isChannel']?.toString() == 'true';
     final isGroup = info['isGroup']?.toString() == 'true';
-    final silent = info['silent']?.toString() == 'true';
+    final silent = info['silent']?.toString() == 'true' ||
+        prefs.getBool('message_tones') == false ||
+        prefs.getBool('in_app_sounds') == false;
+    final vibrationEnabled = prefs.getBool('in_app_vibrate') ?? true;
+    final showPreview = prefs.getBool('show_preview') ?? true;
     final shared = isChannel || isGroup;
     final title = (shared ? info['chatTitle'] : info['senderName'])?.toString() ?? 'Luma Chat';
     await prefs.setString('notif_title_$chatId', title);
@@ -279,6 +283,8 @@ class LumaNotifications {
       largeIcon: avatarPath != null ? FilePathAndroidBitmap(avatarPath) : null,
       actions: actions,
       onlyAlertOnce: quiet,
+      playSound: !silent && !quiet,
+      enableVibration: vibrationEnabled && !quiet,
       autoCancel: true,
       color: _kAccent,
       when: (hist.last['ts'] as num?)?.toInt(),
@@ -295,7 +301,7 @@ class LumaNotifications {
     await _plugin.show(
       _idFor(chatId),
       title,
-      (lastIncoming['t'] ?? '').toString(),
+      showPreview ? (lastIncoming['t'] ?? '').toString() : 'New message',
       NotificationDetails(android: android, iOS: ios),
       payload: jsonEncode({
         'luma': 1,
