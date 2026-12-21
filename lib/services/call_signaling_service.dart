@@ -170,6 +170,13 @@ class CallSignalingService {
     required String channelName,
     required bool isVideoCall,
   }) async {
+    final privacy = await FirebaseFirestore.instance
+        .collection('user_settings')
+        .doc(targetUserId)
+        .get();
+    if (privacy.data()?['voice_video_calls_visible'] == false) {
+      throw Exception('This user is not accepting calls');
+    }
     final ref = FirebaseDatabase.instance.ref('call_signals/$targetUserId').push();
     await ref.set({
       'type': 'incoming_call',
