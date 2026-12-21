@@ -13,7 +13,7 @@ class PhoneEntryScreen extends StatefulWidget {
 
 class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
   final _phoneController = TextEditingController();
-  String _countryCode = '+1';
+  String _countryCode = '+974';
   bool _isLoading = false;
   String? _error;
 
@@ -183,8 +183,8 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
                       onChanged: (country) {
                         setState(() => _countryCode = country.dialCode ?? '+1');
                       },
-                      initialSelection: 'US',
-                      favorite: const ['US', 'GB', 'NG', 'IN', 'KE', 'GH'],
+                      initialSelection: 'QA',
+                      favorite: const ['QA', 'US', 'GB', 'NG', 'IN', 'KE', 'GH'],
                       showCountryOnly: false,
                       showOnlyCountryWhenClosed: false,
                       alignLeft: false,
