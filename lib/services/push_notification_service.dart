@@ -170,7 +170,7 @@ class PushNotificationService {
     }
   }
 
-  void _handleForegroundMessage(RemoteMessage message) {
+  Future<void> _handleForegroundMessage(RemoteMessage message) async {
     final data = message.data;
     final notification = message.notification;
     final type = data['type'] as String?;
@@ -186,7 +186,7 @@ class PushNotificationService {
         channelName: data['channel_name'],
         isVideoCall: data['is_video_call'] == 'true',
       );
-      CallNotificationService().showIncomingCallNotification(signal);
+      await CallNotificationService().showIncomingCallNotification(signal);
       return;
     }
 
@@ -195,7 +195,7 @@ class PushNotificationService {
       if (!await _notificationsAllowed(data)) return;
       final chatId = (data['chatId'] ?? '').toString();
       if (LumaNotifications.instance.activeChatId != chatId) _incrementUnreadCount(chatId);
-      LumaNotifications.instance.showFromData(Map<String, dynamic>.from(data));
+      await LumaNotifications.instance.showFromData(Map<String, dynamic>.from(data));
       return;
     }
 
