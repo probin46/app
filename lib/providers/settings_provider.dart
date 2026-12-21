@@ -405,7 +405,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('app_passcode', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setBiometricLock(bool value) async {
@@ -494,7 +494,17 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setString('call_ringtone', ringtoneId);
     notifyListeners();
-    _saveToFirebase();
+  }
+
+  Future<void> setCallRingtoneUri(String? uri) async {
+    _callRingtoneUri = uri;
+    final prefs = await _prefs;
+    if (uri == null || uri.isEmpty) {
+      await prefs.remove('call_ringtone_uri');
+    } else {
+      await prefs.setString('call_ringtone_uri', uri);
+    }
+    notifyListeners();
   }
 
   // ─── Privacy setters ───
