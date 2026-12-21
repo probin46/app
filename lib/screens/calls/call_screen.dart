@@ -1512,6 +1512,21 @@ class _CallScreenState extends State<CallScreen>
     };
   }
 
+  Future<void> _enterSystemPictureInPicture() async {
+    if (_ending || (_callState != CallState.outgoing && _callState != CallState.active)) return;
+    try {
+      final entered = await const MethodChannel('com.lumachat.app/pip')
+          .invokeMethod<bool>('enterPictureInPicture');
+      if (entered != true && mounted) {
+        LumaToast.warning(context, 'Picture-in-picture is not available on this device');
+      }
+    } on PlatformException catch (e) {
+      if (mounted) LumaToast.warning(context, e.message ?? 'Could not open the floating call window');
+    } catch (_) {
+      if (mounted) LumaToast.warning(context, 'Could not open the floating call window');
+    }
+  }
+
   void _minimizeCall() {
     if (_ending || (_callState != CallState.outgoing && _callState != CallState.active)) return;
     if (_peerId == null || _isGroup) return;
@@ -2077,6 +2092,11 @@ class _CallScreenState extends State<CallScreen>
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _ctl(icon: Icons.more_horiz, label: 'More', onTap: _showMoreSheet),
+                _ctl(
+                  icon: Icons.picture_in_picture_alt,
+                  label: 'Float',
+                  onTap: _enterSystemPictureInPicture,
+                ),
                 _ctl(
                   icon: videoOn
                       ? Icons.videocam
