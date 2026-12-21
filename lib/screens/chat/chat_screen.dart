@@ -33,6 +33,7 @@ import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../providers/settings_provider.dart';
 import '../../providers/chat_provider.dart';
 import 'group_chat_screen.dart' show GroupChatScreen;
 import '../calls/call_screen.dart';
