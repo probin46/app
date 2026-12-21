@@ -19,6 +19,7 @@ import 'luma_premium_screen.dart';
 import 'user_qr_screen.dart';
 import '../../utils/luma_toast.dart';
 import '../../services/account_manager.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 const String _cloudName = 'dn2mwp1lc';
 const String _uploadPreset = 'aura_chat';
@@ -726,12 +727,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // Custom in-app gallery (photo_manager): photos, GIFs and videos
   Future<void> _openGallery() async {
-    final asset = await Navigator.push<AssetEntity>(
+    final asset = await showLumaGalleryPicker(
       context,
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => const _AvatarGalleryScreen(),
-      ),
+      title: 'Choose avatar',
+      allowVideos: true,
     );
     if (asset == null || !mounted) return;
 
@@ -1195,37 +1194,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
     final uid = auth.user?.uid ?? auth.mockUserId;
     if (uid == null) return;
-    final ref = FirebaseFirestore.instance.collection('user_settings').doc(uid);
-    final current = await ref.get();
-    final controller = TextEditingController(text: current.data()?['default_wallpaper']?.toString() ?? '');
-    if (!mounted) return;
-    final value = await showDialog<String>(
+
+    final action = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Wallpaper for all chats'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            hintText: 'Image URL, color:FF17212B or grad:FF123456,FF654321',
-            helperText: 'Leave empty to remove your default wallpaper.',
-          ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(ctx, 'choose'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('Remove default wallpaper',
+                  style: TextStyle(color: Colors.red)),
+              onTap: () => Navigator.pop(ctx, 'remove'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Remove')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: const Text('Save')),
-        ],
       ),
     );
-    controller.dispose();
-    if (value == null) return;
+    if (action == null || !mounted) return;
+
+    final ref = FirebaseFirestore.instance.collection('user_settings').doc(uid);
+    if (action == 'remove') {
+      try {
+        await ref.set({
+          'default_wallpaper': FieldValue.delete(),
+          'default_wallpaper_updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        if (mounted) {
+          LumaToast.success(context, 'Default wallpaper removed');
+        }
+      } catch (_) {
+        if (mounted) LumaToast.error(context, 'Could not remove wallpaper');
+      }
+      return;
+    }
+
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Wallpaper for all chats',
+    );
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file == null) {
+      if (mounted) LumaToast.error(context, 'Could not open selected photo');
+      return;
+    }
+
+    LumaToast.info(context, 'Uploading wallpaper…');
+    final url = await CloudinaryService.uploadImage(file, 'luma/wallpapers');
+    LumaToast.hide();
+    if (url == null) {
+      if (mounted) LumaToast.error(context, 'Wallpaper upload failed');
+      return;
+    }
+
     try {
       await ref.set({
-        'default_wallpaper': value.isEmpty ? FieldValue.delete() : value,
+        'default_wallpaper': url,
         'default_wallpaper_updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      if (mounted) LumaToast.success(context, value.isEmpty ? 'Default wallpaper removed' : 'Default wallpaper saved for all chats');
-    } catch (e) {
+      if (mounted) {
+        LumaToast.success(context, 'Wallpaper saved for all chats');
+      }
+    } catch (_) {
       if (mounted) LumaToast.error(context, 'Could not save wallpaper');
     }
   }
@@ -2090,249 +2126,6 @@ class _VideoAvatarState extends State<_VideoAvatar> {
         width: c.value.size.width,
         height: c.value.size.height,
         child: VideoPlayer(c),
-      ),
-    );
-  }
-}
-
-
-// ===========================================================================
-// CUSTOM GALLERY (photo_manager): Photos tab + Videos tab, paginated grid
-// ===========================================================================
-class _AvatarGalleryScreen extends StatefulWidget {
-  const _AvatarGalleryScreen();
-
-  @override
-  State<_AvatarGalleryScreen> createState() => _AvatarGalleryScreenState();
-}
-
-class _AvatarGalleryScreenState extends State<_AvatarGalleryScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this);
-  bool? _granted;
-
-  @override
-  void initState() {
-    super.initState();
-    _requestAccess();
-  }
-
-  Future<void> _requestAccess() async {
-    final ps = await PhotoManager.requestPermissionExtend();
-    if (mounted) setState(() => _granted = ps.hasAccess);
-  }
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Choose avatar'),
-        leading: IconButton(
-          icon: const Icon(Icons.close),
-          onPressed: () => Navigator.pop(context),
-        ),
-        bottom: _granted == true
-            ? TabBar(
-                controller: _tabs,
-                tabs: const [Tab(text: 'Photos & GIFs'), Tab(text: 'Videos')],
-              )
-            : null,
-      ),
-      body: _granted == null
-          ? const Center(child: CircularProgressIndicator())
-          : _granted == false
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.lock_outline, size: 40),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Allow access to your photos and videos to pick an avatar.',
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: PhotoManager.openSetting,
-                          child: const Text('Open settings'),
-                        ),
-                        TextButton(
-                          onPressed: _requestAccess,
-                          child: const Text('Try again'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : TabBarView(
-                  controller: _tabs,
-                  children: const [
-                    _AssetGrid(type: RequestType.image),
-                    _AssetGrid(type: RequestType.video),
-                  ],
-                ),
-    );
-  }
-}
-
-class _AssetGrid extends StatefulWidget {
-  final RequestType type;
-  const _AssetGrid({required this.type});
-
-  @override
-  State<_AssetGrid> createState() => _AssetGridState();
-}
-
-class _AssetGridState extends State<_AssetGrid>
-    with AutomaticKeepAliveClientMixin {
-  static const _pageSize = 60;
-  final _scroll = ScrollController();
-  final List<AssetEntity> _assets = [];
-  AssetPathEntity? _path;
-  int _page = 0;
-  bool _loading = false;
-  bool _hasMore = true;
-  bool _ready = false;
-
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void initState() {
-    super.initState();
-    _scroll.addListener(() {
-      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) {
-        _loadMore();
-      }
-    });
-    _init();
-  }
-
-  Future<void> _init() async {
-    final paths = await PhotoManager.getAssetPathList(
-      onlyAll: true,
-      type: widget.type,
-    );
-    if (paths.isEmpty) {
-      if (mounted) setState(() {
-        _hasMore = false;
-        _ready = true;
-      });
-      return;
-    }
-    _path = paths.first;
-    await _loadMore();
-    if (mounted) setState(() => _ready = true);
-  }
-
-  Future<void> _loadMore() async {
-    if (_loading || !_hasMore || _path == null) return;
-    _loading = true;
-    final list = await _path!.getAssetListPaged(page: _page, size: _pageSize);
-    if (list.length < _pageSize) _hasMore = false;
-    _page++;
-    if (mounted) setState(() => _assets.addAll(list));
-    _loading = false;
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    if (!_ready) return const Center(child: CircularProgressIndicator());
-    if (_assets.isEmpty) {
-      return Center(
-        child: Text(widget.type == RequestType.video
-            ? 'No videos found'
-            : 'No photos found'),
-      );
-    }
-    return GridView.builder(
-      controller: _scroll,
-      padding: const EdgeInsets.all(2),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisSpacing: 2,
-        crossAxisSpacing: 2,
-      ),
-      itemCount: _assets.length,
-      itemBuilder: (_, i) => _AssetTile(
-        key: ValueKey(_assets[i].id),
-        asset: _assets[i],
-        onTap: () => Navigator.pop(context, _assets[i]),
-      ),
-    );
-  }
-}
-
-class _AssetTile extends StatefulWidget {
-  final AssetEntity asset;
-  final VoidCallback onTap;
-  const _AssetTile({super.key, required this.asset, required this.onTap});
-
-  @override
-  State<_AssetTile> createState() => _AssetTileState();
-}
-
-class _AssetTileState extends State<_AssetTile> {
-  late final Future<Uint8List?> _thumb =
-      widget.asset.thumbnailDataWithSize(const ThumbnailSize.square(250));
-
-  String _fmt(int seconds) {
-    final m = seconds ~/ 60;
-    final s = (seconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isVideo = widget.asset.type == AssetType.video;
-    final tooLong = isVideo && widget.asset.duration > 10;
-    return GestureDetector(
-      onTap: widget.onTap,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          FutureBuilder<Uint8List?>(
-            future: _thumb,
-            builder: (_, snap) {
-              if (snap.data == null) {
-                return Container(color: Colors.grey.withOpacity(0.2));
-              }
-              return Image.memory(snap.data!, fit: BoxFit.cover);
-            },
-          ),
-          if (tooLong) Container(color: Colors.black.withOpacity(0.5)),
-          if (isVideo)
-            Positioned(
-              right: 4,
-              bottom: 4,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.6),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  _fmt(widget.asset.duration),
-                  style: const TextStyle(color: Colors.white, fontSize: 11),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
