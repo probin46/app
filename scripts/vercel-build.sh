@@ -9,4 +9,4 @@ export PATH="${FLUTTER_DIR}/bin:${PATH}"
 flutter config --enable-web
 flutter --version
 flutter pub get
-flutter build web --release --no-tree-shake-icons
+flutter build web --release --no-tree-shake-icons --no-wasm-dry-run
