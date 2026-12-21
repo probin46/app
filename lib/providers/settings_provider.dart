@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../services/app_localizations.dart';
 
 class SettingsProvider extends ChangeNotifier {
   final _prefs = SharedPreferences.getInstance();
@@ -229,6 +230,7 @@ class SettingsProvider extends ChangeNotifier {
             : ThemeMode.dark;
 
     _language = prefs.getString('language') ?? 'en';
+    AppLocalizations.currentLanguage = _language;
 
     _autoDownloadMedia = prefs.getBool('auto_download_media') ?? true;
     _autoDownloadDocuments =
@@ -285,6 +287,7 @@ class SettingsProvider extends ChangeNotifier {
           ? ThemeMode.light
           : themeString == 'system' ? ThemeMode.system : ThemeMode.dark;
       _language = data['language'] ?? _language;
+      AppLocalizations.currentLanguage = _language;
       _autoDownloadMedia = data['auto_download_media'] ?? _autoDownloadMedia;
       _autoDownloadDocuments = data['auto_download_documents'] ?? _autoDownloadDocuments;
       _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
@@ -574,6 +577,7 @@ class SettingsProvider extends ChangeNotifier {
   // ─── Language ───
   Future<void> setLanguage(String lang) async {
     _language = lang;
+    AppLocalizations.currentLanguage = lang;
     final prefs = await _prefs;
     await prefs.setString('language', lang);
     notifyListeners();
@@ -661,6 +665,7 @@ class SettingsProvider extends ChangeNotifier {
 
     _themeMode = ThemeMode.dark;
     _language = 'en';
+    AppLocalizations.currentLanguage = 'en';
 
     _autoDownloadMedia = true;
     _autoDownloadDocuments = false;
