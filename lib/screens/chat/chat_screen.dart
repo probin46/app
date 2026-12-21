@@ -1758,6 +1758,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _startMediaDownload(Map<String, dynamic> m, {bool saveToGallery = true}) async {
+    final settings = Provider.of<SettingsProvider>(context, listen: false);
+    final shouldSaveToGallery = saveToGallery && settings.saveToGallery;
     final url = m['media_url']?.toString();
     if (url == null || _dlActive.contains(url)) return;
     final video = m['type'] == 'video';
@@ -1774,7 +1776,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (mounted) setState(() => _dlProgress[url] = v);
         }
       });
-      if (path != null && saveToGallery) {
+      if (path != null && shouldSaveToGallery) {
         final saved = await _saveToGallery(path, video);
         _showSnack(saved ? (video ? 'Video saved to gallery' : 'Photo saved to gallery') : 'Downloaded', icon: Icons.download_done_rounded);
       }
