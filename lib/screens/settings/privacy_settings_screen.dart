@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/settings_provider.dart';
-import '../../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../utils/luma_toast.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
@@ -11,7 +11,6 @@ class PrivacySettingsScreen extends StatefulWidget {
 }
 
 class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
-  bool _loadedFromFirestore = false;
 
   @override
   void initState() {
@@ -312,7 +311,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                       : null,
                   onTap: () {
                     settings.setAutoLockTimeout(minutes);
-                    _syncToFirestore(settings);
                     Navigator.pop(ctx);
                   },
                 );
