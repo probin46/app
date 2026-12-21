@@ -2093,11 +2093,6 @@ class _CallScreenState extends State<CallScreen>
               children: [
                 _ctl(icon: Icons.more_horiz, label: 'More', onTap: _showMoreSheet),
                 _ctl(
-                  icon: Icons.picture_in_picture_alt,
-                  label: 'Float',
-                  onTap: _enterSystemPictureInPicture,
-                ),
-                _ctl(
                   icon: videoOn
                       ? Icons.videocam
                       : (_isVideoActive ? Icons.videocam_off : Icons.videocam_outlined),
@@ -2212,6 +2207,12 @@ class _CallScreenState extends State<CallScreen>
                 children: [
                   if (_isVideoActive)
                     _sheetAction(ctx, Icons.cameraswitch, 'Flip camera', _flipCamera),
+                  _sheetAction(
+                    ctx,
+                    Icons.picture_in_picture_alt,
+                    'Floating call window',
+                    _enterSystemPictureInPicture,
+                  ),
                   _sheetAction(
                     ctx,
                     _isScreenSharing ? Icons.stop_screen_share : Icons.screen_share,
