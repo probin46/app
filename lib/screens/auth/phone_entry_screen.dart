@@ -76,7 +76,7 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
 
         if (!mounted) return;
         setState(() => _isLoading = false);
-        Navigator.pushReplacementNamed(context, '/signin_passcode');
+        Navigator.pushReplacementNamed(context, '/existing_account_signin');
       } else {
         // ═══ NEW USER ═══
         if (!mounted) return;
