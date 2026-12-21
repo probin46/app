@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import '../../providers/settings_provider.dart';
 
@@ -46,7 +48,10 @@ class DataStorageScreen extends StatelessWidget {
             icon: Icons.folder_outlined,
             title: 'Manage Storage',
             subtitle: 'View and free up space',
-            onTap: () {},
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const _ManageStorageScreen()),
+            ),
           ),
 
           Divider(height: 0.5, color: theme.dividerColor),
@@ -135,6 +140,79 @@ class DataStorageScreen extends StatelessWidget {
         size: 20,
       ),
       onTap: onTap,
+    );
+  }
+}
+
+class _ManageStorageScreen extends StatefulWidget {
+  const _ManageStorageScreen();
+
+  @override
+  State<_ManageStorageScreen> createState() => _ManageStorageScreenState();
+}
+
+class _ManageStorageScreenState extends State<_ManageStorageScreen> {
+  bool _loading = true;
+  int _cacheBytes = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _measureCache();
+  }
+
+  Future<void> _measureCache() async {
+    try {
+      final dir = await getTemporaryDirectory();
+      var total = 0;
+      if (await dir.exists()) {
+        await for (final entity in dir.list(recursive: true, followLinks: false)) {
+          if (entity is File) {
+            try { total += await entity.length(); } catch (_) {}
+          }
+        }
+      }
+      if (mounted) setState(() { _cacheBytes = total; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _clearCache() async {
+    setState(() => _loading = true);
+    try {
+      final dir = await getTemporaryDirectory();
+      if (await dir.exists()) {
+        await for (final entity in dir.list(followLinks: false)) {
+          try { await entity.delete(recursive: true); } catch (_) {}
+        }
+      }
+    } finally {
+      await _measureCache();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mb = (_cacheBytes / (1024 * 1024)).toStringAsFixed(1);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Manage Storage')),
+      body: ListView(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.cached_outlined),
+            title: const Text('Temporary cache'),
+            subtitle: Text(_loading ? 'Calculating…' : '$mb MB'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('Clear cache'),
+            subtitle: const Text('Removes temporary files. Your chats and account are kept.'),
+            enabled: !_loading,
+            onTap: _loading ? null : _clearCache,
+          ),
+        ],
+      ),
     );
   }
 }
