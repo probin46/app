@@ -1,5 +1,12 @@
-const CACHE_NAME = "luma-chat-shell-v1";
-const SHELL = ["/", "/index.html", "/flutter_bootstrap.js", "/manifest.json", "/favicon.png"];
+const CACHE_NAME = "luma-chat-shell-v2";
+const SHELL = [
+  "/",
+  "/index.html",
+  "/flutter_bootstrap.js",
+  "/main.dart.js",
+  "/manifest.json",
+  "/assets/assets/images/logo.png"
+];
 
 self.addEventListener("install", event => {
   event.waitUntil(
@@ -45,6 +52,9 @@ self.addEventListener("fetch", event => {
           caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
         }
         return response;
+      }).catch(error => {
+        if (cached) return cached;
+        throw error;
       });
       return cached || update;
     })
