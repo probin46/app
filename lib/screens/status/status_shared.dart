@@ -352,28 +352,66 @@ List<StatusGroup> buildGroups(List<Map<String, dynamic>> list,
   return groups;
 }
 
-/// Saved contacts are stored as IDs, so names and avatars come from users/{id}.
+/// Status privacy exceptions can include saved contacts and people the user
+/// already has a one-to-one chat with. Older contact documents may store the
+/// account ID in a field rather than using it as the document ID.
 Future<List<Contact>> loadContacts(String uid) async {
   final db = FirebaseFirestore.instance;
-  final snap =
-      await db.collection('users').doc(uid).collection('contacts').get();
-  final ids = snap.docs.map((d) => d.id).toList();
+  final ids = <String>{};
+
+  final saved = await db.collection('users').doc(uid).collection('contacts').get();
+  for (final doc in saved.docs) {
+    final data = doc.data();
+    final id = (data['contact_user_id'] ?? data['uid'] ?? data['user_id'] ?? doc.id)
+        .toString()
+        .trim();
+    if (id.isNotEmpty && id != uid && !id.startsWith('phone_')) {
+      ids.add(id);
+    }
+  }
+
+  // Include direct-chat participants even when the user has not separately
+  // saved them as contacts. Group and channel members are intentionally omitted.
+  final chats = await db
+      .collection('chats')
+      .where('participants', arrayContains: uid)
+      .limit(300)
+      .get();
+  for (final chat in chats.docs) {
+    final data = chat.data();
+    final type = (data['type'] ?? 'direct').toString().toLowerCase();
+    if (type == 'group' || type == 'channel') continue;
+    final participants = data['participants'];
+    if (participants is List) {
+      for (final participant in participants) {
+        final id = participant.toString().trim();
+        if (id.isNotEmpty && id != uid) ids.add(id);
+      }
+    }
+  }
+
   final out = <Contact>[];
-  for (var i = 0; i < ids.length; i += 10) {
-    final batch = ids.sublist(i, math.min(i + 10, ids.length));
+  final allIds = ids.toList();
+  for (var i = 0; i < allIds.length; i += 10) {
+    final batch = allIds.sublist(i, math.min(i + 10, allIds.length));
     final users = await db
         .collection('users')
         .where(FieldPath.documentId, whereIn: batch)
         .get();
     for (final d in users.docs) {
-      final m = d.data();
+      final data = d.data();
+      final name = (data['display_name'] ?? data['username'] ??
+              data['name'] ?? 'Luma user')
+          .toString()
+          .trim();
       out.add(Contact(
         uid: d.id,
-        username: (m['username'] ?? 'Unknown').toString(),
-        avatar: m['avatar_url'] as String?,
+        username: name.isEmpty ? 'Luma user' : name,
+        avatar: (data['avatar_url'] ?? data['photo_url'])?.toString(),
       ));
     }
   }
+
   out.sort(
       (a, b) => a.username.toLowerCase().compareTo(b.username.toLowerCase()));
   return out;
@@ -514,7 +552,7 @@ class _ContactPickerSheetState extends State<ContactPickerSheet> {
                       child: Padding(
                         padding: EdgeInsets.all(24),
                         child: Text(
-                          'No saved contacts yet.\nSave people from Chats first.',
+                          'No contacts or direct chats found yet.\nStart a chat or save someone first.',
                           textAlign: TextAlign.center,
                         ),
                       ),
