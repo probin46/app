@@ -24,7 +24,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     
     <application
-        android:label="aura chat"
+        android:label="Luma Chat"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         
