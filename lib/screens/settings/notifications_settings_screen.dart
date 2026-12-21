@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import '../../providers/settings_provider.dart';
+import '../../services/call_notification_service.dart';
 
 class NotificationsSettingsScreen extends StatefulWidget {
   const NotificationsSettingsScreen({super.key});
@@ -15,32 +15,19 @@ class NotificationsSettingsScreen extends StatefulWidget {
 
 class _NotificationsSettingsScreenState
     extends State<NotificationsSettingsScreen> {
-  String _selectedRingtone = 'system';
-  String? _selectedRingtoneUri;
-
   @override
-  void initState() {
-    super.initState();
-    _loadRingtone();
-  }
-
-  Future<void> _loadRingtone() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _selectedRingtone = prefs.getString('call_ringtone') ?? 'system';
-      _selectedRingtoneUri = prefs.getString('call_ringtone_uri');
-    });
-  }
+  void initState() { super.initState(); }
 
   Future<void> _pickSystemRingtone() async {
     try {
+      final settings = Provider.of<SettingsProvider>(context, listen: false);
       final uri = await const MethodChannel('com.lumachat.app/system_ringtone')
-          .invokeMethod<String>('pickCallRingtone', {'uri': _selectedRingtoneUri});
+          .invokeMethod<String>('pickCallRingtone', {'uri': settings.callRingtoneUri});
       if (uri == null) return;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('call_ringtone', 'system');
-      await prefs.setString('call_ringtone_uri', uri);
+      final settings = Provider.of<SettingsProvider>(context, listen: false);
+      await settings.setCallRingtone('system');
+      await settings.setCallRingtoneUri(uri);
+      await CallNotificationService().refreshRingtone();
       if (mounted) {
         setState(() {
           _selectedRingtone = 'system';
@@ -55,26 +42,16 @@ class _NotificationsSettingsScreenState
     }
   }
 
-  Future<void> _requestNotificationPermission() async {
-    final settings = await FirebaseMessaging.instance.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-      provisional: false,
-      criticalAlert: true,
-    );
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          settings.authorizationStatus == AuthorizationStatus.authorized
-              ? 'Notifications enabled'
-              : 'Notifications permission denied. Enable in settings.',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  Future<void> _openSystemNotificationSettings() async {
+    try {
+      await const MethodChannel('com.lumachat.app/system_ringtone')
+          .invokeMethod<void>('openNotificationSettings');
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message ?? 'Could not open notification settings')),
+      );
+    }
   }
 
   @override
@@ -189,7 +166,7 @@ class _NotificationsSettingsScreenState
               color: theme.colorScheme.onSurface.withOpacity(0.35),
               size: 20,
             ),
-            onTap: _requestNotificationPermission,
+            onTap: _openSystemNotificationSettings,
           ),
 
           const SizedBox(height: 32),
