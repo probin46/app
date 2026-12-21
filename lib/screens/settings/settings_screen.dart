@@ -1191,24 +1191,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
 
-  Future<void> _openLumaFloatingWindow() async {
-    if (!Platform.isAndroid) {
-      LumaToast.info(context, 'Floating app windows are available on supported Android devices.');
-      return;
-    }
-    try {
-      final entered = await const MethodChannel('com.lumachat.app/pip')
-          .invokeMethod<bool>('enterPictureInPicture');
-      if (entered != true && mounted) {
-        LumaToast.warning(context, 'Your Android device did not open picture-in-picture mode.');
-      }
-    } on PlatformException catch (e) {
-      if (mounted) LumaToast.warning(context, e.message ?? 'Floating window is unavailable');
-    } catch (_) {
-      if (mounted) LumaToast.warning(context, 'Floating window is unavailable on this device');
-    }
-  }
-
   Future<void> _setGlobalChatWallpaper() async {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
     final uid = auth.user?.uid ?? auth.mockUserId;
@@ -1779,13 +1761,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Default chat wallpaper',
                     subtitle: 'Use one wallpaper across all your chats',
                     onTap: _setGlobalChatWallpaper,
-                  ),
-                  _tile(
-                    theme,
-                    icon: Icons.picture_in_picture_alt_outlined,
-                    title: 'Open Luma Chat in a small window',
-                    subtitle: 'Move Luma Chat over other apps (Android picture-in-picture)',
-                    onTap: _openLumaFloatingWindow,
                   ),
                   _tile(
                     theme,
