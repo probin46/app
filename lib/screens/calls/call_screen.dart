@@ -329,7 +329,7 @@ class _CallScreenState extends State<CallScreen>
                       const SizedBox(width: 10),
                       FilledButton.icon(
                         onPressed: () => Share.share(
-                          'Join my Luma Chat call. Code: $callCode\\n$joinLink',
+                          'Join my Luma Chat call. Code: $callCode\n$joinLink',
                           subject: 'Join my Luma Chat call',
                         ),
                         icon: const Icon(Icons.share, size: 16),
@@ -525,7 +525,10 @@ class _CallScreenState extends State<CallScreen>
               ElevatedButton(
                 onPressed: () {
                   final code = codeController.text.trim();
-                  if (!RegExp(r'^\\d{6}
+                  if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+                    LumaToast.warning(context, 'Enter the 6-digit call code');
+                    return;
+                  }
                   Navigator.pop(context);
                   Navigator.pushReplacement(
                     context,
