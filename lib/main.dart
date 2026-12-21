@@ -164,48 +164,11 @@ void main() async {
       debugPrint('⚠️ Firestore offline cache setup failed (non-fatal): $e');
     }
 
+    // Register the background FCM entry point before the first frame.
     try {
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
     } catch (e) {
       debugPrint('⚠️ FCM background handler failed: $e');
-    }
-
-    try {
-      await NotificationService.init();
-      await NotificationService.requestPermission();
-    } catch (e) {
-      debugPrint('⚠️ NotificationService failed (non-fatal): $e');
-    }
-
-    try {
-      await CallNotificationService().initialize();
-    } catch (e) {
-      debugPrint('⚠️ CallNotificationService failed (non-fatal): $e');
-    }
-
-    try {
-      final pushService = PushNotificationService();
-      await pushService.initialize();
-    } catch (e) {
-      debugPrint('⚠️ PushNotificationService failed (non-fatal): $e');
-    }
-
-    try {
-      ConnectivityService().initialize();
-    } catch (e) {
-      debugPrint('⚠️ ConnectivityService failed (non-fatal): $e');
-    }
-
-    try {
-      CallServer.startKeepAlive(); // keeps the call server awake so calls connect fast
-    } catch (e) {
-      debugPrint('⚠️ CallServer keep-alive failed (non-fatal): $e');
-    }
-
-    try {
-      CallService.initialize(CallServer.appId); // set the App ID in call_server.dart
-    } catch (e) {
-      debugPrint('⚠️ CallService failed (non-fatal): $e');
     }
 
     await SystemChrome.setPreferredOrientations([
@@ -214,6 +177,11 @@ void main() async {
     ]);
 
     runApp(const LumaChatApp());
+    // Notifications, permissions and call keep-alives must not hold the
+    // native splash screen open. Start them after Flutter has rendered.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_initializeBackgroundServices());
+    });
     return;
   } catch (e, stack) {
     startupError = e.toString();
@@ -221,6 +189,45 @@ void main() async {
   }
 
   runApp(ErrorApp(error: startupError ?? 'Unknown error', stack: startupStack));
+}
+
+Future<void> _initializeBackgroundServices() async {
+  try {
+    await NotificationService.init();
+    await NotificationService.requestPermission();
+  } catch (e) {
+    debugPrint('⚠️ NotificationService failed (non-fatal): $e');
+  }
+
+  try {
+    await CallNotificationService().initialize();
+  } catch (e) {
+    debugPrint('⚠️ CallNotificationService failed (non-fatal): $e');
+  }
+
+  try {
+    await PushNotificationService().initialize();
+  } catch (e) {
+    debugPrint('⚠️ PushNotificationService failed (non-fatal): $e');
+  }
+
+  try {
+    ConnectivityService().initialize();
+  } catch (e) {
+    debugPrint('⚠️ ConnectivityService failed (non-fatal): $e');
+  }
+
+  try {
+    CallServer.startKeepAlive();
+  } catch (e) {
+    debugPrint('⚠️ CallServer keep-alive failed (non-fatal): $e');
+  }
+
+  try {
+    CallService.initialize(CallServer.appId);
+  } catch (e) {
+    debugPrint('⚠️ CallService failed (non-fatal): $e');
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
