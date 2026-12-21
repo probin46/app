@@ -1359,6 +1359,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _showBackupError(String message) => _toast(message);
 
+  void _showSettingsSearch() {
+    showSearch(context: context, delegate: _SettingsSearchDelegate());
+  }
+
   void _showLanguagePicker() {
     final theme = Theme.of(context);
     showModalBottomSheet(
@@ -1597,7 +1601,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
-                  IconButton(icon: const Icon(Icons.search), onPressed: () {}),
+                  IconButton(icon: const Icon(Icons.search), onPressed: _showSettingsSearch),
                 ],
               ),
             ),
@@ -2386,6 +2390,57 @@ class CustomEmojiView extends StatelessWidget {
         height: size,
         child: const Icon(Icons.broken_image_outlined, size: 16),
       ),
+    );
+  }
+}
+
+class _SettingsSearchDelegate extends SearchDelegate<String> {
+  final List<Map<String, String>> _items = const [
+    {'title': 'Account', 'route': '/account_settings'},
+    {'title': 'Privacy', 'route': '/privacy_settings'},
+    {'title': 'Security', 'route': '/security'},
+    {'title': 'Appearance', 'route': '/appearance'},
+    {'title': 'Notifications', 'route': '/notifications_settings'},
+    {'title': 'Storage and Data', 'route': '/data_storage'},
+    {'title': 'Language', 'route': '/language'},
+    {'title': 'Restore Chats', 'route': '/restore_chats'},
+  ];
+
+  @override
+  List<Widget> buildActions(BuildContext context) => [
+    if (query.isNotEmpty)
+      IconButton(icon: const Icon(Icons.clear), onPressed: () => query = ''),
+  ];
+
+  @override
+  Widget buildLeading(BuildContext context) => IconButton(
+    icon: const Icon(Icons.arrow_back),
+    onPressed: () => close(context, ''),
+  );
+
+  @override
+  Widget buildResults(BuildContext context) => _buildMatches(context);
+
+  @override
+  Widget buildSuggestions(BuildContext context) => _buildMatches(context);
+
+  Widget _buildMatches(BuildContext context) {
+    final q = query.trim().toLowerCase();
+    final matches = _items.where((item) =>
+      q.isEmpty || item['title']!.toLowerCase().contains(q)).toList();
+    if (matches.isEmpty) {
+      return const Center(child: Text('No matching settings'));
+    }
+    return ListView(
+      children: matches.map((item) => ListTile(
+        leading: const Icon(Icons.tune),
+        title: Text(item['title']!),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () {
+          close(context, item['route']!);
+          Navigator.of(context).pushNamed(item['route']!);
+        },
+      )).toList(),
     );
   }
 }
