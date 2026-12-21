@@ -23,6 +23,7 @@ class CallNotificationService {
   /// New channel id. Android never lets an app change the sound of an existing channel,
   /// so the old 'aura_call_channel' (one short beep) is replaced by this one (ringtone).
   static const String callChannelId = 'luma_calls_v3';
+  String _activeCallChannelId = callChannelId;
   static const int _notificationId = 9999;
   static const int _freshSeconds = 60;
 
@@ -58,10 +59,12 @@ class CallNotificationService {
 
     final prefs = await SharedPreferences.getInstance();
     final selectedRingtone = prefs.getString('call_ringtone_uri');
+    final suffix = selectedRingtone == null ? 'system' : selectedRingtone.hashCode.toUnsigned(32).toRadixString(16);
+    _activeCallChannelId = 'luma_calls_$suffix';
     await _notifications
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(AndroidNotificationChannel(
-          callChannelId,
+          _activeCallChannelId,
           'Luma Calls',
           description: 'Incoming voice and video calls',
           importance: Importance.max,
@@ -105,6 +108,11 @@ class CallNotificationService {
     }
   }
 
+  Future<void> refreshRingtone() async {
+    _initialized = false;
+    await initialize();
+  }
+
   Future<void> showIncomingCallNotification(CallSignal signal) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
@@ -112,7 +120,7 @@ class CallNotificationService {
     await initialize();
 
     final androidDetails = AndroidNotificationDetails(
-      callChannelId,
+      _activeCallChannelId,
       'Luma Calls',
       channelDescription: 'Incoming voice and video calls',
       importance: Importance.max,
