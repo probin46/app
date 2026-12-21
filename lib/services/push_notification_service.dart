@@ -159,11 +159,10 @@ class PushNotificationService {
       final type = (data['type'] ?? '').toString().toLowerCase();
       if (type == 'call' && settings['voice_video_calls'] == false) return false;
       final kind = (data['chat_type'] ?? data['chatType'] ?? data['conversation_type'] ?? '').toString().toLowerCase();
-      final isChannel = data['is_channel'] == true || kind == 'channel';
-      final isGroup = data['is_group'] == true || kind == 'group';
+      final isChannel = data['is_channel'] == true || data['isChannel']?.toString() == 'true' || kind == 'channel';
+      final isGroup = data['is_group'] == true || data['isGroup']?.toString() == 'true' || kind == 'group';
       if (isChannel && settings['channel_notifications'] == false) return false;
       if (isGroup && settings['group_notifications'] == false) return false;
-      if (!isGroup && !isChannel && settings['message_tones'] == false) return false;
       return true;
     } catch (error) {
       print('Could not read notification preferences: $error');
