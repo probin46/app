@@ -1656,6 +1656,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       _showSnack('Forwarding is restricted in this group');
       return;
     }
+    for (final message in list) {
+      final originalSender = message['sender_id']?.toString();
+      if (originalSender == null || originalSender.isEmpty) continue;
+      final privacy = await FirebaseFirestore.instance
+          .collection('user_settings')
+          .doc(originalSender)
+          .get();
+      if (privacy.data()?['forwarded_messages'] == false) {
+        _showSnack('The sender does not allow this message to be forwarded');
+        return;
+      }
+    }
     list.sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
     final targets = await showModalBottomSheet<List<_ChatChoice>>(
       context: context,
