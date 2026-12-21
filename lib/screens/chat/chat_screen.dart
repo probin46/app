@@ -898,6 +898,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToMessage(_dividerAnchorId));
         }
       }
+      _queueAutoDownloads(loaded);
       _syncReceipts();
     }, onError: (e) {
       if (mounted) {
@@ -1754,6 +1755,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  void _queueAutoDownloads(List<Map<String, dynamic>> messages) {
+    final settings = Provider.of<SettingsProvider>(context, listen: false);
+    if (!settings.autoDownloadMedia) return;
+    for (final message in messages) {
+      final type = (message['type'] ?? '').toString().toLowerCase();
+      if (type != 'image' && type != 'video') continue;
+      final url = message['media_url']?.toString();
+      if (url == null || url.isEmpty || _dlActive.contains(url)) continue;
+      final ext = type == 'video' ? 'mp4' : 'jpg';
+      if (_existingLocal(url, ext) != null) continue;
+      _startMediaDownload(message);
     }
   }
 
