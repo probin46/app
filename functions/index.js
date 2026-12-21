@@ -1,5 +1,4 @@
 const admin = require('firebase-admin');
-const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 
 admin.initializeApp();
@@ -156,19 +155,6 @@ async function sendMessagePush(chatId, messageId, message) {
   }).catch(() => {});
   return { sent };
 }
-
-// Handles mobile messages even when the app uses its legacy local/mock session.
-// It runs on the trusted Firestore server after a message document is created.
-exports.onNewMessage = onDocumentCreated('chats/{chatId}/messages/{messageId}', async event => {
-  const snap = event.data;
-  if (!snap) return;
-  try {
-    await sendMessagePush(event.params.chatId, event.params.messageId, snap.data());
-  } catch (error) {
-    console.error('Luma message notification failed', event.params.chatId, event.params.messageId, error);
-    await snap.ref.update({ notification_status: 'failed' }).catch(() => {});
-  }
-});
 
 // Retain the existing authenticated custom-notification callable.
 exports.sendCustomNotification = onCall(async request => {
