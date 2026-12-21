@@ -667,11 +667,6 @@ class SettingsProvider extends ChangeNotifier {
 
   @override
   void dispose() {
-    _foregroundTimer?.cancel();
-    super.dispose();
-  }
-  @override
-  void dispose() {
     _settingsSubscription?.cancel();
     _authSubscription?.cancel();
     _foregroundTimer?.cancel();
