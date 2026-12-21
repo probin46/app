@@ -41,6 +41,7 @@ import 'chat_screen.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
+import '../../services/notification_api_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -1048,7 +1049,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   };
   
   // 1. Save message
-  _msgs.doc(msgId).set(payload).catchError((e) {
+  _msgs.doc(msgId).set(payload).then((_) {
+    if (!system) {
+      unawaited(NotificationApiService.notifyMessage(chatId: widget.chatId, messageId: msgId));
+    }
+  }).catchError((e) {
     _showSnack('Send failed: $e');
   });
   
@@ -1064,28 +1069,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     }
     _chatRef.update(updates).catchError((_) {});
 
-    // 3. 🔔 INSTANT PING (Fetched securely from Firebase)
-    try {
-      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
-      final token = doc.data()?['github_token'];
-
-      if (token != null) {
-        http.post(
-          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Accept': 'application/vnd.github.v3+json',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
-        ).catchError((e) {
-          debugPrint('GitHub ping failed: $e');
-          return http.Response('', 500);
-        });
-      }
-    } catch (e) {
-      debugPrint('GitHub ping exception: $e');
-    }
   }
   
   if (!_atBottom) {
