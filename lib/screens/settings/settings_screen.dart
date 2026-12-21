@@ -1189,16 +1189,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     LumaToast.info(context, msg);
   }
 
-  Future<void> _enterPictureInPicture() async {
-    try {
-      const channel = MethodChannel('com.lumachat.app/pip');
-      await channel.invokeMethod<bool>('enterPictureInPicture');
-    } on PlatformException catch (e) {
-      if (mounted) LumaToast.warning(context, e.message ?? 'Floating window is not supported on this device');
-    } catch (_) {
-      if (mounted) LumaToast.warning(context, 'Floating window is available on supported Android devices');
-    }
-  }
 
   Future<void> _setGlobalChatWallpaper() async {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
@@ -1751,13 +1741,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   // ── PREFERENCES ──
                   _sectionTitle(theme, AppLocalizations.get('preferences')),
-                  _tile(
-                    theme,
-                    icon: Icons.picture_in_picture_alt_outlined,
-                    title: 'Floating window',
-                    subtitle: 'Minimize Luma Chat into a small window on supported phones',
-                    onTap: _enterPictureInPicture,
-                  ),
                   _tile(
                     theme,
                     icon: Icons.chat_bubble_outline,
