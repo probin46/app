@@ -42,6 +42,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -1146,12 +1147,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _pickAndSendMedia(String type) async {
     Navigator.pop(context);
-    final x = type == 'image'
-        ? await _picker.pickImage(source: ImageSource.gallery, imageQuality: 90)
-        : await _picker.pickVideo(source: ImageSource.gallery);
-    if (x == null) return;
-
-    final file = File(x.path);
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: type == 'image' ? 'Choose photo' : 'Choose video',
+      allowVideos: type == 'video',
+    );
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file == null) {
+      _showSnack('Could not open selected media');
+      return;
+    }
     final size = await file.length();
     final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     if (size > limit) {
