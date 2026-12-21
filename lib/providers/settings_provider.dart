@@ -26,7 +26,8 @@ class SettingsProvider extends ChangeNotifier {
   bool _showPreview = true;
 
   // Call Ringtone
-  String _callRingtone = 'default';
+  String _callRingtone = 'system';
+  String? _callRingtoneUri;
 
   // Privacy Settings
   bool _phoneNumberVisible = true;
@@ -166,6 +167,7 @@ class SettingsProvider extends ChangeNotifier {
   bool get showPreview => _showPreview;
 
   String get callRingtone => _callRingtone;
+  String? get callRingtoneUri => _callRingtoneUri;
 
   bool get phoneNumberVisible => _phoneNumberVisible;
   bool get lastSeenVisible => _lastSeenVisible;
@@ -206,7 +208,8 @@ class SettingsProvider extends ChangeNotifier {
     _inAppVibrate = prefs.getBool('in_app_vibrate') ?? true;
     _showPreview = prefs.getBool('show_preview') ?? true;
 
-    _callRingtone = prefs.getString('call_ringtone') ?? 'default';
+    _callRingtone = prefs.getString('call_ringtone') ?? 'system';
+    _callRingtoneUri = prefs.getString('call_ringtone_uri');
 
     _phoneNumberVisible = prefs.getBool('phone_number_visible') ?? true;
     _lastSeenVisible = prefs.getBool('last_seen_visible') ?? true;
@@ -239,6 +242,7 @@ class SettingsProvider extends ChangeNotifier {
   String? _mockUserId;
 
   void setMockUserId(String? id) {
+    if (_mockUserId == id) return;
     _mockUserId = id;
     if (_auth.currentUser == null) _watchSettingsForUser(id);
   }
@@ -257,10 +261,6 @@ class SettingsProvider extends ChangeNotifier {
       if (!doc.exists) return;
       final data = doc.data()!;
       _twoStepVerification = data['two_step_verification'] ?? _twoStepVerification;
-      _appPasscode = data['app_passcode'] ?? _appPasscode;
-      _biometricLock = data['biometric_lock'] ?? _biometricLock;
-      _passcode = data['passcode'] ?? _passcode;
-      _autoLockTimeout = (data['auto_lock_timeout'] as num?)?.toInt() ?? _autoLockTimeout;
 
       _messageTones = data['message_tones'] ?? _messageTones;
       _groupNotifications = data['group_notifications'] ?? _groupNotifications;
@@ -298,7 +298,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> _cacheRemoteSettings(Map<String, dynamic> data) async {
     final prefs = await _prefs;
     const boolKeys = <String>[
-      'two_step_verification', 'app_passcode', 'biometric_lock',
+      'two_step_verification',
       'message_tones', 'group_notifications', 'channel_notifications',
       'voice_video_calls', 'in_app_sounds', 'in_app_vibrate', 'show_preview',
       'phone_number_visible', 'last_seen_visible', 'profile_photo_visible',
@@ -312,7 +312,7 @@ class SettingsProvider extends ChangeNotifier {
     }
     final timeout = data['auto_lock_timeout'];
     if (timeout is num) await prefs.setInt('auto_lock_timeout', timeout.toInt());
-    for (final key in const ['passcode', 'call_ringtone', 'language']) {
+    for (final key in const ['language']) {
       final value = data[key];
       if (value is String) await prefs.setString(key, value);
     }
@@ -336,10 +336,6 @@ class SettingsProvider extends ChangeNotifier {
       await _firestore.collection('user_settings').doc(userId).set({
         'user_id': userId,
         'two_step_verification': _twoStepVerification,
-        'app_passcode': _appPasscode,
-        'biometric_lock': _biometricLock,
-        'passcode': _passcode,
-        'auto_lock_timeout': _autoLockTimeout,
         'phone_number_visible': _phoneNumberVisible,
         'last_seen_visible': _lastSeenVisible,
         'profile_photo_visible': _profilePhotoVisible,
@@ -357,7 +353,6 @@ class SettingsProvider extends ChangeNotifier {
                 ? 'system'
                 : 'dark',
         'language': _language,
-        'call_ringtone': _callRingtone,
         'message_tones': _messageTones,
         'group_notifications': _groupNotifications,
         'channel_notifications': _channelNotifications,
@@ -390,9 +385,6 @@ class SettingsProvider extends ChangeNotifier {
     _findByUsername =
         d['find_by_username'] as bool? ?? _findByUsername;
     _biometricLock = d['biometric_lock'] as bool? ?? _biometricLock;
-    _appPasscode = d['app_passcode'] as bool? ?? _appPasscode;
-    _autoLockTimeout =
-        d['auto_lock_timeout'] as int? ?? _autoLockTimeout;
     notifyListeners();
   }
 
@@ -402,7 +394,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('two_step_verification', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setAppPasscode(bool value) async {
@@ -616,7 +608,18 @@ class SettingsProvider extends ChangeNotifier {
   // ─── Reset ───
   Future<void> resetSettings() async {
     final prefs = await _prefs;
-    await prefs.clear();
+    // Clear only app preference keys; preserve login/session and saved accounts.
+    for (final key in prefs.getKeys().where((k) => k.startsWith('setting_') || const [
+      'two_step_verification','app_passcode','biometric_lock','passcode','auto_lock_timeout',
+      'message_tones','group_notifications','channel_notifications','voice_video_calls',
+      'in_app_sounds','in_app_vibrate','show_preview','call_ringtone','call_ringtone_uri',
+      'phone_number_visible','last_seen_visible','profile_photo_visible','forwarded_messages',
+      'add_to_groups','voice_video_calls_visible','find_by_phone','find_by_username',
+      'theme_mode','language','auto_download_media','auto_download_documents','save_to_gallery',
+      'app_is_locked','last_background_time','last_foreground_time','has_ever_backgrounded',
+    ].contains(k)).toList()) {
+      await prefs.remove(key);
+    }
 
     try {
       final userId = _auth.currentUser?.uid ?? _mockUserId;
@@ -644,7 +647,8 @@ class SettingsProvider extends ChangeNotifier {
     _inAppSounds = true;
     _inAppVibrate = true;
     _showPreview = true;
-    _callRingtone = 'default';
+    _callRingtone = 'system';
+    _callRingtoneUri = null;
 
     _phoneNumberVisible = true;
     _lastSeenVisible = true;
