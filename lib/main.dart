@@ -27,6 +27,7 @@ import 'screens/auth/login_method_screen.dart';
 import 'screens/auth/email_entry_screen.dart';
 import 'screens/auth/passcode_setup_screen.dart';
 import 'screens/auth/signin_passcode_screen.dart';
+import 'screens/auth/existing_account_sign_in_screen.dart';
 import 'screens/auth/setup_profile_screen.dart';
 import 'screens/main_app_screen.dart';
 import 'screens/chat/chat_screen.dart';
@@ -822,6 +823,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               '/login_methods': (_) => const LoginMethodScreen(),
               '/email_entry': (_) => const EmailEntryScreen(),
               '/signin_passcode': (_) => const SigninPasscodeScreen(),
+              '/existing_account_signin': (_) => const ExistingAccountSignInScreen(),
               '/passcode_setup': (_) => const PasscodeSetupScreen(),
               '/setup_profile': (_) => const SetupProfileScreen(),
               '/main': (_) => const MainAppScreen(),
