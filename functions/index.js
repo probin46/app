@@ -25,8 +25,7 @@ function previewOf(message) {
 async function sendMessagePush(chatId, messageId, message) {
   if (!message || message.type === 'system' || message.system === true ||
       message.deleted_for_everyone === true || message.is_silent === true ||
-      message.sent_to_fcm === true || message.notification_api_requested === true ||
-      message.scheduled_at) return { sent: 0 };
+      message.sent_to_fcm === true || message.scheduled_at) return { sent: 0 };
 
   const chatRef = db.collection('chats').doc(chatId);
   const chatSnap = await chatRef.get();
@@ -35,6 +34,23 @@ async function sendMessagePush(chatId, messageId, message) {
   const senderId = String(message.sender_id || '');
   const participants = Array.isArray(chat.participants) ? [...new Set(chat.participants.filter(x => typeof x === 'string'))] : [];
   if (!senderId || !participants.includes(senderId)) return { sent: 0 };
+
+  const messageRef = chatRef.collection('messages').doc(messageId);
+  const claimed = await db.runTransaction(async tx => {
+    const current = await tx.get(messageRef);
+    if (!current.exists) return false;
+    const data = current.data() || {};
+    if (data.sent_to_fcm === true) return false;
+    const claimedAt = data.notification_claimed_at && data.notification_claimed_at.toMillis
+      ? data.notification_claimed_at.toMillis() : 0;
+    if (data.notification_status === 'sending' && Date.now() - claimedAt < 120000) return false;
+    tx.update(messageRef, {
+      notification_status: 'sending',
+      notification_claimed_at: admin.firestore.Timestamp.now(),
+    });
+    return true;
+  });
+  if (!claimed) return { sent: 0, skipped: true };
 
   const senderSnap = await db.collection('users').doc(senderId).get();
   const sender = senderSnap.data() || {};
