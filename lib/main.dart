@@ -425,12 +425,14 @@ class _AuthRouterState extends State<AuthRouter> {
       return hasProfile ? const MainAppScreen() : const SetupProfileScreen();
     }
 
-    // 3. Pending signup flow
-    final pendingPhone = prefs.getString('pending_phone');
-    final pendingEmail = prefs.getString('pending_email');
-    if (pendingPhone == null) return const LoginMethodScreen();
-    if (pendingEmail == null) return const EmailEntryScreen();
-    return const PhoneEntryScreen();
+    // 3. Always start signed-out visitors at the login-method screen.
+    // Older builds persisted pending_phone before signup completed; resuming
+    // that stale flag sent returning visitors straight to EmailEntryScreen.
+    // Signup progress is now resumed only from an explicit in-app action,
+    // never automatically on website launch.
+    await prefs.remove('pending_phone');
+    await prefs.remove('pending_email');
+    return const LoginMethodScreen();
   }
 
   bool _profileOk(Map<String, dynamic>? d) =>
