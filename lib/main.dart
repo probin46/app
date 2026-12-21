@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -148,7 +149,22 @@ void main() async {
     WidgetsFlutterBinding.ensureInitialized();
 
     try {
-      await Firebase.initializeApp();
+      if (kIsWeb) {
+        // Reuse the existing Luma Firebase project for the browser build.
+        // The Android app remains on its native google-services.json config.
+        await Firebase.initializeApp(
+          options: const FirebaseOptions(
+            apiKey: 'AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0',
+            appId: '1:162763403110:android:4a6cc9d38b387b663ea2a7',
+            messagingSenderId: '162763403110',
+            projectId: 'luma-chat-2b103',
+            storageBucket: 'luma-chat-2b103.firebasestorage.app',
+            authDomain: 'luma-chat-2b103.firebaseapp.com',
+          ),
+        );
+      } else {
+        await Firebase.initializeApp();
+      }
     } catch (e) {
       debugPrint('⚠️ Firebase init failed: $e');
     }
