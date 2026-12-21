@@ -146,12 +146,6 @@ class AuraAuthProvider extends ChangeNotifier {
       await prefs.setString('mock_avatar', _userPhotoUrl ?? '');
       await prefs.setString('mock_email', _email ?? '');
 
-      try {
-        final settingsProvider = SettingsProvider();
-        settingsProvider.setMockUserId(targetUid);
-      } catch (e) {
-        debugPrint('SettingsProvider sync error: $e');
-      }
 
       await OnlineStatusService.setOnline();
       notifyListeners();
@@ -334,12 +328,6 @@ class AuraAuthProvider extends ChangeNotifier {
     await prefs.remove('pending_mock_avatar');
     await prefs.remove('pending_mock_email');
 
-    try {
-      final settingsProvider = SettingsProvider();
-      settingsProvider.setMockUserId(_mockUserId!);
-    } catch (e) {
-      debugPrint('SettingsProvider sync error: $e');
-    }
 
     notifyListeners();
   }
@@ -471,12 +459,6 @@ class AuraAuthProvider extends ChangeNotifier {
       await prefs.remove('email_otp_code');
       await prefs.remove('email_otp_expiry');
 
-      try {
-        final settingsProvider = SettingsProvider();
-        settingsProvider.setMockUserId(pendingUserId);
-      } catch (e) {
-        debugPrint('SettingsProvider sync error: $e');
-      }
 
       await OnlineStatusService.setOnline();
       notifyListeners();
@@ -658,12 +640,6 @@ class AuraAuthProvider extends ChangeNotifier {
     await prefs.setString('pending_mock_phone', _phoneNumber ?? '');
     await prefs.setString('mock_user_id', _mockUserId!);
 
-    try {
-      final settingsProvider = SettingsProvider();
-      settingsProvider.setMockUserId(_mockUserId);
-    } catch (e) {
-      debugPrint('SettingsProvider sync error: $e');
-    }
 
     notifyListeners();
   }
