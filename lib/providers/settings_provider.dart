@@ -413,7 +413,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('biometric_lock', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setPasscode(String value) async {
