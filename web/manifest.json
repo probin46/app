@@ -1,0 +1,10 @@
+{
+  "name": "Luma Chat",
+  "short_name": "Luma",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0A0A0F",
+  "theme_color": "#0A0A0F",
+  "description": "Luma Chat",
+  "orientation": "any"
+}
