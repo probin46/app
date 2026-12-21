@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import '../../providers/settings_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1419,12 +1420,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   onTap: () async {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setString('app_language', lang['code']!);
+                    await context.read<SettingsProvider>().setLanguage(lang['code']!);
                     if (!mounted) return;
-                    setState(() {
-                      AppLocalizations.currentLanguage = lang['code']!;
-                    });
                     Navigator.pop(context);
                   },
                 );
