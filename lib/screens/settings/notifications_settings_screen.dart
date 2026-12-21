@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import '../../providers/settings_provider.dart';
 import '../../services/call_notification_service.dart';
 
@@ -24,16 +23,10 @@ class _NotificationsSettingsScreenState
       final uri = await const MethodChannel('com.lumachat.app/system_ringtone')
           .invokeMethod<String>('pickCallRingtone', {'uri': settings.callRingtoneUri});
       if (uri == null) return;
-      final settings = Provider.of<SettingsProvider>(context, listen: false);
       await settings.setCallRingtone('system');
       await settings.setCallRingtoneUri(uri);
       await CallNotificationService().refreshRingtone();
-      if (mounted) {
-        setState(() {
-          _selectedRingtone = 'system';
-          _selectedRingtoneUri = uri;
-        });
-      }
+      if (mounted) setState(() {});
     } on PlatformException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
