@@ -15,7 +15,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'themes/app_theme.dart';
 import 'providers/auth_provider.dart' show LumaAuthProvider;
 import 'providers/chat_provider.dart';
-import 'providers/theme_provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/bot_provider.dart';
 import 'providers/moderation_provider.dart';
@@ -784,15 +783,21 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
         ChangeNotifierProvider(create: (_) => LumaAuthProvider()),
         ChangeNotifierProvider(create: (_) => ChatProvider()),
-        ChangeNotifierProvider(create: (_) => SettingsProvider()),
+        ChangeNotifierProxyProvider<LumaAuthProvider, SettingsProvider>(
+          create: (_) => SettingsProvider(),
+          update: (_, auth, settings) {
+            settings ??= SettingsProvider();
+            settings.setMockUserId(auth.mockUserId);
+            return settings;
+          },
+        ),
         ChangeNotifierProvider(create: (_) => BotProvider()),
         ChangeNotifierProvider(create: (_) => ModerationProvider()),
       ],
-      child: Consumer2<ThemeProvider, LumaAuthProvider>(
-        builder: (context, themeProvider, authProvider, _) {
+      child: Consumer2<SettingsProvider, LumaAuthProvider>(
+        builder: (context, settingsProvider, authProvider, _) {
           return MaterialApp(
             title: 'Luma Chat',
             debugShowCheckedModeBanner: false,
@@ -800,7 +805,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             navigatorObservers: [_ChatRouteObserver()],
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
-            themeMode: themeProvider.themeMode,
+            themeMode: settingsProvider.themeMode,
             initialRoute: '/',
             builder: (context, child) {
               // The app silently handles offline states in the background (no banner).
