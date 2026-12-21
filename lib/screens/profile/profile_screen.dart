@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 // ─── CLOUDINARY CONFIG ───
 const String _cloudName = 'dn2mwp1lc';
@@ -67,9 +67,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-    if (pickedFile == null) return;
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Choose profile photo',
+    );
+    if (asset == null || !mounted) return;
+    final pickedFile = await asset.originFile;
+    if (pickedFile == null) {
+      _toast('Could not open selected photo', error: true);
+      return;
+    }
 
     setState(() => _isLoading = true);
 
