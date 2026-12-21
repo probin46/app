@@ -106,6 +106,9 @@ class CallNotificationService {
   }
 
   Future<void> showIncomingCallNotification(CallSignal signal) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    if (prefs.getBool('voice_video_calls') == false) return;
     await initialize();
 
     final androidDetails = AndroidNotificationDetails(
