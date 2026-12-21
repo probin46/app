@@ -62,6 +62,7 @@ class SettingsProvider extends ChangeNotifier {
 
   void startForegroundTimer() {
     _foregroundTimer?.cancel();
+    _prefs.then((prefs) => prefs.setBool('app_in_foreground', true));
     _foregroundTimer = Timer.periodic(const Duration(seconds: 30), (_) async {
       final prefs = await _prefs;
       await prefs.setInt(
@@ -72,6 +73,7 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   void stopForegroundTimer() {
+    _prefs.then((prefs) => prefs.setBool('app_in_foreground', false));
     _foregroundTimer?.cancel();
     _foregroundTimer = null;
   }
