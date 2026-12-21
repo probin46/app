@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../providers/settings_provider.dart';
 import '../../utils/verified_badge.dart';
 import '../../services/online_status_service.dart';
 import '../chat/chat_screen.dart';
@@ -45,12 +46,15 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   StreamSubscription? _chatsSub;
   Map<String, bool> _onlineStatus = {};
   Timer? _debounce;
+  SettingsProvider? _settingsProvider;
 
   @override
   void initState() {
     super.initState();
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
     _myUid = auth.user?.uid ?? auth.mockUserId ?? '';
+    _settingsProvider = Provider.of<SettingsProvider>(context, listen: false)
+      ..addListener(_onSettingsChanged);
     _loadRecentSearches();
     _subscribe();
   }
@@ -62,7 +66,12 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     _searchFocusNode.dispose();
     _usersSub?.cancel();
     _chatsSub?.cancel();
+    _settingsProvider?.removeListener(_onSettingsChanged);
     super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (mounted && _searchController.text.trim().isNotEmpty) _runLocalSearch();
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -217,9 +226,11 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   }
 
   int _scoreUser(String q, Map<String, dynamic> u) {
-    var s = _score(q, [u['username'], u['display_name'], u['name']]);
+    final settings = _settingsProvider;
+    final username = settings?.findByUsername == false ? null : u['username'];
+    var s = _score(q, [username, u['display_name'], u['name']]);
     final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
-    if (s == 0 && digits.length >= 4) {
+    if (settings?.findByPhone != false && s == 0 && digits.length >= 4) {
       final phone =
           (u['phone_number'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
       if (phone.isNotEmpty && phone.contains(digits)) s = 1;
