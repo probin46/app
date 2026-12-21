@@ -36,8 +36,18 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
     }
 
     final full = '$_countryCode$digits';
-    // Older accounts may have been saved with the leading 0 kept
-    final legacyFull = '${_countryCode}0$digits';
+    // Match the phone formats already present in older Luma Chat profiles.
+    // Existing releases have stored values both with and without '+' and
+    // sometimes retained the national leading zero.
+    final countryDigits = _countryCode.replaceAll(RegExp(r'\\D'), '');
+    final candidates = <String>{
+      full,
+      full.substring(1),
+      '${_countryCode}0$digits',
+      '${countryDigits}0$digits',
+      digits,
+      '0$digits',
+    }.toList();
 
     setState(() {
       _isLoading = true;
@@ -47,7 +57,7 @@ class _PhoneEntryScreenState extends State<PhoneEntryScreen> {
     try {
       final snapshot = await FirebaseFirestore.instance
           .collection('users')
-          .where('phone', whereIn: [full, legacyFull])
+          .where('phone', whereIn: candidates)
           .limit(1)
           .get()
           .timeout(const Duration(seconds: 8));
