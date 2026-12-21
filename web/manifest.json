@@ -1,10 +1,21 @@
 {
+  "id": "/",
   "name": "Luma Chat",
-  "short_name": "Luma",
-  "start_url": ".",
+  "short_name": "Luma Chat",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#0A0A0F",
   "theme_color": "#0A0A0F",
-  "description": "Luma Chat",
-  "orientation": "any"
+  "description": "Luma Chat — messages, groups, channels and calls.",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/assets/assets/images/logo.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }
