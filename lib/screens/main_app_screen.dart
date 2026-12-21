@@ -98,6 +98,15 @@ class _MainAppScreenState extends State<MainAppScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (kIsWeb) {
+        final joinCode = Uri.base.queryParameters['join']?.trim() ?? '';
+        if (RegExp(r'^\d{6}$').hasMatch(joinCode)) {
+          Navigator.of(context).push(MaterialPageRoute(builder: (_) => CallScreen.active(
+            channelName: joinCode, isVideoCall: false,
+            targetUserId: 'unknown', targetUserName: 'Call Room',
+          )));
+        }
+      }
       final auth = Provider.of<LumaAuthProvider>(context, listen: false);
       final chat = Provider.of<ChatProvider>(context, listen: false);
 
@@ -967,11 +976,24 @@ class _MainAppScreenState extends State<MainAppScreen> {
     );
   }
 
+  String _callLogTime(dynamic raw) {
+    DateTime? date;
+    if (raw is Timestamp) date = raw.toDate();
+    if (raw is DateTime) date = raw;
+    if (raw is num) {
+      final value = raw.toInt();
+      date = DateTime.fromMillisecondsSinceEpoch(value < 1000000000000 ? value * 1000 : value);
+    }
+    if (raw is String) date = DateTime.tryParse(raw);
+    if (date == null) return 'Time unavailable';
+    final now = DateTime.now();
+    final sameDay = date.year == now.year && date.month == now.month && date.day == now.day;
+    return sameDay ? DateFormat('h:mm a').format(date) : DateFormat('MMM d, h:mm a').format(date);
+  }
+
   Widget _buildCallsTab() {
     final uid = _myUid;
-    if (uid == null || uid.isEmpty) {
-      return const Center(child: Text('Sign in to view calls'));
-    }
+    if (uid.isEmpty) return const Center(child: Text('Sign in to view calls'));
     return SafeArea(
       child: Column(
         children: [
@@ -988,12 +1010,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              // Avoid a composite Firestore index requirement here: arrayContains
-              // plus orderBy(created_at) fails on projects without that index.
-              // Sort the small, bounded result set locally below instead.
               stream: FirebaseFirestore.instance.collection('call_logs')
-                .where('participants', arrayContains: uid)
-                .snapshots(),
+                .where('participants', arrayContains: uid).snapshots(),
               builder: (context, snap) {
                 if (snap.hasError) return const Center(child: Text('Could not load recent calls'));
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
@@ -1018,15 +1036,59 @@ class _MainAppScreenState extends State<MainAppScreen> {
                   final receiver = (data['receiver_id'] ?? '').toString();
                   final peer = caller == uid ? receiver : caller;
                   final missed = data['status'] == 'missed';
-                  final name = (data['other_user_name'] ?? data['peer_name'] ?? (caller == uid ? 'Outgoing call' : 'Incoming call')).toString();
-                  return ListTile(
-                    leading: CircleAvatar(child: Icon(missed ? Icons.call_missed : Icons.call, color: missed ? Colors.red : Colors.green)),
-                    title: Text(name),
-                    subtitle: Text(missed ? 'Missed call' : (data['call_type'] ?? 'Voice call').toString()),
-                    trailing: IconButton(icon: const Icon(Icons.call, color: Colors.green),
-                      onPressed: peer.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen.outgoing(
-                        targetUserId: peer, targetUserName: name, targetUserAvatar: data['other_user_avatar']?.toString(),
-                        isVideoCall: data['call_type'] == 'video')))),
+                  final outgoing = caller == uid;
+                  final callType = (data['call_type'] ?? 'voice').toString();
+                  final savedName = (data['other_user_name'] ?? data['peer_name'] ?? '').toString();
+                  final savedAvatar = (data['other_user_avatar'] ?? data['peer_avatar'] ?? '').toString();
+                  final duration = (data['duration_seconds'] as num?)?.toInt() ?? 0;
+                  return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                    future: peer.isEmpty ? null : FirebaseFirestore.instance.collection('users').doc(peer).get(),
+                    builder: (context, profileSnap) {
+                      final profile = profileSnap.data?.data() ?? const <String, dynamic>{};
+                      final name = savedName.isNotEmpty ? savedName :
+                        (profile['display_name'] ?? profile['username'] ?? profile['name'] ?? 'Unknown').toString();
+                      final avatar = savedAvatar.isNotEmpty ? savedAvatar :
+                        (profile['avatar_url'] ?? profile['avatar_base64'] ?? '').toString();
+                      final durationText = (duration ~/ 60).toString() + ':' + (duration % 60).toString().padLeft(2, '0');
+                      final subtitle = [
+                        missed ? 'Missed call' : (outgoing ? 'Outgoing' : 'Incoming'),
+                        callType == 'video' ? 'Video call' : 'Voice call',
+                        if (duration > 0) durationText,
+                      ].join(' · ');
+                      ImageProvider? image;
+                      if (avatar.startsWith('http')) image = NetworkImage(avatar);
+                      else if (avatar.isNotEmpty) {
+                        try {
+                          final raw = avatar.contains(',') ? avatar.split(',').last : avatar;
+                          image = MemoryImage(base64Decode(raw));
+                        } catch (_) {}
+                      }
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
+                        leading: CircleAvatar(
+                          radius: 25, backgroundColor: Theme.of(context).colorScheme.primary,
+                          backgroundImage: image,
+                          child: image == null ? Text(name.isNotEmpty ? name[0].toUpperCase() : '?',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)) : null,
+                        ),
+                        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(_callLogTime(data['created_at']),
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.white54)),
+                            Icon(missed ? Icons.call_missed : (outgoing ? Icons.call_made : Icons.call_received),
+                              size: 18, color: missed ? Colors.redAccent : Colors.green),
+                          ],
+                        ),
+                        onTap: peer.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                          CallScreen.outgoing(targetUserId: peer, targetUserName: name,
+                            targetUserAvatar: avatar, isVideoCall: callType == 'video'))),
+                      );
+                    },
                   );
                 });
               },
@@ -1036,7 +1098,6 @@ class _MainAppScreenState extends State<MainAppScreen> {
       ),
     );
   }
-
   // ═══════════════════════════════════════════════════════════════════════
   // BOTTOM NAV: floating capsule, the active tab sits in a glowing circle
   // ═══════════════════════════════════════════════════════════════════════
