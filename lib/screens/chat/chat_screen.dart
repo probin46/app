@@ -43,6 +43,7 @@ import 'rich_composer.dart';
 import 'sticker_kit.dart';
 import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
+import '../../services/notification_api_service.dart';
 import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
 
@@ -1225,7 +1226,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // ═══════════════════════════════════════════════════════════════════════
   void _writeMessage(String msgId, Map<String, dynamic> payload) {
     // Not awaited: the local snapshot already shows the message (works offline too).
-    _msgs.doc(msgId).set(payload).catchError((e) {
+    _msgs.doc(msgId).set(payload).then((_) {
+      if (payload['sent_to_fcm'] == false) {
+        unawaited(NotificationApiService.notifyMessage(chatId: _chatId ?? '', messageId: msgId));
+      }
+    }).catchError((e) {
       if (!mounted) return;
       setState(() {
         _failed.removeWhere((f) => f['id'] == msgId);
@@ -1285,30 +1290,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
-    if (!system) {
-    try {
-      // Fetch the token from Firebase (this is fast and doesn't block the UI)
-      final doc = await FirebaseFirestore.instance.collection('app_config').doc('secrets').get();
-      final token = doc.data()?['github_token'];
-
-      if (token != null) {
-        http.post(
-          Uri.parse('https://api.github.com/repos/probin46/app/actions/workflows/notify.yml/dispatches'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Accept': 'application/vnd.github.v3+json',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({'ref': 'main'}), // Use 'master' if that's your branch
-        ).catchError((e) {
-          debugPrint('GitHub ping failed: $e');
-          return http.Response('', 500);
-        });
-      }
-    } catch (e) {
-      debugPrint('GitHub ping exception: $e');
-    }
-  }
     if (!_atBottom) Future.delayed(const Duration(milliseconds: 200), _scrollToBottom);
     return msgId;
   }
