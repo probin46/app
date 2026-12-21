@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/cloudinary_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 class SetupProfileScreen extends StatefulWidget {
   const SetupProfileScreen({super.key});
@@ -96,14 +97,24 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final pickedFile = await _picker.pickImage(
-        source: source,
-        maxWidth: 512,
-        maxHeight: 512,
-        imageQuality: 85,
-      );
-      if (pickedFile != null && mounted) {
-        setState(() => _profileImage = File(pickedFile.path));
+      File? selected;
+      if (source == ImageSource.gallery) {
+        final asset = await showLumaGalleryPicker(
+          context,
+          title: 'Choose profile photo',
+        );
+        if (asset != null) selected = await asset.originFile;
+      } else {
+        final pickedFile = await _picker.pickImage(
+          source: source,
+          maxWidth: 512,
+          maxHeight: 512,
+          imageQuality: 85,
+        );
+        if (pickedFile != null) selected = File(pickedFile.path);
+      }
+      if (selected != null && mounted) {
+        setState(() => _profileImage = selected);
       }
     } catch (e) {
       if (!mounted) return;
