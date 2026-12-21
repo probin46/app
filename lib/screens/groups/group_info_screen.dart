@@ -3,13 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/invitation_service.dart';
 import '../../utils/verified_badge.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 class GroupInfoScreen extends StatefulWidget {
   final String chatId;
@@ -162,9 +162,16 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   // EDIT
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _pickEditPhoto() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-    if (pickedFile == null) return;
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Choose group photo',
+    );
+    if (asset == null || !mounted) return;
+    final pickedFile = await asset.originFile;
+    if (pickedFile == null) {
+      _toast('Could not open selected photo');
+      return;
+    }
 
     setState(() => _isLoading = true);
 
