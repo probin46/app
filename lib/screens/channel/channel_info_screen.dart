@@ -381,9 +381,13 @@ class _ChannelInfoScreenState extends State<ChannelInfoScreen> {
       for (final user in users) {
         final userId = user['id'] as String;
         final userDoc = await firestore.collection('users').doc(userId).get();
+        final privacyDoc = await firestore.collection('user_settings').doc(userId).get();
         final privacy =
             userDoc.data()?['privacy_settings'] as Map<String, dynamic>?;
-        final allowAddToGroup = privacy?['allow_add_to_group'] ?? true;
+        final allowAddToGroup = privacyDoc.data()?['add_to_groups'] ??
+            privacy?['allow_add_to_groups'] ??
+            privacy?['allow_add_to_group'] ??
+            true;
 
         if (!allowAddToGroup) {
           blockedUsers.add(user);
