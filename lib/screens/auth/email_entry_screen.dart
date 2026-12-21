@@ -43,11 +43,17 @@ class _EmailEntryScreenState extends State<EmailEntryScreen> {
           .timeout(const Duration(seconds: 8));
 
       if (snapshot.docs.isNotEmpty) {
+        // The phone lookup can miss legacy accounts whose stored phone format
+        // differs from the current country-code format. If the email entered
+        // here belongs to an existing account, recover that account instead
+        // of trapping the user on the registration email screen.
+        final existing = snapshot.docs.first;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('signin_email', email);
+        await prefs.setString('signin_uid', existing.id);
         if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _error = 'That email is already registered. Try another.';
-        });
+        setState(() => _isLoading = false);
+        Navigator.pushReplacementNamed(context, '/existing_account_signin');
         return;
       }
 
