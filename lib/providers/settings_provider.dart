@@ -288,17 +288,44 @@ class SettingsProvider extends ChangeNotifier {
       _autoDownloadMedia = data['auto_download_media'] ?? _autoDownloadMedia;
       _autoDownloadDocuments = data['auto_download_documents'] ?? _autoDownloadDocuments;
       _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
+      _cacheRemoteSettings(data);
       notifyListeners();
     }, onError: (Object error) {
       debugPrint('Settings realtime sync error: $error');
     });
   }
 
+  Future<void> _cacheRemoteSettings(Map<String, dynamic> data) async {
+    final prefs = await _prefs;
+    const boolKeys = <String>[
+      'two_step_verification', 'app_passcode', 'biometric_lock',
+      'message_tones', 'group_notifications', 'channel_notifications',
+      'voice_video_calls', 'in_app_sounds', 'in_app_vibrate', 'show_preview',
+      'phone_number_visible', 'last_seen_visible', 'profile_photo_visible',
+      'forwarded_messages', 'add_to_groups', 'voice_video_calls_visible',
+      'find_by_phone', 'find_by_username', 'auto_download_media',
+      'auto_download_documents', 'save_to_gallery',
+    ];
+    for (final key in boolKeys) {
+      final value = data[key];
+      if (value is bool) await prefs.setBool(key, value);
+    }
+    final timeout = data['auto_lock_timeout'];
+    if (timeout is num) await prefs.setInt('auto_lock_timeout', timeout.toInt());
+    for (final key in const ['passcode', 'call_ringtone', 'language']) {
+      final value = data[key];
+      if (value is String) await prefs.setString(key, value);
+    }
+    final theme = data['theme_mode'];
+    if (theme is String) await prefs.setString('theme_mode', theme);
+  }
+
   Future<void> _syncFromFirebase() async {
+    final prefs = await _prefs;
     _authSubscription ??= _auth.authStateChanges().listen((user) {
-      _watchSettingsForUser(user?.uid ?? _mockUserId);
+      _watchSettingsForUser(user?.uid ?? _mockUserId ?? prefs.getString('mock_user_id'));
     });
-    _watchSettingsForUser(_auth.currentUser?.uid ?? _mockUserId);
+    _watchSettingsForUser(_auth.currentUser?.uid ?? _mockUserId ?? prefs.getString('mock_user_id'));
   }
 
   Future<void> _saveToFirebase() async {
