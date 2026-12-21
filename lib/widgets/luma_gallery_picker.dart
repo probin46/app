@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -188,6 +189,17 @@ class _LumaGalleryGridState extends State<_LumaGalleryGrid> {
     super.dispose();
   }
 
+  Future<void> _previewAsset(AssetEntity asset) async {
+    final useAsset = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _LumaGalleryPreview(asset: asset),
+      ),
+    );
+    if (useAsset == true && mounted) {
+      Navigator.of(context).pop(asset);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_ready) return const Center(child: CircularProgressIndicator());
@@ -243,7 +255,7 @@ class _LumaGalleryGridState extends State<_LumaGalleryGrid> {
         return _LumaGalleryTile(
           key: ValueKey(asset.id),
           asset: asset,
-          onTap: () => Navigator.of(context).pop(asset),
+          onTap: () => _previewAsset(asset),
         );
       },
     );
@@ -289,6 +301,69 @@ class _LumaGalleryTileState extends State<_LumaGalleryTile> {
               child: Icon(Icons.play_circle_fill, color: Colors.white, size: 24),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _LumaGalleryPreview extends StatelessWidget {
+  final AssetEntity asset;
+
+  const _LumaGalleryPreview({required this.asset});
+
+  @override
+  Widget build(BuildContext context) {
+    final isVideo = asset.type == AssetType.video;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(isVideo ? 'Preview video' : 'Preview photo'),
+      ),
+      body: Center(
+        child: FutureBuilder<File?>(
+          future: asset.originFile,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const CircularProgressIndicator();
+            }
+            final file = snapshot.data;
+            if (file == null) {
+              return const Icon(Icons.broken_image_outlined,
+                  color: Colors.white70, size: 56);
+            }
+            return InteractiveViewer(
+              child: Image.file(file, fit: BoxFit.contain),
+            );
+          },
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white54),
+                  ),
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Cancel'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(isVideo ? 'Use video' : 'Use photo'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
