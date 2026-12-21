@@ -988,9 +988,12 @@ class _MainAppScreenState extends State<MainAppScreen> {
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              // Avoid a composite Firestore index requirement here: arrayContains
+              // plus orderBy(created_at) fails on projects without that index.
+              // Sort the small, bounded result set locally below instead.
               stream: FirebaseFirestore.instance.collection('call_logs')
                 .where('participants', arrayContains: uid)
-                .orderBy('created_at', descending: true).limit(60).snapshots(),
+                .limit(60).snapshots(),
               builder: (context, snap) {
                 if (snap.hasError) return const Center(child: Text('Could not load recent calls'));
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
