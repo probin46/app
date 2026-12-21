@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:permission_handler/permission_handler.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart' show AuraAuthProvider;
@@ -270,7 +271,8 @@ class _CallScreenState extends State<CallScreen>
   // OPTIONS & LIST (Luma styled)
   // ═══════════════════════════════════════════════════════════════════════
   void _showCallOptions() {
-    final callCode = CallService.generateChannelName();
+    final callCode = (Random.secure().nextInt(900000) + 100000).toString();
+    final joinLink = 'https://luma-chat-web-telex5.vercel.app/?join=$callCode';
     showModalBottomSheet(
       context: context,
       backgroundColor: _kDockBg,
@@ -311,6 +313,21 @@ class _CallScreenState extends State<CallScreen>
                         fontWeight: FontWeight.bold,
                         letterSpacing: 2,
                       )),
+                  const SizedBox(height: 10),
+                  SelectableText(joinLink, textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  const SizedBox(height: 12),
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    OutlinedButton.icon(
+                      onPressed: () => Clipboard.setData(ClipboardData(text: joinLink)),
+                      icon: const Icon(Icons.link, size: 16), label: const Text('Copy link')),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      onPressed: () => Share.share(
+                        'Join my Luma Chat call. Code: $callCode\\n$joinLink',
+                        subject: 'Join my Luma Chat call'),
+                      icon: const Icon(Icons.share, size: 16), label: const Text('Share')),
+                  ]),
                 ],
               ),
             ),
@@ -499,7 +516,10 @@ class _CallScreenState extends State<CallScreen>
               ElevatedButton(
                 onPressed: () {
                   final code = codeController.text.trim();
-                  if (code.isEmpty) return;
+                  if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+                    LumaToast.warning(context, 'Enter the 6-digit call code');
+                    return;
+                  }
                   Navigator.pop(context);
                   Navigator.pushReplacement(
                     context,
