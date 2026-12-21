@@ -40,7 +40,17 @@ MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/secu
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/system_ringtone")
             .setMethodCallHandler { call, result ->
-                if (call.method == "pickCallRingtone") {
+                if (call.method == "openNotificationSettings") {
+                    try {
+                        val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                        }
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("NOTIFICATION_SETTINGS_FAILED", e.message, null)
+                    }
+                } else if (call.method == "pickCallRingtone") {
                     try {
                         val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
                             putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
