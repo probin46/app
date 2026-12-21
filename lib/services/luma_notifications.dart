@@ -227,9 +227,13 @@ class LumaNotifications {
 
     final isChannel = info['isChannel']?.toString() == 'true';
     final isGroup = info['isGroup']?.toString() == 'true';
+    final appForeground = prefs.getBool('app_in_foreground') ?? false;
+    final inAppSoundsEnabled = prefs.getBool('in_app_sounds') ?? true;
+    final inAppVibrateEnabled = prefs.getBool('in_app_vibrate') ?? true;
     final silent = info['silent']?.toString() == 'true' ||
-        prefs.getBool('message_tones') == false;
-    final vibrationEnabled = prefs.getBool('in_app_vibrate') ?? true;
+        prefs.getBool('message_tones') == false ||
+        (appForeground && !inAppSoundsEnabled);
+    final vibrationEnabled = !appForeground || inAppVibrateEnabled;
     final showPreview = prefs.getBool('show_preview') ?? true;
     final shared = isChannel || isGroup;
     final title = (shared ? info['chatTitle'] : info['senderName'])?.toString() ?? 'Luma Chat';
