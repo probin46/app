@@ -1455,10 +1455,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (d != null) drafts.add(d);
       }
     } else {
-      final x = await _picker.pickVideo(source: ImageSource.gallery);
-      if (x != null) {
-        final d = await _draftFromPath(x.path, true);
-        if (d != null) drafts.add(d);
+      final asset = await showLumaGalleryPicker(
+        context,
+        title: 'Choose video',
+        allowVideos: true,
+      );
+      if (asset != null) {
+        final file = await asset.originFile;
+        if (file != null) {
+          final d = await _draftFromPath(file.path, true);
+          if (d != null) drafts.add(d);
+        }
       }
     }
     await _previewAndSend(drafts);
