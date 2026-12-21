@@ -17,6 +17,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final type = data['type'] as String?;
 
   if (type == 'call') {
+    if (!await PushNotificationService()._notificationsAllowed(data)) return;
     final callService = CallNotificationService();
     await callService.initialize();
 
@@ -35,6 +36,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 
   if (data['kind'] == 'message') {
+    if (!await PushNotificationService()._notificationsAllowed(data)) return;
     await LumaNotifications.instance.showFromData(data);
   }
 }
@@ -144,12 +146,38 @@ class PushNotificationService {
     print('FCM token saved to devices subcollection for user: $userId');
   }
 
+  Future<bool> _notificationsAllowed(Map<String, dynamic> data) async {
+    String? uid = _auth.currentUser?.uid;
+    if (uid == null) {
+      final prefs = await SharedPreferences.getInstance();
+      uid = prefs.getString('mock_user_id');
+    }
+    if (uid == null || uid.isEmpty) return true;
+    try {
+      final snapshot = await _firestore.collection('user_settings').doc(uid).get();
+      final settings = snapshot.data() ?? const <String, dynamic>{};
+      final type = (data['type'] ?? '').toString().toLowerCase();
+      if (type == 'call' && settings['voice_video_calls'] == false) return false;
+      final kind = (data['chat_type'] ?? data['chatType'] ?? data['conversation_type'] ?? '').toString().toLowerCase();
+      final isChannel = data['is_channel'] == true || kind == 'channel';
+      final isGroup = data['is_group'] == true || kind == 'group';
+      if (isChannel && settings['channel_notifications'] == false) return false;
+      if (isGroup && settings['group_notifications'] == false) return false;
+      if (!isGroup && !isChannel && settings['message_tones'] == false) return false;
+      return true;
+    } catch (error) {
+      print('Could not read notification preferences: $error');
+      return true;
+    }
+  }
+
   void _handleForegroundMessage(RemoteMessage message) {
     final data = message.data;
     final notification = message.notification;
     final type = data['type'] as String?;
 
     if (type == 'call') {
+      if (!await _notificationsAllowed(data)) return;
       final signal = CallSignal(
         type: CallSignalType.incoming,
         callId: data['call_id'],
@@ -165,6 +193,7 @@ class PushNotificationService {
 
     // Chat / group / channel message → grouped notification (hidden for the open chat)
     if (data['kind'] == 'message') {
+      if (!await _notificationsAllowed(data)) return;
       final chatId = (data['chatId'] ?? '').toString();
       if (LumaNotifications.instance.activeChatId != chatId) _incrementUnreadCount(chatId);
       LumaNotifications.instance.showFromData(Map<String, dynamic>.from(data));
