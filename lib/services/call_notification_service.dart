@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'call_signaling_service.dart';
 
 /// Incoming call notifications.
@@ -21,7 +22,7 @@ class CallNotificationService {
 
   /// New channel id. Android never lets an app change the sound of an existing channel,
   /// so the old 'aura_call_channel' (one short beep) is replaced by this one (ringtone).
-  static const String callChannelId = 'luma_calls_v2';
+  static const String callChannelId = 'luma_calls_v3';
   static const int _notificationId = 9999;
   static const int _freshSeconds = 60;
 
@@ -55,16 +56,20 @@ class CallNotificationService {
       debugPrint('Call notifications plugin init: $e');
     }
 
+    final prefs = await SharedPreferences.getInstance();
+    final selectedRingtone = prefs.getString('call_ringtone_uri');
     await _notifications
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(const AndroidNotificationChannel(
+        ?.createNotificationChannel(AndroidNotificationChannel(
           callChannelId,
           'Luma Calls',
           description: 'Incoming voice and video calls',
           importance: Importance.max,
           playSound: true,
           enableVibration: true,
-          sound: UriAndroidNotificationSound('content://settings/system/ringtone'),
+          sound: selectedRingtone == null
+              ? const UriAndroidNotificationSound('content://settings/system/ringtone')
+              : UriAndroidNotificationSound(selectedRingtone),
           audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
         ));
 
