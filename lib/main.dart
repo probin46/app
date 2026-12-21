@@ -169,74 +169,73 @@ void main() async {
       debugPrint('⚠️ Firebase init failed: $e');
     }
 
-    // 🟢 OFFLINE: keep every chat/message you have opened on the phone,
-    // so the app opens and reads without internet (like WhatsApp/Telegram).
-    try {
-      FirebaseFirestore.instance.settings = const Settings(
-        persistenceEnabled: true,
-        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
-      );
-    } catch (e) {
-      debugPrint('⚠️ Firestore offline cache setup failed (non-fatal): $e');
-    }
-
-    try {
-      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-    } catch (e) {
-      debugPrint('⚠️ FCM background handler failed: $e');
-    }
-
-    try {
-      await NotificationService.init();
-      await NotificationService.requestPermission();
-    } catch (e) {
-      debugPrint('⚠️ NotificationService failed (non-fatal): $e');
-    }
-
-    try {
-      await CallNotificationService().initialize();
-    } catch (e) {
-      debugPrint('⚠️ CallNotificationService failed (non-fatal): $e');
-    }
-
-    try {
-      final pushService = PushNotificationService();
-      await pushService.initialize();
-    } catch (e) {
-      debugPrint('⚠️ PushNotificationService failed (non-fatal): $e');
-    }
-
-    try {
-      ConnectivityService().initialize();
-    } catch (e) {
-      debugPrint('⚠️ ConnectivityService failed (non-fatal): $e');
-    }
-
-    try {
-      CallServer.startKeepAlive(); // keeps the call server awake so calls connect fast
-    } catch (e) {
-      debugPrint('⚠️ CallServer keep-alive failed (non-fatal): $e');
-    }
-
-    try {
-      CallService.initialize(CallServer.appId); // set the App ID in call_server.dart
-    } catch (e) {
-      debugPrint('⚠️ CallService failed (non-fatal): $e');
-    }
-
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.portraitDown,
-    ]);
-
+    // Render the Flutter UI immediately after Firebase is ready. Optional
+    // mobile services are initialised after the first frame so a slow plugin
+    // cannot leave the browser showing an empty page.
     runApp(const LumaChatApp());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_initializeBackgroundServices());
+    });
     return;
+
   } catch (e, stack) {
     startupError = e.toString();
     startupStack = stack.toString();
   }
 
   runApp(ErrorApp(error: startupError ?? 'Unknown error', stack: startupStack));
+}
+
+Future<void> _initializeBackgroundServices() async {
+  // Browser builds do not support the mobile push/call notification plugins.
+  if (kIsWeb) return;
+
+  try {
+    FirebaseFirestore.instance.settings = const Settings(
+      persistenceEnabled: true,
+      cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+    );
+  } catch (e) {
+    debugPrint('Firestore cache setup failed: $e');
+  }
+
+  try {
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  } catch (e) {
+    debugPrint('FCM background handler failed: $e');
+  }
+
+  try {
+    await NotificationService.init();
+    await NotificationService.requestPermission();
+  } catch (e) {
+    debugPrint('NotificationService failed: $e');
+  }
+
+  try {
+    await CallNotificationService().initialize();
+  } catch (e) {
+    debugPrint('CallNotificationService failed: $e');
+  }
+
+  try {
+    await PushNotificationService().initialize();
+  } catch (e) {
+    debugPrint('PushNotificationService failed: $e');
+  }
+
+  try {
+    ConnectivityService().initialize();
+  } catch (e) {
+    debugPrint('ConnectivityService failed: $e');
+  }
+
+  try {
+    CallServer.startKeepAlive();
+    CallService.initialize(CallServer.appId);
+  } catch (e) {
+    debugPrint('Call services failed: $e');
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
