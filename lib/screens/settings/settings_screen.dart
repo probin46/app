@@ -1359,8 +1359,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _showBackupError(String message) => _toast(message);
 
-  void _showSettingsSearch() {
-    showSearch(context: context, delegate: _SettingsSearchDelegate());
+  Future<void> _showSettingsSearch() async {
+    final route = await showSearch<String>(
+      context: context,
+      delegate: _SettingsSearchDelegate(),
+    );
+    if (!mounted || route == null || route.isEmpty) return;
+    Navigator.of(context).pushNamed(route);
   }
 
   void _showLanguagePicker() {
@@ -2438,7 +2443,6 @@ class _SettingsSearchDelegate extends SearchDelegate<String> {
         trailing: const Icon(Icons.chevron_right),
         onTap: () {
           close(context, item['route']!);
-          Navigator.of(context).pushNamed(item['route']!);
         },
       )).toList(),
     );
