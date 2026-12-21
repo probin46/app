@@ -23,6 +23,7 @@ import 'providers/moderation_provider.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding/terms_screen.dart';
 import 'screens/auth/phone_entry_screen.dart';
+import 'screens/auth/login_method_screen.dart';
 import 'screens/auth/email_entry_screen.dart';
 import 'screens/auth/passcode_setup_screen.dart';
 import 'screens/auth/signin_passcode_screen.dart';
@@ -374,7 +375,7 @@ class _AuthRouterState extends State<AuthRouter> {
       target = await _pickTarget();
     } catch (e) {
       debugPrint('AuthRouter error: $e');
-      target = const PhoneEntryScreen();
+      target = const LoginMethodScreen();
     }
     if (!mounted) return;
     setState(() => _targetScreen = target);
@@ -426,7 +427,7 @@ class _AuthRouterState extends State<AuthRouter> {
     // 3. Pending signup flow
     final pendingPhone = prefs.getString('pending_phone');
     final pendingEmail = prefs.getString('pending_email');
-    if (pendingPhone == null) return const PhoneEntryScreen();
+    if (pendingPhone == null) return const LoginMethodScreen();
     if (pendingEmail == null) return const EmailEntryScreen();
     return const PhoneEntryScreen();
   }
@@ -818,6 +819,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               '/': (_) => const AuthRouter(),
               '/terms': (_) => const TermsScreen(),
               '/phone_entry': (_) => const PhoneEntryScreen(),
+              '/login_methods': (_) => const LoginMethodScreen(),
               '/email_entry': (_) => const EmailEntryScreen(),
               '/signin_passcode': (_) => const SigninPasscodeScreen(),
               '/passcode_setup': (_) => const PasscodeSetupScreen(),
