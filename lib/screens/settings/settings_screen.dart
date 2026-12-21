@@ -1574,6 +1574,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final settingsProvider = context.watch<SettingsProvider>();
     final authProvider = Provider.of<LumaAuthProvider>(context);
     final username = authProvider.userName ?? 'Unknown';
     final displayName = authProvider.displayName ?? username;
@@ -1582,7 +1583,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final userVerified = isVerified(email);
 
     final currentLang = AppLocalizations.supportedLanguages.firstWhere(
-      (l) => l['code'] == AppLocalizations.currentLanguage,
+      (l) => l['code'] == settingsProvider.language,
       orElse: () => {'code': 'en', 'name': 'English'},
     );
 
