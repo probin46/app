@@ -202,8 +202,6 @@ class LumaNotifications {
     final badge = int.tryParse(data['badge']?.toString() ?? '');
     if (badge != null) setBadge(badge);
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
     final hist = _readHist(prefs, chatId);
     hist.add({
       't': (data['body'] ?? 'New message').toString(),
