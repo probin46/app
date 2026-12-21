@@ -47,6 +47,7 @@ import '../../services/luma_notifications.dart';
 import '../../services/notification_api_service.dart';
 import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -4620,10 +4621,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pickWallpaperFromGallery() async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Choose chat wallpaper',
+    );
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file == null) {
+      _showSnack('Could not open selected photo', icon: Icons.error_outline);
+      return;
+    }
     _showSnack('Uploading wallpaper…', loading: true);
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/wallpapers');
+    final url = await CloudinaryService.uploadImage(file, 'luma/wallpapers');
     if (url == null) {
       _showSnack('Upload failed', icon: Icons.error_outline, iconColor: Colors.redAccent);
       return;
