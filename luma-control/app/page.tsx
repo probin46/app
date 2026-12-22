@@ -83,6 +83,21 @@ export default function Home() {
     }
   }), []);
 
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    (async () => {
+      try {
+        const callable = httpsCallable<Record<string, never>, Metrics>(functions, "adminDashboard");
+        const response = await callable({});
+        if (active) setMetrics(response.data);
+      } catch (e) {
+        if (active) setError(errorText(e));
+      }
+    })();
+    return () => { active = false; };
+  }, [user]);
+
   async function callAdmin<T = Record<string, unknown>>(data: Record<string, unknown>): Promise<T> {
     const callable = httpsCallable<Record<string, unknown>, T>(functions, "adminAction");
     const response = await callable(data);
@@ -233,7 +248,7 @@ export default function Home() {
           {tab === "Users" && <>
             <div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="UID or exact email" /><button className="refresh" disabled={busy || !query.trim()} onClick={() => runAction({ action: "user_lookup", query })}>Find user</button><button className="refresh" disabled={busy} onClick={() => loadList("users_list")}>Load users</button></div>
             <div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (required for moderation)" /></div>
-            <div className="action-row"><button className="refresh danger" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_ban", uid, reason })}>Ban user</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_unban", uid, reason })}>Unban user</button><button className="refresh" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason, messaging: true, calling: true, groups: true })}>Restrict messaging / calls / groups</button></div>
+            <div className="action-row"><button className="refresh danger" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_ban", uid, reason })}>Ban user</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_unban", uid, reason })}>Unban user</button><button className="refresh" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason, messaging: true, calling: true, groups: true })}>Restrict messaging / calls / groups</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason: "Restrictions cleared by Owner", messaging: false, calling: false, groups: false })}>Clear restrictions</button></div>
           </>}
 
           {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_grant", uid, days: Number(duration) })}>Grant Premium</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_revoke_admin_grant", uid })}>Revoke admin grant</button></div></>}
