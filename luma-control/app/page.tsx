@@ -29,13 +29,13 @@ export default function Home() {
   async function signIn(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      if (password.length < 12) throw new Error("Use at least 12 characters for your Owner password.");
+      if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
       let credential;
       try {
         credential = await signInWithEmailAndPassword(auth, OWNER_EMAIL, password);
       } catch (signInError) {
         const code = (signInError as {code?: string}).code || "";
-        if (code !== "auth/user-not-found" && code !== "auth/invalid-credential") throw signInError;
+        if (code !== "auth/user-not-found") throw signInError;
         credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
         await sendEmailVerification(credential.user);
         await firebaseSignOut(auth);
@@ -76,7 +76,7 @@ export default function Home() {
           {error && <div className="error" role="alert">{error}</div>}
           <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
         </form>
-        <div className="security-note"><span className="status-dot"/> 12+ character password · Email verification required.</div>
+        <div className="security-note"><span className="status-dot"/> 8+ character password · Email verification required.</div>
       </section>
     </main>
   );
