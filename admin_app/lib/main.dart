@@ -48,7 +48,7 @@ class SignInPage extends StatefulWidget {
   @override State<SignInPage> createState() => _SignInPageState();
 }
 class _SignInPageState extends State<SignInPage> {
-  final email = TextEditingController();
+  final email = TextEditingController(text: 'telexince@lumachat.com');
   final password = TextEditingController();
   bool busy = false, obscure = true;
   String? error;
