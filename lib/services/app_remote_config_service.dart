@@ -39,10 +39,7 @@ class AppRemoteConfigService extends ChangeNotifier {
     _watchedUid = uid;
     _userSub?.cancel();
     _userControls = <String, dynamic>{};
-    if (uid == null || uid.isEmpty) {
-      notifyListeners();
-      return;
-    }
+    if (uid == null || uid.isEmpty) return;
     _userSub = _firestore.collection('users').doc(uid).snapshots().listen(
       (snapshot) {
         _userControls = snapshot.data() ?? <String, dynamic>{};
