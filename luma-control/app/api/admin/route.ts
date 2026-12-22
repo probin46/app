@@ -163,7 +163,7 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
   }
   if (action === "admin_accounts_list") {
     if(role!=="owner") fail("Owner only.",403);
-    const snap=await db.collection("admin_accounts").orderBy("provisioned_at","desc").limit(100).get().catch(()=>db.collection("admin_accounts").limit(100).get());
+    const snap=await db.collection("admin_accounts").limit(100).get();
     return { admins:snap.docs.map(doc=>({uid:doc.id,...doc.data()})) };
   }
   if (action === "admin_management_open") { if(role!=="owner") fail("Owner only.",403); return {success:true}; }
