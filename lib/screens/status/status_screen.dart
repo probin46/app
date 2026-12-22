@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/status_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../utils/luma_toast.dart';
 import 'status_editor.dart';
 import 'status_shared.dart';
@@ -249,6 +250,12 @@ class _StatusScreenState extends State<StatusScreen> {
       ((s['viewed_by'] as List?)?.contains(uid) ?? false));
 
   Future<void> _publish(Draft d) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if ((d.file != null || d.music != null) &&
+        !remote.featureAllowed('media_uploads_enabled')) {
+      StatusToast.warning(context, 'Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     final uid = _resolveUid(context);
     if (uid == null) return;
     setState(() => _busy = true);
