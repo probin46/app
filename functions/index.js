@@ -188,7 +188,7 @@ exports.sendCustomNotification = onCall(async request => {
 // No service-account credentials or admin secrets are shipped in the APK.
 // ─────────────────────────────────────────────────────────────────────────────
 const { onCall: onAdminCall, HttpsError: AdminHttpsError } = require('firebase-functions/v2/https');
-const OWNER_EMAIL = 'telexince@lumachat.com';
+const OWNER_EMAIL = 'support.lumachat@gmail.com';
 
 const crypto = require('crypto');
 const { defineSecret } = require('firebase-functions/params');
