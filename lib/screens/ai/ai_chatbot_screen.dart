@@ -70,7 +70,7 @@ class _AIChatbotScreenState extends State<AIChatbotScreen> {
           Icon(Icons.auto_awesome, size: 58, color: theme.colorScheme.primary.withOpacity(.45)), const SizedBox(height: 16),
           Text('Ask Luma AI anything', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)), const SizedBox(height: 8),
           Text('Get help writing, brainstorming, learning, translating and more.', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        ])) : ListView.builder(controller: _scrollController, padding: const EdgeInsets.all(16), itemCount: _messages.length, itemBuilder: (context, index) {
+        ]))) : ListView.builder(controller: _scrollController, padding: const EdgeInsets.all(16), itemCount: _messages.length, itemBuilder: (context, index) {
           final message = _messages[index];
           final isUser = message['role'] == 'user';
           final isError = message['isError'] == true;
