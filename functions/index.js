@@ -349,6 +349,24 @@ exports.adminAction = onAdminCall(async request => {
   const actor = await requireAdmin(request);
   const data = request.data || {};
   const action = String(data.action || '');
+  if (action === 'users_list') {
+    if (!['owner', 'admin', 'support', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
+    const limit = Math.min(100, Math.max(1, Number(data.limit) || 50));
+    const snap = await db.collection('users').orderBy('created_at', 'desc').limit(limit).get().catch(async () => db.collection('users').limit(limit).get());
+    await writeAdminAudit(actor, 'users_list', '', { count: snap.size });
+    return { users: snap.docs.map(doc => ({ uid: doc.id, ...doc.data() })) };
+  }
+  if (action === 'reports_list') {
+    if (!['owner', 'admin', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Moderation permission required.');
+    const snap = await db.collection('reports').where('status', '==', 'open').limit(100).get();
+    await writeAdminAudit(actor, 'reports_list', '', { count: snap.size });
+    return { reports: snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) };
+  }
+  if (action === 'audit_list') {
+    if (actor.role !== 'owner') throw new AdminHttpsError('permission-denied', 'Owner only.');
+    const snap = await db.collection('admin_audit_log').orderBy('created_at', 'desc').limit(100).get();
+    return { entries: snap.docs.map(doc => ({ id: doc.id, ...doc.data(), created_at: doc.data().created_at && doc.data().created_at.toDate ? doc.data().created_at.toDate().toISOString() : null })) };
+  }
   if (action === 'user_lookup') {
     if (!['owner', 'admin', 'support', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
     const query = String(data.query || '').trim().slice(0, 128);
