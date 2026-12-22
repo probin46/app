@@ -17,6 +17,15 @@ class PremiumBillingService {
   static Stream<List<PurchaseDetails>> get purchaseStream => _store.purchaseStream;
 
   static Future<List<ProductDetails>> loadProducts() async {
+    final readiness = await http.get(Uri.parse(_verifyEndpoint))
+        .timeout(const Duration(seconds: 10));
+    final readinessBody = jsonDecode(readiness.body);
+    if (readiness.statusCode != 200 || readinessBody is! Map ||
+        readinessBody['ready'] != true) {
+      throw const PremiumBillingException(
+        'Premium purchases are temporarily unavailable until Google Play verification is configured.',
+      );
+    }
     if (!await _store.isAvailable()) {
       throw const PremiumBillingException('Google Play Billing is not available on this device.');
     }
