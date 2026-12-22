@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:cloudinary_public/cloudinary_public.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // NEW: Result class for uploads that need public_id
@@ -23,6 +24,22 @@ class CloudinaryService {
     cache: false,
   );
 
+  /// The Owner can pause every app media upload centrally. A missing flag
+  /// preserves the current enabled-by-default behaviour.
+  static Future<bool> _uploadsAllowed() async {
+    try {
+      final flag = await FirebaseFirestore.instance
+          .collection('app_remote_config')
+          .doc('media_uploads_enabled')
+          .get();
+      return !flag.exists || flag.data()?['enabled'] == true;
+    } catch (e) {
+      // Fail closed when the control cannot be verified.
+      print('Media upload control check failed: $e');
+      return false;
+    }
+  }
+
   // Backend delete endpoint
   static const String _deleteEndpoint = 'https://aurachat-backend-5utu.onrender.com/delete-cloudinary';
 
@@ -36,6 +53,7 @@ class CloudinaryService {
 
   static Future<CloudinaryUploadResult?> uploadImageWithId(File file, String folder) async {
     try {
+      if (!await _uploadsAllowed()) return null;
       final response = await _cloudinary.uploadFile(
         CloudinaryFile.fromFile(
           file.path,
@@ -57,6 +75,7 @@ class CloudinaryService {
 
   static Future<CloudinaryUploadResult?> uploadVideoWithId(File file, String folder) async {
     try {
+      if (!await _uploadsAllowed()) return null;
       final response = await _cloudinary.uploadFile(
         CloudinaryFile.fromFile(
           file.path,
@@ -83,6 +102,7 @@ class CloudinaryService {
 
   static Future<String?> uploadImage(File file, String folder) async {
     try {
+      if (!await _uploadsAllowed()) return null;
       final response = await _cloudinary.uploadFile(
         CloudinaryFile.fromFile(
           file.path,
@@ -101,6 +121,7 @@ class CloudinaryService {
 
   static Future<String?> uploadVideo(File file, String folder) async {
     try {
+      if (!await _uploadsAllowed()) return null;
       final response = await _cloudinary.uploadFile(
         CloudinaryFile.fromFile(
           file.path,
@@ -119,6 +140,7 @@ class CloudinaryService {
 
   static Future<String?> uploadAudio(File file, String folder) async {
     try {
+      if (!await _uploadsAllowed()) return null;
       final response = await _cloudinary.uploadFile(
         CloudinaryFile.fromFile(
           file.path,
@@ -137,6 +159,7 @@ class CloudinaryService {
 
   static Future<String?> uploadFile(File file, String folder) async {
     try {
+      if (!await _uploadsAllowed()) return null;
       final response = await _cloudinary.uploadFile(
         CloudinaryFile.fromFile(
           file.path,
