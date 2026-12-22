@@ -31,6 +31,9 @@ async function actorFor(request: NextRequest) {
   const { auth, db } = services();
   const decoded = await auth.verifyIdToken(token, true);
   const role = String(decoded.luma_admin_role || "");
+  if (role === "owner" && (String(decoded.email || "").toLowerCase() !== OWNER_EMAIL || decoded.email_verified !== true)) {
+    throw Object.assign(new Error("The verified Owner identity is required."), { status: 403 });
+  }
   if (!decoded.luma_admin || !["owner", "admin", "moderator", "support", "analyst"].includes(role)) {
     throw Object.assign(new Error("Administrator permission required."), { status: 403 });
   }
