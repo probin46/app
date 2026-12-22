@@ -4898,7 +4898,6 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                         width: 44,
                         height: 48,
                         child: IconButton(
-                          tooltip: 'Attach',
                           padding: EdgeInsets.zero,
                           icon: Icon(Icons.poll_outlined, color: iconColor),
                           tooltip: 'Create poll',
