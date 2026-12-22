@@ -23,3 +23,5 @@ form{display:grid;gap:10px}label{font-size:12px;color:#c5c8d6;margin-top:8px}.id
 .refresh.danger{border-color:#713746;color:#ffb7c0;background:#28151e}
 .working{color:#b9a8f7;font-size:12px;margin-top:16px}
 @media(max-width:650px){.action-row{align-items:stretch}.action-row button{flex:1}.action-row input,.action-row select{min-width:100%}.table-wrap{margin-left:-4px;width:calc(100% + 8px)}}
+
+.auth-card .reset-link{display:block;width:100%;margin-top:12px;padding:10px;border:0;background:transparent;color:#b9a8f7;font-size:12px;text-decoration:underline}.auth-card .reset-link:disabled{opacity:.55}
