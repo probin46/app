@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../services/premium_access.dart';
+import '../../services/premium_billing_service.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class LumaPremiumScreen extends StatefulWidget {
@@ -17,11 +21,22 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   bool _isLoading = true;
   int _selectedPlanIndex = 0; // 0 = Monthly, 1 = Yearly
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _premiumSubscription;
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
+  List<ProductDetails> _products = [];
+  String? _billingError;
+  bool _billingLoading = true;
 
   @override
   void initState() {
     super.initState();
     _checkPremiumStatus();
+    _purchaseSubscription = PremiumBillingService.purchaseStream.listen(
+      _handlePurchaseUpdates,
+      onError: (Object error) {
+        if (mounted) setState(() => _billingError = error.toString());
+      },
+    );
+    _loadBillingProducts();
   }
 
   void _checkPremiumStatus() {
@@ -38,7 +53,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .listen((doc) {
       if (!mounted) return;
       setState(() {
-        _isPremium = doc.data()?['is_premium'] == true;
+        _isPremium = hasVerifiedPremium(doc.data());
         _isLoading = false;
       });
     }, onError: (error) {
@@ -50,7 +65,81 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   @override
   void dispose() {
     _premiumSubscription?.cancel();
+    _purchaseSubscription?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadBillingProducts() async {
+    try {
+      final products = await PremiumBillingService.loadProducts();
+      if (!mounted) return;
+      setState(() {
+        _products = products;
+        _billingLoading = false;
+        _billingError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _billingLoading = false;
+        _billingError = error.toString();
+      });
+    }
+  }
+
+  Future<void> _handlePurchaseUpdates(List<PurchaseDetails> purchases) async {
+    for (final purchase in purchases) {
+      if (purchase.status == PurchaseStatus.purchased ||
+          purchase.status == PurchaseStatus.restored) {
+        try {
+          await PremiumBillingService.verify(purchase);
+          await PremiumBillingService.complete(purchase);
+          if (mounted) {
+            setState(() {
+              _isPremium = true;
+              _billingError = null;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Luma Premium verified and activated.')),
+            );
+          }
+        } catch (error) {
+          if (mounted) setState(() => _billingError = error.toString());
+        }
+      } else if (purchase.status == PurchaseStatus.error) {
+        await PremiumBillingService.complete(purchase);
+        if (mounted) setState(() => _billingError = purchase.error?.message ?? 'Purchase failed.');
+      } else if (purchase.status == PurchaseStatus.canceled) {
+        await PremiumBillingService.complete(purchase);
+      }
+    }
+  }
+
+  String _productPrice(String productId, String fallback) {
+    for (final product in _products) {
+      if (product.id == productId) return product.price;
+    }
+    return fallback;
+  }
+
+  Future<void> _restorePurchases() async {
+    try {
+      await PremiumBillingService.restore();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Checking your Google Play purchases…')),
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _billingError = error.toString());
+    }
+  }
+
+  Future<void> _manageSubscription() async {
+    final uri = Uri.parse(
+      'https://play.google.com/store/account/subscriptions?package=com.lumachat.app',
+    );
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   @override
@@ -150,7 +239,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Monthly',
-                            price: '\$2.00',
+                            price: _productPrice(PremiumBillingService.monthlyProductId, '\$2.00'),
                             subtitle: 'per month',
                             isSelected: _selectedPlanIndex == 0,
                             onTap: () => setState(() => _selectedPlanIndex = 0),
@@ -160,7 +249,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Yearly',
-                            price: '\$20.00',
+                            price: _productPrice(PremiumBillingService.yearlyProductId, '\$20.00'),
                             subtitle: 'Save 17%',
                             isSelected: _selectedPlanIndex == 1,
                             onTap: () => setState(() => _selectedPlanIndex = 1),
@@ -170,7 +259,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                     ),
                     const SizedBox(height: 24),
                     ElevatedButton(
-                      onPressed: () => _handleSubscribe(),
+                      onPressed: _products.isEmpty || _billingLoading ? null : () => _handleSubscribe(),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFD4A73A), // Gold Button
                         foregroundColor: Colors.white,
@@ -178,18 +267,29 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
                       child: Text(
-                        _selectedPlanIndex == 0 ? 'Subscribe for \$2.00/month' : 'Subscribe for \$20.00/year',
+                        _selectedPlanIndex == 0
+                            ? 'Subscribe for ${_productPrice(PremiumBillingService.monthlyProductId, '\$2.00')}/month'
+                            : 'Subscribe for ${_productPrice(PremiumBillingService.yearlyProductId, '\$20.00')}/year',
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: null,
-                      child: const Text('Restore purchases (not available yet)'),
+                      onPressed: _restorePurchases,
+                      child: const Text('Restore purchases'),
+                    ),
+                    if (_billingLoading) const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                    if (_billingError != null) Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(_billingError!, textAlign: TextAlign.center,
+                        style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
                     ),
                   ] else ...[
                     ElevatedButton(
-                      onPressed: null,
+                      onPressed: _manageSubscription,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.transparent,
                         foregroundColor: Colors.red,
@@ -197,7 +297,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: const Text('Subscription management unavailable'),
+                      child: const Text('Manage subscription in Google Play'),
                     ),
                   ],
                   const SizedBox(height: 48),
@@ -290,14 +390,27 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
     );
   }
 
-  void _handleSubscribe() {
-    // TODO: When you have your Google Play Developer Account, you will replace this
-    // with the actual in_app_purchase plugin logic.
-    
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Luma Premium purchases are not available yet because Google Play Billing has not been connected.'),
-      ),
-    );
+  Future<void> _handleSubscribe() async {
+    final productId = _selectedPlanIndex == 0
+        ? PremiumBillingService.monthlyProductId
+        : PremiumBillingService.yearlyProductId;
+    ProductDetails? selected;
+    for (final product in _products) {
+      if (product.id == productId) {
+        selected = product;
+        break;
+      }
+    }
+    if (selected == null) {
+      setState(() => _billingError =
+          'The selected plan is not configured in Google Play Console.');
+      return;
+    }
+    try {
+      setState(() => _billingError = null);
+      await PremiumBillingService.buy(selected);
+    } catch (error) {
+      if (mounted) setState(() => _billingError = error.toString());
+    }
   }
 }
