@@ -85,7 +85,136 @@ class LumaAdminApp extends StatelessWidget {
 class Gate extends StatelessWidget {
   const Gate({super.key});
   @override
-  Widget build(BuildContext context) => const AdminHome();
+  Widget build(BuildContext context) => StreamBuilder<User?>(
+    stream: FirebaseAuth.instance.authStateChanges(),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      final user = snapshot.data;
+      if (user == null) return const OwnerAccessScreen();
+      return OwnerClaimGate(user: user);
+    },
+  );
+}
+
+class OwnerClaimGate extends StatefulWidget {
+  const OwnerClaimGate({super.key, required this.user});
+  final User user;
+  @override State<OwnerClaimGate> createState() => _OwnerClaimGateState();
+}
+class _OwnerClaimGateState extends State<OwnerClaimGate> {
+  bool checking = true;
+  bool allowed = false;
+  @override void initState() { super.initState(); verify(); }
+  Future<void> verify() async {
+    try {
+      final result = await widget.user.getIdTokenResult(true);
+      final claims = result.claims ?? {};
+      final role = claims['luma_admin_role']?.toString();
+      final email = (widget.user.email ?? '').toLowerCase();
+      allowed = email == 'telexince@lumachat.com' && role == 'owner';
+    } catch (_) { allowed = false; }
+    if (!allowed) await FirebaseAuth.instance.signOut();
+    if (mounted) setState(() => checking = false);
+  }
+  @override Widget build(BuildContext context) {
+    if (checking) return const Scaffold(body: Center(child:CircularProgressIndicator()));
+    return allowed ? const AdminHome() : const OwnerAccessScreen();
+  }
+}
+
+class OwnerAccessScreen extends StatefulWidget {
+  const OwnerAccessScreen({super.key});
+  @override State<OwnerAccessScreen> createState() => _OwnerAccessScreenState();
+}
+class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
+  final password = TextEditingController();
+  final setupCode = TextEditingController();
+  bool firstSetup = false;
+  bool busy = false;
+  bool obscure = true;
+  String? error;
+  static const ownerEmail = 'telexince@lumachat.com';
+
+  Future<void> submit() async {
+    if (busy) return;
+    if (password.text.length < 12) {
+      setState(() => error = 'Password must contain at least 12 characters.');
+      return;
+    }
+    if (firstSetup && setupCode.text.trim().isEmpty) {
+      setState(() => error = 'Enter the one-time Owner setup code.');
+      return;
+    }
+    setState(() { busy = true; error = null; });
+    try {
+      final callable = FirebaseFunctions.instance.httpsCallable(
+        firstSetup ? 'adminOwnerSetup' : 'adminOwnerLogin');
+      final response = await callable.call({
+        'email': ownerEmail,
+        'password': password.text,
+        if (firstSetup) 'setupCode': setupCode.text.trim(),
+      });
+      final data = Map<String, dynamic>.from(response.data as Map);
+      final token = data['customToken']?.toString();
+      if (token == null || token.isEmpty) {
+        throw StateError('The server did not return an Owner sign-in token.');
+      }
+      await FirebaseAuth.instance.signInWithCustomToken(token);
+    } on FirebaseFunctionsException catch (e) {
+      setState(() => error = '${e.message ?? e.code} (${e.code})');
+    } catch (e) {
+      setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override void dispose() {
+    password.dispose();
+    setupCode.dispose();
+    super.dispose();
+  }
+
+  @override Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(28),
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 440),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Icon(Icons.admin_panel_settings, size: 64, color: Color(0xffb7a5ff)),
+          const SizedBox(height: 18),
+          const Text('Luma Admin', textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text(firstSetup ? 'Secure Owner setup' : 'Owner sign in',
+            textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+          const SizedBox(height: 24),
+          const Text('Owner account', style: TextStyle(color: Colors.white60)),
+          const SizedBox(height: 6),
+          const Text(ownerEmail, style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 18),
+          if (firstSetup) TextField(controller: setupCode, obscureText: true,
+            decoration: const InputDecoration(labelText: 'One-time setup code', border: OutlineInputBorder())),
+          if (firstSetup) const SizedBox(height: 12),
+          TextField(controller: password, obscureText: obscure,
+            decoration: InputDecoration(labelText: 'Owner password', border: const OutlineInputBorder(),
+              suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility : Icons.visibility_off),
+                onPressed: () => setState(() => obscure = !obscure)))),
+          const SizedBox(height: 14),
+          if (error != null) Text(error!, style: const TextStyle(color: Colors.redAccent)),
+          const SizedBox(height: 10),
+          FilledButton(onPressed: busy ? null : submit,
+            child: Text(busy ? 'PLEASE WAIT…' : firstSetup ? 'CREATE OWNER ACCOUNT' : 'SIGN IN')),
+          TextButton(onPressed: busy ? null : () => setState(() { firstSetup = !firstSetup; error = null; }),
+            child: Text(firstSetup ? 'Already set up? Sign in' : 'First launch? Set up Owner')),
+          const SizedBox(height: 12),
+          const Text('Restricted to the platform Owner. Access is verified by Firebase Functions.',
+            textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
+        ]),
+      ),
+    ))),
+  );
 }
 
 class AdminHome extends StatefulWidget {
@@ -101,7 +230,7 @@ class _AdminHomeState extends State<AdminHome> {
   @override void initState() { super.initState(); load(); }
   Future<void> load() async {
     try {
-      final user = FirebaseAuth.instance.currentUser!;
+      final user = FirebaseAuth.instance.currentUser;\n      if (user == null) throw Exception('Owner is signed out. Please sign in again.');
       final token = await user.getIdTokenResult(true);
       final claims = token.claims ?? {};
       final r = claims['luma_admin_role']?.toString();
@@ -195,7 +324,7 @@ class _AdminHomeState extends State<AdminHome> {
         ])),
         const SizedBox(height:16),
         if (loading) const Center(child:Padding(padding:EdgeInsets.all(20),child:CircularProgressIndicator())),
-        if (issue != null) Card(child:Padding(padding:const EdgeInsets.all(14),child:Text('Dashboard data unavailable: $issue'))),
+        if (issue != null) Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Dashboard data unavailable: $issue'),const SizedBox(height:8),TextButton.icon(onPressed:load,icon:const Icon(Icons.refresh),label:const Text('Retry'))]))),
         GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,childAspectRatio:1.75,crossAxisSpacing:10,mainAxisSpacing:10,children:[
           metric('Users',metrics['users']),metric('Premium',metrics['premium']),metric('Groups / Channels',metrics['communities']),metric('Reports',metrics['reports']),
         ]),
