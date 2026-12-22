@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth, signInWithCustomToken } from "firebase/auth";
-import { getFunctions, httpsCallable } from "firebase/functions";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, signOut as firebaseSignOut } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0",
@@ -12,18 +11,11 @@ const firebaseConfig = {
 };
 const firebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
-const functions = getFunctions(firebaseApp, "us-central1");
 const OWNER_EMAIL = "telexince@lumachat.com";
 
 type Metrics = { users?: number; premium?: number; communities?: number; reports?: number };
 type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
 
-async function callable<T = Record<string, unknown>>(name: string, data: Record<string, unknown>, token?: string): Promise<T> {
-  if (token && !auth.currentUser) throw new Error("Your Owner session expired. Sign in again.");
-  const call = httpsCallable<Record<string, unknown>, T>(functions, name);
-  const response = await call(data);
-  return response.data;
-}
 
 export default function Home() {
   const [password, setPassword] = useState("");
@@ -37,27 +29,37 @@ export default function Home() {
   async function signIn(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      if (password.length < 8) throw new Error("Use a password with at least 8 characters.");
-      const result = await callable<{ customToken?: string }>("adminOwnerLogin", { email: OWNER_EMAIL, password });
-      if (!result.customToken) throw new Error("Firebase did not return an Owner sign-in token.");
-      const credential = await signInWithCustomToken(auth, result.customToken);
-      const idToken = await credential.user.getIdToken();
+      if (password.length < 12) throw new Error("Use at least 12 characters for your Owner password.");
+      let credential;
+      try {
+        credential = await signInWithEmailAndPassword(auth, OWNER_EMAIL, password);
+      } catch (signInError) {
+        const code = (signInError as {code?: string}).code || "";
+        if (code !== "auth/user-not-found" && code !== "auth/invalid-credential") throw signInError;
+        credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
+        await sendEmailVerification(credential.user);
+        await firebaseSignOut(auth);
+        throw new Error("A verification email has been sent to the Owner inbox. Verify it, then return and sign in again.");
+      }
+      if (!credential.user.emailVerified) {
+        await sendEmailVerification(credential.user);
+        await firebaseSignOut(auth);
+        throw new Error("Verify the link sent to the Owner email before signing in.");
+      }
+      const idToken = await credential.user.getIdToken(true);
       setToken(idToken); setPassword("");
-      await refresh(idToken);
+      setLoaded(true);
+      setError("Owner identity verified. Admin data/actions still need a secure backend; no privileged controls are enabled yet.");
     } catch (e) { setError(e instanceof Error ? e.message : "Sign-in failed."); }
     finally { setBusy(false); }
   }
 
-  async function refresh(activeToken = token) {
-    setLoaded(false); setError("");
-    try {
-      const result = await callable("adminDashboard", {}, activeToken);
-      setMetrics(result as Metrics);
-    } catch (e) { setError(e instanceof Error ? e.message : "Dashboard request failed."); }
-    finally { setLoaded(true); }
+  async function refresh() {
+    setError("Dashboard data and privileged actions are not connected on the Spark-compatible build.");
+    setLoaded(true);
   }
 
-  function signOut() { setToken(""); setMetrics({}); setLoaded(false); setTab("Overview"); }
+  function signOut() { void firebaseSignOut(auth); setToken(""); setMetrics({}); setLoaded(false); setTab("Overview"); }
 
   if (!token) return (
     <main className="auth-shell">
@@ -74,7 +76,7 @@ export default function Home() {
           {error && <div className="error" role="alert">{error}</div>}
           <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
         </form>
-        <div className="security-note"><span className="status-dot"/> 8+ character password · Session is memory-only.</div>
+        <div className="security-note"><span className="status-dot"/> 12+ character password · Email verification required.</div>
       </section>
     </main>
   );
@@ -110,9 +112,9 @@ export default function Home() {
         {error && <div className="error banner" role="alert">{error}</div>}
         {tab==="Overview" ? <>
           <section className="welcome"><div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Welcome back, Owner.</h1><p>Here is the current pulse of your Luma platform.</p></div><div className="welcome-orb">L</div></section>
-          <div className="section-heading"><div><h3>Platform metrics</h3><p>Live counts from your existing Firebase project.</p></div><span className="live-label"><span className="status-dot"/> {loaded?"SYNCED":"SYNCING"}</span></div>
+          <div className="section-heading"><div><h3>Platform metrics</h3><p>Owner identity verified. Administrative data remains locked until a secure backend is available.</p></div><span className="live-label"><span className="status-dot"/> {loaded?"SYNCED":"SYNCING"}</span></div>
           <section className="metric-grid">{cards.map(([label,value,desc])=><article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>{loaded ? (value ?? "—").toLocaleString() : "…"}</strong><small>{desc}</small></article>)}</section>
-          <section className="lower-grid"><article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item,i)=><button key={item} onClick={()=>setTab(item)}><span>{["♙","✧","⚑","◈","⚙","◉","≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article><article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">ACTIVE</span></div><div className="health-line"><i/> Owner-only authorization</div><div className="health-line"><i/> Server-verified role claims</div><div className="health-line"><i/> Firebase Functions access gate</div><div className="health-line"><i/> No admin service keys in browser</div><p>Access to protected operations is checked by the existing Firebase backend.</p></article></section>
+          <section className="lower-grid"><article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item,i)=><button key={item} onClick={()=>setTab(item)}><span>{["♙","✧","⚑","◈","⚙","◉","≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article><article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">ACTIVE</span></div><div className="health-line"><i/> Owner-only authorization</div><div className="health-line"><i/> Verified Owner email identity</div><div className="health-line"><i/> No privileged actions exposed</div><div className="health-line"><i/> No admin service keys in browser</div><p>This Spark-compatible login verifies the fixed Owner email. Dashboard data and admin actions are intentionally disabled until server-side authorization is available.</p></article></section>
         </> : <section className="workspace panel"><div className="eyebrow">OWNER WORKSPACE</div><h1>{tab}</h1><p>{moduleCopy[tab]}</p><div className="coming"><span>◷</span><b>Module integration in progress</b><small>This section is not presented as operational until its backend actions are connected and tested.</small></div></section>}
         <footer>Private Luma operations · Existing Firebase project · Not indexed</footer>
       </section>
