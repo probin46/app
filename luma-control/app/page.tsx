@@ -16,7 +16,7 @@ const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const OWNER_EMAIL = "nextechince@gmail.com";
 
-type Metrics = { users: number; premium: number; communities: number; reports: number; banned: number; tickets: number; admins: number };
+type Metrics = { users: number; active: number; premium: number; communities: number; reports: number; banned: number; tickets: number; admins: number; activity: {day:string;count:number}[]; recent_activity: RecordRow[] };
 type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles";
 type RecordRow = Record<string, unknown>;
 
@@ -243,6 +243,7 @@ export default function Home() {
 
   const cards: [string, number | undefined, string][] = [
     ["Registered users", metrics?.users, "Accounts in Luma Chat"],
+    ["Active users", metrics?.active, "Not currently banned"],
     ["Premium members", metrics?.premium, "Premium entitlement flag"],
     ["Groups & channels", metrics?.communities, "Community conversations"],
     ["Open reports", metrics?.reports, "Awaiting moderation"],
@@ -279,6 +280,10 @@ export default function Home() {
           <section className="lower-grid">
             <article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item, i) => <button key={item} onClick={() => setTab(item)}><span>{["♙", "✧", "⚑", "◎", "◈", "⚙", "◉", "≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article>
             <article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">SERVER ENFORCED</span></div><div className="health-line"><i /> Firebase Owner authentication</div><div className="health-line"><i /> Server-side role verification</div><div className="health-line"><i /> Privileged actions require Owner claims</div><div className="health-line"><i /> Audit records for admin operations</div><p>All privileged actions are checked by the Firebase backend. A signed-in account without an active Owner role cannot use the control API.</p></article>
+          </section>
+          <section className="lower-grid activity-overview">
+            <article className="panel"><div className="panel-head"><h3>Administrator activity</h3><span>LAST 7 DAYS</span></div><div className="activity-bars">{(metrics?.activity || []).map(item => { const max = Math.max(1,...(metrics?.activity || []).map(day => day.count)); return <div className="activity-bar" key={item.day}><div className="activity-track"><i style={{height:`${Math.max(5,item.count/max*100)}%`}} /></div><b>{item.count}</b><small>{item.day}</small></div>; })}</div></article>
+            <article className="panel"><div className="panel-head"><h3>Recent admin actions</h3><button className="refresh" onClick={() => setTab("Audit Log")}>Full audit log</button></div>{(metrics?.recent_activity || []).length ? (metrics?.recent_activity || []).map(item => <div className="recent-item" key={String(item.id)}><span className="recent-dot" /><div><b>{displayValue(item.action)}</b><small>{displayValue(item.actor_email)} · {displayValue(item.target)}</small></div></div>) : <p className="hint">No recent administrator actions recorded.</p>}</article>
           </section>
         </> : <section className="workspace panel">
           <div className="eyebrow">OWNER WORKSPACE</div><h1>{tab}</h1><p>{moduleCopy[tab]}</p>
