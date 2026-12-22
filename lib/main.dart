@@ -942,7 +942,12 @@ class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
   }
 
   void _receiveLink(Uri uri) {
-    final segments = uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    final pathSegments =
+        uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    // aurachat://group/code stores "group" as the URI host, not a path segment.
+    final segments = uri.scheme == 'aurachat' && uri.host.isNotEmpty
+        ? [uri.host, ...pathSegments]
+        : pathSegments;
     final isSupportedPath = segments.length >= 2 &&
         const {'join', 'group', 'channel', 'user'}.contains(segments.first);
     final hasJoinQuery = uri.queryParameters['join']?.trim().isNotEmpty == true;
@@ -958,7 +963,11 @@ class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
     final key = uri.toString();
     if (_lastHandledLink == key) return;
 
-    final segments = uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    final pathSegments =
+        uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    final segments = uri.scheme == 'aurachat' && uri.host.isNotEmpty
+        ? [uri.host, ...pathSegments]
+        : pathSegments;
     final queryCode = uri.queryParameters['join']?.trim();
     final kind = segments.isNotEmpty ? segments.first : '';
     final value = segments.length > 1 ? segments[1].trim() : '';
