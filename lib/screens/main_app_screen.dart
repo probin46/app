@@ -250,7 +250,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
               final userDoc = uid.isEmpty
                   ? null
                   : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-              final isPremium = hasVerifiedPremium(userDoc?.data());
+              final isPremium = await hasVerifiedPremiumForCurrentUser(userDoc?.data());
               final folderLimit = isPremium ? 20 : 4;
               if (_folders.length >= folderLimit) {
                 if (ctx.mounted) {
