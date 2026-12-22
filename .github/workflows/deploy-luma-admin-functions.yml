@@ -14,16 +14,18 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Authenticate to existing Firebase project
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 != '' }}
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
         uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 }}
+          credentials_json: ${{ env.FIREBASE_SERVICE_ACCOUNT }}
       - name: Install Firebase CLI
         if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 != '' }}
         run: npm install --global firebase-tools
@@ -36,5 +38,5 @@ jobs:
         working-directory: functions
         run: firebase deploy --only functions --project luma-chat-2b103 --non-interactive
       - name: Report missing deployment credential
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 == '' }}
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT == '' }}
         run: echo "Firebase Functions deployment skipped: add FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 in repository Actions secrets."
