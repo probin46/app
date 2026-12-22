@@ -41,16 +41,19 @@ export default function Home() {
     try {
       if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
       const credential = await signInWithEmailAndPassword(auth, OWNER_EMAIL, password);
-      
+      // Bootstrap is restricted server-side to the fixed Owner email and only
+      // succeeds when no different Owner account has already been provisioned.
+      const bootstrap = httpsCallable<Record<string, never>, {success: boolean; role: string}>(functions, "adminBootstrapOwner");
+      await bootstrap({});
       const tokenResult = await credential.user.getIdTokenResult(true);
       if (tokenResult.claims.luma_admin_role !== "owner" || tokenResult.claims.luma_admin !== true) {
-        await firebaseSignOut(auth);
-        throw new Error("This account is authenticated but has no provisioned Owner admin role. The secure Firebase admin backend is not deployed.");
+        throw new Error("Owner provisioning did not complete. Refresh the page and retry.");
       }
-      const idToken = tokenResult.token;
-      setToken(idToken); setPassword("");
+      setToken(tokenResult.token);
+      setPassword("");
       setLoaded(true);
       setError("");
+      void refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Sign-in failed."); }
     finally { setBusy(false); }
   }
@@ -124,14 +127,14 @@ export default function Home() {
   ];
   const nav: Tab[] = ["Overview","Users","Premium","Moderation","Official Status","App Control","Broadcast","Audit Log"];
   const moduleCopy: Record<Tab,string> = {
-    Overview: "Platform overview. Live counters are not connected yet.",
-    Users: "User lookup and account operations are being connected to the secure admin API.",
-    Premium: "Premium entitlement operations are being connected to the secure admin API.",
-    Moderation: "Reports, account restrictions and moderation actions are being connected.",
-    "Official Status": "Official status publishing is being connected to the secure admin API.",
-    "App Control": "Remote feature controls are being connected to the secure admin API.",
-    Broadcast: "Platform announcements are being connected to the secure admin API.",
-    "Audit Log": "Administrative audit history is being connected to the secure admin API."
+    Overview: "Live platform metrics and service status.",
+    Users: "Search accounts and apply Owner-authorized account controls.",
+    Premium: "Grant or revoke administrative Premium entitlements.",
+    Moderation: "Review open reports and apply moderation actions.",
+    "Official Status": "Create official status announcements.",
+    "App Control": "Manage remote application feature flags.",
+    Broadcast: "Prepare platform-wide broadcast announcements.",
+    "Audit Log": "Review recent administrative actions."
   };
 
   return (
