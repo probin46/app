@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../utils/verified_badge.dart';
+import '../../services/invitation_service.dart';
 
 class PublicProfileScreen extends StatefulWidget {
   const PublicProfileScreen({super.key});
@@ -53,12 +55,25 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert,
                 color: theme.colorScheme.onSurface.withOpacity(0.7)),
-            onSelected: (value) {
+            onSelected: (value) async {
               if (value == 'report') {
                 _showReportDialog(context, userId, 'User');
+              } else if (value == 'share' && userId != null) {
+                final link = InvitationService.userProfileLink(userId);
+                await Share.share('View this profile on Luma Chat!\n$link');
               }
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'share',
+                child: Row(
+                  children: [
+                    Icon(Icons.share_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Share profile'),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'report',
                 child: Row(
