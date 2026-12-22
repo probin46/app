@@ -6,7 +6,6 @@ import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
   type User
 } from "firebase/auth";
-import { getFunctions, httpsCallable } from "firebase/functions";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0",
@@ -15,7 +14,6 @@ const firebaseConfig = {
 };
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const functions = getFunctions(app, "us-central1");
 const OWNER_EMAIL = "support.lumachat@gmail.com";
 
 type Metrics = { users: number; premium: number; communities: number; reports: number };
@@ -83,14 +81,27 @@ export default function Home() {
     }
   }), []);
 
+  async function adminRequest<T = Record<string, unknown>>(data: Record<string, unknown>): Promise<T> {
+    const current = auth.currentUser;
+    if (!current) throw new Error("Sign in required.");
+    const token = await current.getIdToken();
+    const response = await fetch("/api/admin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(data),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "Admin request failed.");
+    return payload as T;
+  }
+
   useEffect(() => {
     if (!user) return;
     let active = true;
     (async () => {
       try {
-        const callable = httpsCallable<Record<string, never>, Metrics>(functions, "adminDashboard");
-        const response = await callable({});
-        if (active) setMetrics(response.data);
+        const response = await adminRequest<Metrics>({ action: "dashboard" });
+        if (active) setMetrics(response);
       } catch (e) {
         if (active) setError(errorText(e));
       }
@@ -99,18 +110,15 @@ export default function Home() {
   }, [user]);
 
   async function callAdmin<T = Record<string, unknown>>(data: Record<string, unknown>): Promise<T> {
-    const callable = httpsCallable<Record<string, unknown>, T>(functions, "adminAction");
-    const response = await callable(data);
-    return response.data;
+    return adminRequest<T>(data);
   }
 
   async function refreshDashboard() {
     if (!auth.currentUser) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const callable = httpsCallable<Record<string, never>, Metrics>(functions, "adminDashboard");
-      const response = await callable({});
-      setMetrics(response.data);
+      const response = await adminRequest<Metrics>({ action: "dashboard" });
+      setMetrics(response);
       setNotice("Dashboard data refreshed.");
     } catch (e) {
       setError(errorText(e));
@@ -124,8 +132,7 @@ export default function Home() {
     setLoginBusy(true); setError(""); setNotice("");
     try {
       const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      const bootstrap = httpsCallable<Record<string, never>, { success: boolean }>(functions, "adminBootstrapOwner");
-      await bootstrap({});
+      await adminRequest<{ success: boolean }>({ action: "bootstrap" });
       await credential.user.getIdToken(true);
       setPassword("");
       setNotice("Owner access verified.");
