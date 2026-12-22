@@ -326,6 +326,13 @@ export default function Home() {
         </section>}
         <footer>Private Luma operations · Firebase protected · Not indexed</footer>
       </section>
+      <nav className="mobile-bottom-nav" aria-label="Main navigation">
+        {(["Overview","Users","App Control","Moderation","Audit Log"] as Tab[]).map((item, index) => (
+          <button key={item} className={tab === item ? "mobile-nav-item active" : "mobile-nav-item"} onClick={() => { setTab(item); setRows([]); setResult(null); setError(""); setNotice(""); }}>
+            <span>{["⌂","♙","⚙","⚑","≡"][index]}</span><small>{["Home","Users","Control","Review","Logs"][index]}</small>
+          </button>
+        ))}
+      </nav>
     </main>
   );
 }
