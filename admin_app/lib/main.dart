@@ -127,6 +127,8 @@ class _AdminHomeState extends State<AdminHome> {
     }
   }
   void module(String key) {
+    final target = TextEditingController();
+    final detail = TextEditingController();
     final descriptions = <String,String>{
       'Users':'Search accounts, inspect account state, warnings, restrictions and ban history.',
       'Premium':'Review entitlement status and request time-limited admin grants or revocations.',
@@ -149,13 +151,33 @@ class _AdminHomeState extends State<AdminHome> {
         Text(key,style:const TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
         const SizedBox(height:12), Text(descriptions[key] ?? 'Administration module'),
         const SizedBox(height:18),
-        if (key == 'Users') TextField(controller:search,decoration:const InputDecoration(labelText:'UID / email / username',border:OutlineInputBorder())),
+        if (key == 'Users' || key == 'Premium' || key == 'Moderation' || key == 'Admin Accounts' || key == 'Devices & Sessions')
+          TextField(controller:target,decoration:const InputDecoration(labelText:'Target user UID / report ID',border:OutlineInputBorder())),
+        if (key == 'Users' || key == 'Moderation' || key == 'Support' || key == 'Broadcast' || key == 'Official Status' || key == 'Emergency Mode')
+          Padding(padding:const EdgeInsets.only(top:10),child:TextField(controller:detail,maxLines:3,decoration:InputDecoration(labelText:key == 'Broadcast' || key == 'Official Status' ? 'Message / content' : 'Reason / details',border:const OutlineInputBorder()))),
         if (key == 'Users') const SizedBox(height:10),
-        if (key == 'Users') FilledButton(onPressed:()=>action('user_lookup',{'query':search.text.trim()}),child:const Text('Search account')),
-        if (key == 'Premium') Wrap(spacing:8,children:[7,30,90,365].map((d)=>ActionChip(label:Text('Grant $d days'),onPressed:()=>action('premium_grant_request',{'days':d}))).toList()),
-        if (key == 'Official Status') FilledButton(onPressed:()=>action('official_status_draft',{'placement':'stories_and_official_chat','publisher':'Luma Official','interaction':'view_only'}),child:const Text('Open official publishing workflow')),
-        if (key == 'Emergency Mode') FilledButton(onPressed:()=>action('emergency_draft',{}),child:const Text('Prepare emergency notice')),
-        if (key == 'Admin Accounts' && role == 'owner') FilledButton(onPressed:()=>action('admin_management_open',{}),child:const Text('Open administrator management')),
+        if (key == 'Users') Wrap(spacing:8,runSpacing:8,children:[
+          FilledButton(onPressed:()=>action('user_lookup',{'query':target.text.trim()}),child:const Text('Search')),
+          OutlinedButton(onPressed:()=>action('user_ban',{'uid':target.text.trim(),'reason':detail.text}),child:const Text('Ban')),
+          OutlinedButton(onPressed:()=>action('user_unban',{'uid':target.text.trim(),'reason':detail.text}),child:const Text('Unban')),
+          OutlinedButton(onPressed:()=>action('user_restrict',{'uid':target.text.trim(),'messaging':true,'calling':true,'reason':detail.text}),child:const Text('Restrict messaging & calls')),
+        ]),
+        if (key == 'Premium') Wrap(spacing:8,runSpacing:8,children:[7,30,90,365].map((d)=>ActionChip(label:Text('Grant $d days'),onPressed:()=>action('premium_grant',{'uid':target.text.trim(),'days':d}))).toList()..add(ActionChip(label:const Text('Revoke admin grant'),onPressed:()=>action('premium_revoke_admin_grant',{'uid':target.text.trim()})))),
+        if (key == 'Official Status') FilledButton(onPressed:()=>action('official_status_draft',{'placement':'stories_and_official_chat','publisher':'Luma Official','interaction':'view_only','body':detail.text}),child:const Text('Create official status draft')),
+        if (key == 'Moderation') FilledButton(onPressed:()=>action('report_resolve',{'reportId':target.text.trim(),'resolution':detail.text}),child:const Text('Resolve report')),
+        if (key == 'App Control') FilledButton(onPressed:()=>action('app_flag_set',{'key':target.text.trim(),'enabled':true}),child:const Text('Enable feature flag')),
+        if (key == 'Broadcast') FilledButton(onPressed:()=>action('broadcast_draft',{'audience':'all','title':'Luma Official','body':detail.text}),child:const Text('Create broadcast draft')),
+        if (key == 'Support') FilledButton(onPressed:()=>action('support_ticket_update',{'ticketId':target.text.trim(),'status':'in_progress'}),child:const Text('Assign ticket to me')),
+        if (key == 'Emergency Mode') FilledButton(onPressed:()=>action('emergency_draft',{'body':detail.text}),child:const Text('Prepare emergency notice')),
+        if (key == 'Admin Accounts' && role == 'owner') Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          FilledButton(onPressed:()=>action('admin_management_open',{}),child:const Text('Open administrator management')),
+          const SizedBox(height:8),
+          TextField(controller:detail,decoration:const InputDecoration(labelText:'Role: admin / moderator / support / analyst',border:OutlineInputBorder())),
+          const SizedBox(height:8),
+          FilledButton(onPressed:()=>action('admin_set_role',{'uid':target.text.trim(),'role':detail.text.trim().toLowerCase()}),child:const Text('Assign administrator role')),
+          OutlinedButton(onPressed:()=>action('admin_suspend',{'uid':target.text.trim()}),child:const Text('Suspend administrator')),
+          OutlinedButton(onPressed:()=>action('admin_remove',{'uid':target.text.trim()}),child:const Text('Remove administrator')),
+        ]),
         const SizedBox(height:10),
         const Text('Sensitive changes are executed and validated by trusted server functions, not by the APK.',style:TextStyle(color:Colors.white38,fontSize:11)),
       ]),
