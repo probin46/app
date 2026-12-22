@@ -47,7 +47,9 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
     if (asset == null || !mounted) return;
     final pickedFile = await asset.originFile;
     if (pickedFile == null) {
-      _toast('Could not open selected photo');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open selected photo')),
+      );
       return;
     }
 
