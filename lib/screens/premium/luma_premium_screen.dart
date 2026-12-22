@@ -146,6 +146,8 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final monthlyPrice = _productPrice(PremiumBillingService.monthlyProductId, '\$2.00');
+    final yearlyPrice = _productPrice(PremiumBillingService.yearlyProductId, '\$20.00');
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -221,7 +223,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
 
                   _buildCategoryTitle(theme, 'Chat & Reactions'),
                   _buildBenefitRow(Icons.emoji_emotions, 'Unlimited Reactions', 'Access to 100+ custom emojis and reactions.'),
-                  _buildBenefitRow(Icons.folder_special, 'Unlimited Chat Folders', 'Create unlimited custom folders.'),
+                  _buildBenefitRow(Icons.folder_special, 'Premium Chat Folders', 'Create up to 20 custom chat folders.'),
                   _buildBenefitRow(Icons.schedule, 'Schedule Messages', 'Schedule messages to be sent at a specific time.'),
                   _buildBenefitRow(Icons.push_pin, 'Pin up to 10 Chats', 'Pin more chats to the top of your list.'),
 
@@ -239,7 +241,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Monthly',
-                            price: _productPrice(PremiumBillingService.monthlyProductId, '\$2.00'),
+                            price: monthlyPrice,
                             subtitle: 'per month',
                             isSelected: _selectedPlanIndex == 0,
                             onTap: () => setState(() => _selectedPlanIndex = 0),
@@ -249,7 +251,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Yearly',
-                            price: _productPrice(PremiumBillingService.yearlyProductId, '\$20.00'),
+                            price: yearlyPrice,
                             subtitle: 'Save 17%',
                             isSelected: _selectedPlanIndex == 1,
                             onTap: () => setState(() => _selectedPlanIndex = 1),
@@ -268,8 +270,8 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                       ),
                       child: Text(
                         _selectedPlanIndex == 0
-                            ? 'Subscribe for ${_productPrice(PremiumBillingService.monthlyProductId, '\$2.00')}/month'
-                            : 'Subscribe for ${_productPrice(PremiumBillingService.yearlyProductId, '\$20.00')}/year',
+                            ? 'Subscribe for $monthlyPrice/month'
+                            : 'Subscribe for $yearlyPrice/year',
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     ),
