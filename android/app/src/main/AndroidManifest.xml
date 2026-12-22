@@ -62,7 +62,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https"
-                      android:host="luma-chat-web-sage.vercel.app"
+                      android:host="luma-chat-web-telex5.vercel.app"
                       android:pathPrefix="/group" />
             </intent-filter>
             <intent-filter>
@@ -70,7 +70,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https"
-                      android:host="luma-chat-web-sage.vercel.app"
+                      android:host="luma-chat-web-telex5.vercel.app"
                       android:pathPrefix="/channel" />
             </intent-filter>
             <intent-filter>
@@ -78,7 +78,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https"
-                      android:host="luma-chat-web-sage.vercel.app"
+                      android:host="luma-chat-web-telex5.vercel.app"
                       android:pathPrefix="/user" />
             </intent-filter>
 
