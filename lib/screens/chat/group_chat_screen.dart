@@ -685,7 +685,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   void _listenToPremium() {
     _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) {
-      if (mounted && doc.exists) setState(() => _isMePremium = doc.data()?['is_premium'] == true);
+      if (mounted && doc.exists) setState(() => _isMePremium = hasVerifiedPremium(doc.data()));
     }, onError: (_) {});
   }
 
@@ -1613,7 +1613,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         ),
       );
     } catch (error) {
-      _showSnack('Voice auto-reply failed: $error', icon: Icons.error_outline);
+      _showSnack('Voice auto-reply failed: $error');
     }
   }
 
@@ -1621,7 +1621,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (!_isMePremium) return;
     final url = (message['media_url'] ?? message['file_url'] ?? message['url'] ?? '').toString();
     if (url.isEmpty) {
-      _showSnack('This voice message has no audio file', icon: Icons.error_outline);
+      _showSnack('This voice message has no audio file');
       return;
     }
     showDialog(context: context, barrierDismissible: false,
@@ -1653,7 +1653,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     } catch (error) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
-        _showSnack('Transcription failed: $error', icon: Icons.error_outline);
+        _showSnack('Transcription failed: $error');
       }
     }
   }
