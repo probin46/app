@@ -725,9 +725,13 @@ class _MainAppScreenState extends State<MainAppScreen> {
     final allPinned = chats.every((c) => c['is_pinned'] == true);
     for (final c in chats) {
       final pinned = c['is_pinned'] == true;
-      // togglePinChat flips the state, so only call it for chats that need to change
+      // togglePinChat flips the state, so only call it for chats that need to change.
       if (allPinned ? pinned : !pinned) {
         await provider.togglePinChat(c['id'] as String);
+        if (provider.error != null) {
+          if (mounted) LumaToast.warning(context, provider.error!);
+          return;
+        }
       }
     }
     _clearSelection();
