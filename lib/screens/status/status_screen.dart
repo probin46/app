@@ -104,6 +104,7 @@ class _StatusScreenState extends State<StatusScreen> {
     _officialSub = FirebaseFirestore.instance
         .collection('official_statuses')
         .where('status', isEqualTo: 'published')
+        .where('expires_at', isGreaterThan: Timestamp.now())
         .snapshots()
         .listen((snapshot) {
       final now = DateTime.now();
