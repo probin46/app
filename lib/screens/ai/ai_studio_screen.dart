@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../services/premium_access.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../services/ai_generation_service.dart';
@@ -37,6 +40,14 @@ class _AIStudioScreenState extends State<AIStudioScreen> {
   }
 
   Future<void> _generate() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final userDoc = uid == null
+        ? null
+        : await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    if (!hasVerifiedPremium(userDoc?.data())) {
+      if (mounted) setState(() => _error = 'Luma AI Studio is included with verified Premium.');
+      return;
+    }
     final prompt = _promptController.text.trim();
     if (prompt.isEmpty) {
       setState(() => _error = 'Add some text or describe what you need first.');
