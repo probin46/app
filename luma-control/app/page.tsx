@@ -33,8 +33,12 @@ const moduleCopy: Record<Tab, string> = {
 };
 
 function errorText(error: unknown) {
+  const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code || "") : "";
+  if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found"].includes(code)) {
+    return "Email or password was not accepted. Use Forgot password to reset the Owner password, or verify that this email exists in Firebase Authentication.";
+  }
   const message = error instanceof Error ? error.message : "The request failed.";
-  return message.replace(/^Firebase:\s*/i, "").replace(/\(functions\/[^)]+\)\.?/i, "").trim();
+  return message.replace(/^Firebase:\\s*/i, "").replace(/\\(functions\\/[^)]+\\)\\.?/i, "").trim();
 }
 function asRows(data: unknown): RecordRow[] {
   if (!data || typeof data !== "object") return [];
