@@ -114,7 +114,7 @@ export default function Home() {
   ];
   const nav: Tab[] = ["Overview","Users","Premium","Moderation","Official Status","App Control","Broadcast","Audit Log"];
   const moduleCopy: Record<Tab,string> = {
-    Overview: "Live platform overview and service counters.",
+    Overview: "Platform overview. Live counters are not connected yet.",
     Users: "User lookup and account operations are being connected to the secure admin API.",
     Premium: "Premium entitlement operations are being connected to the secure admin API.",
     Moderation: "Reports, account restrictions and moderation actions are being connected.",
@@ -137,8 +137,8 @@ export default function Home() {
         {error && <div className="error banner" role="alert">{error}</div>}
         {tab==="Overview" ? <>
           <section className="welcome"><div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Welcome back, Owner.</h1><p>Here is the current pulse of your Luma platform.</p></div><div className="welcome-orb">L</div></section>
-          <div className="section-heading"><div><h3>Platform metrics</h3><p>Owner identity verified. Administrative data remains locked until a secure backend is available.</p></div><span className="live-label"><span className="status-dot"/> {loaded?"SYNCED":"SYNCING"}</span></div>
-          <section className="metric-grid">{cards.map(([label,value,desc])=><article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>{loaded ? (value ?? "—").toLocaleString() : "…"}</strong><small>{desc}</small></article>)}</section>
+          <div className="section-heading"><div><h3>Platform metrics</h3><p>Live platform data is unavailable until secure admin data access is connected.</p></div><span className="live-label"><span className="status-dot"/> NOT CONNECTED</span></div>
+          <section className="metric-grid">{cards.map(([label,value,desc])=><article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>—</strong><small>{desc}</small></article>)}</section>
           <section className="lower-grid"><article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item,i)=><button key={item} onClick={()=>setTab(item)}><span>{["♙","✧","⚑","◈","⚙","◉","≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article><article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">ACTIVE</span></div><div className="health-line"><i/> Owner-only authorization</div><div className="health-line"><i/> Verified Owner email identity</div><div className="health-line"><i/> No privileged actions exposed</div><div className="health-line"><i/> No admin service keys in browser</div><p>This Spark-compatible login verifies the fixed Owner email. Dashboard data and admin actions are intentionally disabled until server-side authorization is available.</p></article></section>
         </> : <section className="workspace panel"><div className="eyebrow">OWNER WORKSPACE</div><h1>{tab}</h1><p>{moduleCopy[tab]}</p><div className="coming"><span>◷</span><b>Module integration in progress</b><small>This section is not presented as operational until its backend actions are connected and tested.</small></div></section>}
         <footer>Private Luma operations · Existing Firebase project · Not indexed</footer>
