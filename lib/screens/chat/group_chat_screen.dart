@@ -1684,6 +1684,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (targets == null || targets.isEmpty || !mounted) return;
     try {
       final batch = FirebaseFirestore.instance.batch();
+      final notificationRequests = <Map<String, String>>[];
       for (final t in targets) {
         for (final m in list) {
           final newId = const Uuid().v4();
@@ -1697,9 +1698,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   'sent_to_fcm': false, // ✅ FCM FLAG FOR FORWARDS
   ..._forwardPayload(m),
 });
+          notificationRequests.add({'chatId': t.id, 'messageId': newId});
         }
       }
       await batch.commit();
+      for (final request in notificationRequests) {
+        unawaited(NotificationApiService.notifyMessage(chatId: request['chatId']!, messageId: request['messageId']!));
+      }
       _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}');
       if (mounted && _multiSelectMode) {
         setState(() {
