@@ -23,6 +23,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -46,6 +47,7 @@ import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
 import '../../services/notification_api_service.dart';
 import '../../services/premium_access.dart';
+import '../../services/ai_generation_service.dart';
 import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
 import '../../widgets/luma_gallery_picker.dart';
@@ -294,6 +296,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _scrollController = ScrollController();
   final _picker = ImagePicker();
   final _audioPlayer = AudioPlayer();
+  final FlutterTts _voiceTts = FlutterTts();
   final _LocalRecorder _audioRecorder = _LocalRecorder();
 
   // Session / chat identity
@@ -2035,6 +2038,83 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _syncOlder(id);
     } catch (e) {
       _showSnack('Delete failed: $e', icon: Icons.error_outline);
+    }
+  }
+
+  Future<void> _voiceAutoReply(String text) async {
+    if (!_isMePremium || text.trim().isEmpty) return;
+    try {
+      await _voiceTts.setLanguage('en-US');
+      await _voiceTts.speak(text);
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.record_voice_over, size: 34),
+              const SizedBox(height: 10),
+              const Text('Reply with your voice', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              const Text('Luma has read the message aloud. Record a voice reply when you are ready.'),
+              const SizedBox(height: 16),
+              SizedBox(width: double.infinity, child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheetContext);
+                  _startRecording();
+                },
+                icon: const Icon(Icons.mic),
+                label: const Text('Record voice reply'),
+              )),
+            ]),
+          ),
+        ),
+      );
+    } catch (error) {
+      _showSnack('Voice auto-reply failed: $error', icon: Icons.error_outline);
+    }
+  }
+
+  Future<void> _transcribeVoiceMessage(Map<String, dynamic> message) async {
+    if (!_isMePremium) return;
+    final url = (message['media_url'] ?? message['file_url'] ?? message['url'] ?? '').toString();
+    if (url.isEmpty) {
+      _showSnack('This voice message has no audio file', icon: Icons.error_outline);
+      return;
+    }
+    showDialog(context: context, barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()));
+    try {
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('Could not download the voice message');
+      }
+      if (response.bodyBytes.length > 20 * 1024 * 1024) {
+        throw Exception('Voice messages over 20MB cannot be transcribed yet');
+      }
+      final lower = url.toLowerCase();
+      final mime = lower.contains('.mp3') ? 'audio/mpeg'
+          : lower.contains('.wav') ? 'audio/wav'
+          : lower.contains('.ogg') ? 'audio/ogg'
+          : 'audio/mp4';
+      final transcript = await AiGenerationService.transcribeAudio(
+        response.bodyBytes,
+        mimeType: mime,
+      );
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      showDialog(context: context, builder: (_) => AlertDialog(
+        title: const Text('Voice-to-text'),
+        content: SelectableText(transcript),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      ));
+    } catch (error) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        _showSnack('Transcription failed: $error', icon: Icons.error_outline);
+      }
     }
   }
 
@@ -3904,6 +3984,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               close();
                               _openMedia(m);
                             }),
+                          if (_isMePremium && ['audio', 'voice'].contains((m['type'] ?? '').toString().toLowerCase()))
+                            _menuTile(Icons.transcribe, 'Transcribe voice note', () {
+                              close();
+                              _transcribeVoiceMessage(m);
+                            }),
                           if (_isMePremium && isTextual) ...[
                             _menuTile(Icons.summarize, 'Summarize (AI)', () {
                               close();
@@ -3912,6 +3997,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             _menuTile(Icons.translate, 'Translate (AI)', () {
                               close();
                               _processAiAction('translate', text);
+                            }),
+                            _menuTile(Icons.record_voice_over, 'Voice auto-reply', () {
+                              close();
+                              _voiceAutoReply(text);
                             }),
                           ],
                           if (m['reactions'] is Map && (m['reactions'] as Map).values.any((v) => v is List && v.isNotEmpty))
