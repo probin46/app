@@ -154,18 +154,37 @@ class PushNotificationService {
     }
     if (uid == null || uid.isEmpty) return true;
     try {
-      final snapshot = await _firestore.collection('user_settings').doc(uid).get();
-      final settings = snapshot.data() ?? const <String, dynamic>{};
+      final settingsSnapshot = await _firestore.collection('user_settings').doc(uid).get();
+      final settings = settingsSnapshot.data() ?? const <String, dynamic>{};
       final type = (data['type'] ?? '').toString().toLowerCase();
       if (type == 'call' && settings['voice_video_calls'] == false) return false;
+
       final kind = (data['chat_type'] ?? data['chatType'] ?? data['conversation_type'] ?? '').toString().toLowerCase();
       final isChannel = data['is_channel'] == true || data['isChannel']?.toString() == 'true' || kind == 'channel';
       final isGroup = data['is_group'] == true || data['isGroup']?.toString() == 'true' || kind == 'group';
+      if (settings['message_notifications'] == false) return false;
       if (isChannel && settings['channel_notifications'] == false) return false;
       if (isGroup && settings['group_notifications'] == false) return false;
+
+      final chatId = (data['chatId'] ?? data['chat_id'] ?? '').toString();
+      if (chatId.isEmpty) return true;
+      final mutedChats = settings['muted_chats'];
+      if (mutedChats is List && mutedChats.map((e) => e.toString()).contains(chatId)) return false;
+
+      final messageId = (data['messageId'] ?? data['message_id'] ?? '').toString();
+      if (messageId.isNotEmpty) {
+        final messageSnapshot = await _firestore.collection('chats').doc(chatId)
+            .collection('messages').doc(messageId).get();
+        if (messageSnapshot.exists) {
+          final message = messageSnapshot.data() ?? const <String, dynamic>{};
+          final readBy = message['read_by'];
+          if (readBy is List && readBy.map((e) => e.toString()).contains(uid)) return false;
+          if (!isGroup && !isChannel && message['is_read'] == true) return false;
+        }
+      }
       return true;
     } catch (error) {
-      print('Could not read notification preferences: $error');
+      print('Could not read notification preferences or message state: $error');
       return true;
     }
   }
