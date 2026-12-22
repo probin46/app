@@ -100,20 +100,17 @@ class SignInPage extends StatefulWidget {
 }
 class _SignInPageState extends State<SignInPage> {
   final email = TextEditingController(text: 'telexince@lumachat.com');
-  final password = TextEditingController();
   final setupCode = TextEditingController();
-  bool busy = false, obscure = true, setupMode = false;
+  bool busy = false;
   String? error;
+
   Future<void> authenticate() async {
     setState(() { busy = true; error = null; });
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        setupMode ? 'adminOwnerSetup' : 'adminOwnerLogin',
-      );
-      final response = await callable.call({
+      final response = await FirebaseFunctions.instance.httpsCallable('adminOwnerSetup').call({
         'email': email.text.trim().toLowerCase(),
-        'password': password.text,
-        if (setupMode) 'setupCode': setupCode.text,
+        'password': setupCode.text,
+        'setupCode': setupCode.text,
       });
       final token = (response.data as Map)['customToken'] as String?;
       if (token == null || token.isEmpty) throw Exception('The server did not issue an admin session.');
@@ -124,30 +121,34 @@ class _SignInPageState extends State<SignInPage> {
     }
     if (mounted) setState(() => busy = false);
   }
+
   @override
   Widget build(BuildContext context) => Scaffold(body: Center(child: ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 420),
-    child: Padding(padding: const EdgeInsets.all(28), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Icon(Icons.shield_moon, size: 58, color: Color(0xffa995ff)),
-      const SizedBox(height: 18),
-      const Text('LUMA ADMIN', textAlign: TextAlign.center, style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: 2)),
-      const SizedBox(height: 7),
-      Text(setupMode ? 'Secure first-time Owner setup' : 'Secure platform command centre', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
-      const SizedBox(height: 30),
-      TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Owner email', border: OutlineInputBorder())),
-      if (setupMode) ...[
+    child: Padding(padding: const EdgeInsets.all(28), child: Column(
+      mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Icon(Icons.shield_moon, size: 58, color: Color(0xffa995ff)),
+        const SizedBox(height: 18),
+        const Text('LUMA ADMIN', textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: 2)),
+        const SizedBox(height: 7),
+        const Text('Secure first-time Owner setup', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
+        const SizedBox(height: 30),
+        TextField(controller: email, keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(labelText: 'Owner email', border: OutlineInputBorder())),
         const SizedBox(height: 12),
-        TextField(controller: setupCode, obscureText: true, decoration: const InputDecoration(labelText: 'One-time setup authorization', border: OutlineInputBorder())),
+        TextField(controller: setupCode, obscureText: true,
+          decoration: const InputDecoration(labelText: 'One-time setup authorization', border: OutlineInputBorder())),
+        if (error != null) Padding(padding: const EdgeInsets.only(top: 12),
+          child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+        const SizedBox(height: 18),
+        FilledButton(onPressed: busy ? null : authenticate,
+          child: Padding(padding: const EdgeInsets.all(13), child: Text(busy ? 'SECURELY CONNECTING…' : 'CREATE OWNER ACCOUNT'))),
+        const SizedBox(height: 8),
+        const Text('No password is required. Use your one-time Owner authorization.',
+          textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
       ],
-      const SizedBox(height: 12),
-      TextField(controller: password, obscureText: obscure, decoration: InputDecoration(labelText: setupMode ? 'Create Owner password' : 'Owner password', border: const OutlineInputBorder(), suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => obscure = !obscure)))),
-      if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
-      const SizedBox(height: 18),
-      FilledButton(onPressed: busy ? null : authenticate, child: Padding(padding: const EdgeInsets.all(13), child: Text(busy ? 'SECURELY CONNECTING…' : setupMode ? 'CREATE OWNER ACCOUNT' : 'SIGN IN'))),
-      TextButton(onPressed: busy ? null : () => setState(() { setupMode = !setupMode; error = null; }), child: Text(setupMode ? 'Already set up? Sign in' : 'First time? Set up Owner account')),
-      const SizedBox(height: 8),
-      const Text('Password verification happens on the secure Firebase backend. Only a salted hash is stored.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
-    ])),
+    )),
   )));
 }
 
