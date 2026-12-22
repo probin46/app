@@ -37,6 +37,9 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Restore missing Android project scaffolding
+        run: flutter create --platforms=android --org com.lumachat .
+
       - name: Resolve Flutter dependencies
         run: flutter pub get
 
