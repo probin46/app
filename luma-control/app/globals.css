@@ -12,3 +12,14 @@ form{display:grid;gap:10px}label{font-size:12px;color:#c5c8d6;margin-top:8px}.id
 @media(max-width:650px){.console{display:block}.sidebar{min-height:0;padding:13px 12px;border-right:0;border-bottom:1px solid var(--line)}.side-brand{padding:0 4px 12px}.sidebar nav{display:flex;overflow:auto;gap:4px}.nav-item{white-space:nowrap;padding:9px}.side-label,.side-bottom{display:none}.main-panel{padding:20px 14px}.topbar{align-items:flex-start}.top-actions{gap:6px}.secure-pill{display:none}.welcome{padding:22px}.welcome h1{font-size:22px}.welcome-orb{width:55px;height:55px;font-size:28px}.metric-grid{gap:8px}.metric-card{padding:13px}.metric-card strong{font-size:25px}.module-grid{grid-template-columns:repeat(2,1fr)}.auth-card{padding:26px 22px}}
 
 .action-row{display:flex;gap:9px;align-items:center;margin:14px 0;flex-wrap:wrap}.action-row input{flex:1;min-width:150px}.workspace>input,.workspace>textarea{display:block;margin:12px 0}.workspace textarea{width:100%;min-height:120px;resize:vertical;border:1px solid var(--line);background:#0c101b;border-radius:10px;padding:13px;color:var(--text);font:13px Arial,system-ui,sans-serif}.workspace select{border:1px solid var(--line);background:#0c101b;color:var(--text);border-radius:10px;padding:12px}.result-output{white-space:pre-wrap;overflow:auto;max-height:460px;background:#090d16;border:1px solid var(--line);border-radius:12px;padding:14px;color:#b9d8d0;font-size:11px;line-height:1.55;margin-top:18px}.refresh:disabled{opacity:.5;cursor:wait}
+
+.notice{color:#a9e7ce;background:#142c28;border:1px solid #28594d;padding:11px 13px;border-radius:10px;font-size:12px}
+.table-wrap{width:100%;overflow:auto;margin-top:20px;border:1px solid var(--line);border-radius:12px}
+.table-wrap table{border-collapse:collapse;width:100%;min-width:620px;font-size:11px}
+.table-wrap th,.table-wrap td{text-align:left;padding:12px;border-bottom:1px solid var(--line);vertical-align:top;max-width:260px;overflow-wrap:anywhere}
+.table-wrap th{position:sticky;top:0;background:#171c2c;color:#c8c0e8;text-transform:capitalize;letter-spacing:.3px}
+.table-wrap td{color:#c1c7d6}
+.table-wrap tr:last-child td{border-bottom:0}
+.refresh.danger{border-color:#713746;color:#ffb7c0;background:#28151e}
+.working{color:#b9a8f7;font-size:12px;margin-top:16px}
+@media(max-width:650px){.action-row{align-items:stretch}.action-row button{flex:1}.action-row input,.action-row select{min-width:100%}.table-wrap{margin-left:-4px;width:calc(100% + 8px)}}
