@@ -14,7 +14,7 @@ const firebaseConfig = {
 };
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const OWNER_EMAIL = "support.lumachat@gmail.com";
+const OWNER_EMAIL = "nextechince@gmail.com";
 
 type Metrics = { users: number; premium: number; communities: number; reports: number };
 type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
