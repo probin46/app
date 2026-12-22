@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/invitation_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
@@ -40,6 +41,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   }
 
   Future<void> _pickGroupPhoto() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Media uploads are temporarily disabled by Luma.')));
+      return;
+    }
     final asset = await showLumaGalleryPicker(
       context,
       title: 'Choose group photo',
@@ -124,6 +130,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   }
 
   Future<void> _createGroup() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('groups_enabled') || remote.groupCreationRestricted || remote.isBanned) {
+      _showError('Group and channel creation is currently unavailable for this account.');
+      return;
+    }
     if (_nameController.text.trim().isEmpty) {
       _showError('Please enter a group name');
       return;
