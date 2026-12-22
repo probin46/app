@@ -476,7 +476,7 @@ class ChatProvider extends ChangeNotifier {
         if (!targetSnap.exists) return;
 
         final userData = userSnap.data() ?? <String, dynamic>{};
-        final premium = hasVerifiedPremium(userData);
+        final premium = await hasVerifiedPremiumForCurrentUser(userData);
         final limit = premium ? 10 : 5;
         final targetData = targetSnap.data() ?? <String, dynamic>{};
         final participantsData = targetData['participants_data'];
