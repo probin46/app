@@ -2,6 +2,7 @@ package com.lumachat.app
 
 import android.media.MediaRecorder
 import android.content.Intent
+import android.content.ComponentName
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -37,6 +38,40 @@ MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/secu
             result.success(null)
         } else result.notImplemented()
     }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/icon")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "setAppIcon") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val selected = call.argument<String>("icon")?.lowercase() ?: "default"
+                val aliases = mapOf(
+                    "default" to "$packageName.MainActivityDefault",
+                    "gold" to "$packageName.MainActivityGold",
+                    "neon" to "$packageName.MainActivityNeon"
+                )
+                if (!aliases.containsKey(selected)) {
+                    result.error("INVALID_ICON", "Unknown Luma app icon", null)
+                    return@setMethodCallHandler
+                }
+                try {
+                    aliases.forEach { (key, className) ->
+                        val state = if (key == selected)
+                            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        else
+                            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                        packageManager.setComponentEnabledSetting(
+                            ComponentName(this, className),
+                            state,
+                            android.content.pm.PackageManager.DONT_KILL_APP
+                        )
+                    }
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ICON_SWITCH_FAILED", e.message, null)
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.lumachat.app/pip")
             .setMethodCallHandler { call, result ->
