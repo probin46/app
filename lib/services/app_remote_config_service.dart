@@ -71,8 +71,15 @@ class AppRemoteConfigService extends ChangeNotifier {
       (snapshot) {
         final published = snapshot.docs
             .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
-            .where((item) => item['status'] == 'published' &&
-                (item['audience'] == null || item['audience'] == 'all'))
+            .where((item) {
+              if (item['status'] != 'published' ||
+                  (item['audience'] != null && item['audience'] != 'all')) {
+                return false;
+              }
+              final expiry = item['expires_at'];
+              return expiry is! Timestamp ||
+                  expiry.millisecondsSinceEpoch > DateTime.now().millisecondsSinceEpoch;
+            })
             .toList();
         published.sort((a, b) {
           int time(Map<String, dynamic> item) {
