@@ -2,13 +2,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/invitation_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 class CreateChannelScreen extends StatefulWidget {
   const CreateChannelScreen({super.key});
@@ -39,9 +39,13 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
   }
 
   Future<void> _pickChannelPhoto() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-    if (pickedFile == null) return;
+    final asset = await showLumaGalleryPicker(context, title: 'Choose channel photo');
+    if (asset == null || !mounted) return;
+    final pickedFile = await asset.originFile;
+    if (pickedFile == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open selected photo')));
+      return;
+    }
 
     setState(() => _isLoading = true);
 
