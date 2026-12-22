@@ -42,6 +42,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
+import '../../services/premium_access.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1159,9 +1160,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       return;
     }
     final size = await file.length();
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     if (size > limit) {
-      _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+      _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium for >200MB');
       return;
     }
 
