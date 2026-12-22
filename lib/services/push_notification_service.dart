@@ -171,6 +171,14 @@ class PushNotificationService {
       final mutedChats = settings['muted_chats'];
       if (mutedChats is List && mutedChats.map((e) => e.toString()).contains(chatId)) return false;
 
+      final chatSnapshot = await _firestore.collection('chats').doc(chatId).get();
+      final chatData = chatSnapshot.data() ?? const <String, dynamic>{};
+      final mutedFor = chatData['muted_for'];
+      if (mutedFor is List && mutedFor.map((e) => e.toString()).contains(uid)) return false;
+      final participantsData = chatData['participants_data'];
+      if (participantsData is Map && participantsData[uid] is Map &&
+          (participantsData[uid] as Map)['is_muted'] == true) return false;
+
       final messageId = (data['messageId'] ?? data['message_id'] ?? '').toString();
       if (messageId.isNotEmpty) {
         final messageSnapshot = await _firestore.collection('chats').doc(chatId)
