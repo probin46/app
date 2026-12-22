@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,6 +15,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   bool _isPremium = false;
   bool _isLoading = true;
   int _selectedPlanIndex = 0; // 0 = Monthly, 1 = Yearly
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _premiumSubscription;
 
   @override
   void initState() {
@@ -24,16 +26,25 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   void _checkPremiumStatus() {
     final uid = Provider.of<LumaAuthProvider>(context, listen: false).user?.uid ??
         Provider.of<LumaAuthProvider>(context, listen: false).mockUserId;
-    if (uid == null) return;
+    if (uid == null || uid.isEmpty) {
+      _isLoading = false;
+      return;
+    }
 
-    FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) {
-      if (mounted && doc.exists) {
+    _premiumSubscription = FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) {
+      if (mounted) {
         setState(() {
           _isPremium = doc.data()?['is_premium'] == true;
           _isLoading = false;
         });
       }
-    });
+    }, onError: (_) { if (mounted) setState(() => _isLoading = false); });
+  }
+
+  @override
+  void dispose() {
+    _premiumSubscription?.cancel();
+    super.dispose();
   }
 
   // Dynamic Pricing based on location
@@ -126,7 +137,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
 
                   _buildCategoryTitle(theme, 'Chat & Reactions'),
                   _buildBenefitRow(Icons.emoji_emotions, 'Unlimited Reactions', 'Access to 100+ custom emojis and reactions.'),
-                  _buildBenefitRow(Icons.folder_special, 'Unlimited Chat Folders', 'Create unlimited custom folders.'),
+                  _buildBenefitRow(Icons.folder_special, 'Premium Chat Folders', 'Create up to 20 custom chat folders.'),
                   _buildBenefitRow(Icons.schedule, 'Schedule Messages', 'Schedule messages to be sent at a specific time.'),
                   _buildBenefitRow(Icons.push_pin, 'Pin up to 10 Chats', 'Pin more chats to the top of your list.'),
 
@@ -143,7 +154,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Monthly',
-                            price: _getLocalPrice(4.99),
+                            price: _getLocalPrice(2.00),
                             subtitle: 'per month',
                             isSelected: _selectedPlanIndex == 0,
                             onTap: () => setState(() => _selectedPlanIndex = 0),
@@ -153,8 +164,8 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Yearly',
-                            price: _getLocalPrice(39.99),
-                            subtitle: 'Save 33%',
+                            price: _getLocalPrice(20.00),
+                            subtitle: 'Save 17%',
                             isSelected: _selectedPlanIndex == 1,
                             onTap: () => setState(() => _selectedPlanIndex = 1),
                           ),
@@ -177,12 +188,12 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () {},
-                      child: const Text('Restore Purchases', style: TextStyle(color: Colors.grey)),
+                      onPressed: null,
+                      child: const Text('Restore Purchases (not available yet)', style: TextStyle(color: Colors.grey)),
                     ),
                   ] else ...[
                     ElevatedButton(
-                      onPressed: () {},
+                      onPressed: null,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.transparent,
                         foregroundColor: Colors.red,
@@ -190,7 +201,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: const Text('Cancel Subscription'),
+                      child: const Text('Subscription management unavailable'),
                     ),
                   ],
                   const SizedBox(height: 48),
