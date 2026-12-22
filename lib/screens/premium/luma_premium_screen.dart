@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,6 +16,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   bool _isPremium = false;
   bool _isLoading = true;
   int _selectedPlanIndex = 0; // 0 = Monthly, 1 = Yearly
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _premiumSubscription;
 
   @override
   void initState() {
@@ -22,18 +25,32 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   }
 
   void _checkPremiumStatus() {
-    final uid = Provider.of<LumaAuthProvider>(context, listen: false).user?.uid ??
-        Provider.of<LumaAuthProvider>(context, listen: false).mockUserId;
-    if (uid == null) return;
-
-    FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) {
-      if (mounted && doc.exists) {
-        setState(() {
-          _isPremium = doc.data()?['is_premium'] == true;
-          _isLoading = false;
-        });
-      }
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    final uid = auth.user?.uid ?? auth.mockUserId;
+    if (uid == null || uid.isEmpty) {
+      _isLoading = false;
+      return;
+    }
+    _premiumSubscription = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .snapshots()
+        .listen((doc) {
+      if (!mounted) return;
+      setState(() {
+        _isPremium = doc.data()?['is_premium'] == true;
+        _isLoading = false;
+      });
+    }, onError: (error) {
+      debugPrint('Premium status load failed: $error');
+      if (mounted) setState(() => _isLoading = false);
     });
+  }
+
+  @override
+  void dispose() {
+    _premiumSubscription?.cancel();
+    super.dispose();
   }
 
   @override
