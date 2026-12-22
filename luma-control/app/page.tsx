@@ -56,6 +56,7 @@ export default function Home() {
   const [email, setEmail] = useState(OWNER_EMAIL);
   const [password, setPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
+  const [authProvisioning, setAuthProvisioning] = useState(false);
   const [tab, setTab] = useState<Tab>("Overview");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [query, setQuery] = useState("");
@@ -96,7 +97,7 @@ export default function Home() {
   }
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || authProvisioning) return;
     let active = true;
     (async () => {
       try {
@@ -107,7 +108,7 @@ export default function Home() {
       }
     })();
     return () => { active = false; };
-  }, [user]);
+  }, [user, authProvisioning]);
 
   async function callAdmin<T = Record<string, unknown>>(data: Record<string, unknown>): Promise<T> {
     return adminRequest<T>(data);
@@ -129,7 +130,7 @@ export default function Home() {
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLoginBusy(true); setError(""); setNotice("");
+    setLoginBusy(true); setAuthProvisioning(true); setError(""); setNotice("");
     try {
       const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
       await adminRequest<{ success: boolean }>({ action: "bootstrap" });
@@ -141,6 +142,7 @@ export default function Home() {
       setError(errorText(e));
       if (auth.currentUser) await signOut(auth).catch(() => {});
     } finally {
+      setAuthProvisioning(false);
       setLoginBusy(false);
     }
   }
