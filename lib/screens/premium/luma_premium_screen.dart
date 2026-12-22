@@ -184,12 +184,12 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () {},
-                      child: const Text('Restore Purchases', style: TextStyle(color: Colors.grey)),
+                      onPressed: null,
+                      child: const Text('Restore purchases (not available yet)'),
                     ),
                   ] else ...[
                     ElevatedButton(
-                      onPressed: () {},
+                      onPressed: null,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.transparent,
                         foregroundColor: Colors.red,
@@ -197,7 +197,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: const Text('Cancel Subscription'),
+                      child: const Text('Subscription management unavailable'),
                     ),
                   ],
                   const SizedBox(height: 48),
@@ -296,7 +296,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
     
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Google Play Billing will open here once your developer account is active.'),
+        content: Text('Luma Premium purchases are not available yet because Google Play Billing has not been connected.'),
       ),
     );
   }
