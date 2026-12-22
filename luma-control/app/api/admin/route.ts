@@ -199,6 +199,16 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await ref.set({status:"resolved",resolution:String(data.resolution||"").slice(0,500),resolved_by:actor.uid,resolved_at:FieldValue.serverTimestamp()},{merge:true});
     await audit(db,actor,"report_resolved",reportId); return {success:true};
   }
+  if (action === "app_flags_list") {
+    if(!allowed(role,["owner","admin"])) fail("App control permission required.",403);
+    const snap=await db.collection("app_remote_config").get();
+    return { flags:snap.docs.map(doc=>({id:doc.id,...doc.data()})) };
+  }
+  if (action === "support_tickets_list") {
+    if(!allowed(role,["owner","admin","support"])) fail("Support permission required.",403);
+    const snap=await db.collection("support_tickets").orderBy("created_at","desc").limit(100).get();
+    return { tickets:snap.docs.map(doc=>({id:doc.id,...doc.data()})) };
+  }
   if (action === "app_flag_set") {
     if(!allowed(role,["owner","admin"])) fail("App control permission required.",403);
     const key=String(data.key||"").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80); if(!key) fail("Feature key required.");
