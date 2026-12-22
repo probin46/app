@@ -967,8 +967,9 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                 final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
                 return _RemoteFeatureGate(
                   featureKey: 'messaging_enabled',
+                  additionalFeatureKeys: const ['groups_enabled'],
                   restricted: (remote) => remote.messagingRestricted,
-                  disabledMessage: 'Messaging is unavailable for this account or has been disabled by Luma.',
+                  disabledMessage: 'Group and channel messaging is currently unavailable.',
                   child: GroupChatScreen(
                     chatId: args?['chatId'] ?? '',
                     chatName: args?['chatName'] ?? 'Group',
@@ -999,8 +1000,9 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                 final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
                 return _RemoteFeatureGate(
                   featureKey: 'messaging_enabled',
+                  additionalFeatureKeys: const ['groups_enabled'],
                   restricted: (remote) => remote.messagingRestricted,
-                  disabledMessage: 'Messaging is unavailable for this account or has been disabled by Luma.',
+                  disabledMessage: 'Group and channel messaging is currently unavailable.',
                   child: ChannelChatScreen(
                     channelId: args?['channelId'] as String? ?? '',
                     channelName: args?['channelName'] as String? ?? 'Channel',
@@ -1035,10 +1037,12 @@ class _RemoteFeatureGate extends StatelessWidget {
     required this.featureKey,
     required this.child,
     this.restricted,
+    this.additionalFeatureKeys = const [],
     this.disabledMessage = 'This feature is temporarily unavailable.',
   });
 
   final String featureKey;
+  final List<String> additionalFeatureKeys;
   final Widget child;
   final bool Function(AppRemoteConfigService)? restricted;
   final String disabledMessage;
@@ -1048,6 +1052,7 @@ class _RemoteFeatureGate extends StatelessWidget {
     return Consumer<AppRemoteConfigService>(
       builder: (context, remote, _) {
         final blocked = !remote.featureAllowed(featureKey) ||
+            additionalFeatureKeys.any((key) => !remote.featureAllowed(key)) ||
             remote.isBanned ||
             (restricted?.call(remote) ?? false);
         if (!blocked) return child;
