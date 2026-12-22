@@ -36,7 +36,7 @@ class _AIChatbotScreenState extends State<AIChatbotScreen> {
     final userDoc = uid == null
         ? null
         : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-    if (!hasVerifiedPremium(userDoc?.data())) {
+    if (!await hasVerifiedPremiumForCurrentUser(userDoc?.data())) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Luma AI Chat is included with verified Premium.')),
