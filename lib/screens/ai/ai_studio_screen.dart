@@ -44,7 +44,7 @@ class _AIStudioScreenState extends State<AIStudioScreen> {
     final userDoc = uid == null
         ? null
         : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-    if (!hasVerifiedPremium(userDoc?.data())) {
+    if (!await hasVerifiedPremiumForCurrentUser(userDoc?.data())) {
       if (mounted) setState(() => _error = 'Luma AI Studio is included with verified Premium.');
       return;
     }
