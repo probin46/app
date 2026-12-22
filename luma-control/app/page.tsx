@@ -17,15 +17,16 @@ const auth = getAuth(app);
 const OWNER_EMAIL = "nextechince@gmail.com";
 
 type Metrics = { users: number; premium: number; communities: number; reports: number };
-type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
+type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
 type RecordRow = Record<string, unknown>;
 
-const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Official Status", "App Control", "Broadcast", "Audit Log"];
+const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Audit Log"];
 const moduleCopy: Record<Tab, string> = {
   Overview: "Live platform metrics and service health.",
   Users: "Find accounts, inspect profiles, and apply account controls.",
   Premium: "Grant or revoke time-limited administrative Premium access.",
   Moderation: "Review reports and enforce account restrictions.",
+  Support: "Review customer tickets and update their status.",
   "Official Status": "Prepare official Luma status posts.",
   "App Control": "Manage remote feature flags for the app.",
   Broadcast: "Prepare announcements for the Luma audience.",
@@ -43,7 +44,7 @@ function errorText(error: unknown) {
 function asRows(data: unknown): RecordRow[] {
   if (!data || typeof data !== "object") return [];
   const value = data as Record<string, unknown>;
-  for (const key of ["users", "reports", "entries", "statuses"]) {
+  for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets"]) {
     if (Array.isArray(value[key])) return value[key] as RecordRow[];
   }
   return [];
@@ -185,7 +186,7 @@ export default function Home() {
     }
   }
 
-  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list") {
+  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list") {
     setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
     try {
       const response = await callAdmin<Record<string, unknown>>({ action, limit: 100 });
@@ -205,6 +206,10 @@ export default function Home() {
       ? ["uid", "email", "username", "display_name", "account_status", "luma_premium", "created_at"]
       : tab === "Moderation"
       ? ["id", "type", "reason", "reporter_uid", "reported_uid", "status", "created_at"]
+      : tab === "Support"
+      ? ["id", "subject", "user_uid", "status", "assigned_to", "created_at"]
+      : tab === "App Control"
+      ? ["id", "enabled", "updated_by", "updated_at"]
       : ["created_at", "actor_email", "actor_role", "action", "target"];
     const keys = Object.keys(rows[0]);
     return [...preferred.filter(key => keys.includes(key)), ...keys.filter(key => !preferred.includes(key))].slice(0, 7);
@@ -281,9 +286,35 @@ export default function Home() {
 
           {tab === "Moderation" && <><button className="refresh" disabled={busy} onClick={() => loadList("reports_list")}>Load open reports</button><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Report ID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Resolution note" /><button className="refresh" disabled={busy || !query.trim() || !reason.trim()} onClick={() => runAction({ action: "report_resolve", reportId: query, resolution: reason })}>Resolve report</button></div></>}
 
+          {tab === "Support" && <>
+            <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("support_tickets_list")}>Load support tickets</button></div>
+            <div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Ticket ID" /><select value={duration} onChange={e => setDuration(e.target.value)}><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="escalated">Escalated</option></select><button className="refresh primary-action" disabled={busy || !query.trim()} onClick={() => runAction({ action: "support_ticket_update", ticketId: query, status: duration })}>Update ticket</button></div>
+          </>}
           {tab === "Official Status" && <><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Official status content" maxLength={2000} /><div className="action-row"><button className="refresh primary-action" disabled={busy || !body.trim()} onClick={() => runAction({ action: "official_status_publish", body })}>Publish official status</button><button className="refresh" disabled={busy} onClick={() => loadList("official_status_list")}>View published statuses</button></div><p className="hint">Published text appears in the app’s Status feed for 24 hours. Review the wording before publishing.</p></>}
 
-          {tab === "App Control" && <><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Feature flag key" /><select value={flagEnabled ? "enabled" : "disabled"} onChange={e => setFlagEnabled(e.target.value === "enabled")}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><button className="refresh" disabled={busy || !query.trim()} onClick={() => runAction({ action: "app_flag_set", key: query, enabled: flagEnabled })}>Save feature flag</button></div></>}
+          {tab === "App Control" && <>
+            <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("app_flags_list")}>Load current controls</button></div>
+            <div className="module-grid">
+              {[
+                ["maintenance_mode", "Maintenance mode"],
+                ["messaging_enabled", "Messaging"],
+                ["calls_enabled", "Voice & video calls"],
+                ["groups_enabled", "Groups & channels"],
+                ["status_enabled", "Status"],
+                ["ai_enabled", "Luma AI"],
+                ["media_uploads_enabled", "Media uploads"],
+                ["new_signups_enabled", "New registrations"]
+              ].map(([key, label]) => {
+                const saved = rows.find(row => row.id === key);
+                const enabled = saved ? saved.enabled === true : key === "maintenance_mode" ? false : true;
+                return <article className="metric-card" key={key}>
+                  <div className="metric-top"><span>{label}</span><span className={enabled ? "good" : "danger"}>{enabled ? "ON" : "OFF"}</span></div>
+                  <button className={enabled ? "refresh danger" : "refresh primary-action"} disabled={busy} onClick={async () => { await runAction({ action: "app_flag_set", key, enabled: !enabled }); await loadList("app_flags_list"); }}>{enabled ? "Disable" : "Enable"}</button>
+                </article>;
+              })}
+            </div>
+            <p className="hint">Controls update connected app sessions live. Maintenance mode is off unless explicitly enabled; other features default on until disabled.</p>
+          </>}
 
           {tab === "Broadcast" && <><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Announcement title" maxLength={120} /><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Announcement message" maxLength={2000} /><div className="action-row"><button className="refresh" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_draft", title, body, audience: "all" })}>Save broadcast draft</button><button className="refresh primary-action" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_publish", title, body, audience: "all" })}>Publish to app now</button></div><p className="hint">Published announcements appear live at the top of the Luma app. Drafts remain private.</p></>}
 
