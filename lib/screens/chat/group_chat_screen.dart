@@ -517,6 +517,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     _contactSearch.dispose();
     _musicSearch.dispose();
     _audioPlayer.dispose();
+    _voiceTts.stop();
     _audioRecorder.cancel();
     for (final c in _dlClients.values) {
       c.close();
@@ -3149,7 +3150,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       _openMedia(m);
                     }),
                   if (_isMePremium && ['audio', 'voice'].contains((m['type'] ?? '').toString().toLowerCase()))
-                    _menuTile(Icons.transcribe, 'Transcribe voice note', () {
+                    _menuTile(Icons.text_snippet, 'Transcribe voice note', () {
                       close();
                       _transcribeVoiceMessage(m);
                     }),
