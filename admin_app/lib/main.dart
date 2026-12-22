@@ -1,0 +1,194 @@
+import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+
+const firebaseOptions = FirebaseOptions(
+  apiKey: 'AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0',
+  appId: '1:162763403110:android:4a6cc9d38b387b663ea2a7',
+  messagingSenderId: '162763403110',
+  projectId: 'luma-chat-2b103',
+  storageBucket: 'luma-chat-2b103.firebasestorage.app',
+);
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: firebaseOptions);
+  runApp(const LumaAdminApp());
+}
+
+class LumaAdminApp extends StatelessWidget {
+  const LumaAdminApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Luma Admin',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData.dark(useMaterial3: true).copyWith(
+      scaffoldBackgroundColor: const Color(0xff090b12),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8b72ff), brightness: Brightness.dark),
+      cardTheme: const CardThemeData(color: Color(0xff151927), margin: EdgeInsets.zero),
+    ),
+    home: const Gate(),
+  );
+}
+
+class Gate extends StatelessWidget {
+  const Gate({super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder<User?>(
+    stream: FirebaseAuth.instance.authStateChanges(),
+    builder: (context, snap) {
+      if (snap.connectionState == ConnectionState.waiting) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return snap.data == null ? const SignInPage() : const AdminHome();
+    },
+  );
+}
+
+class SignInPage extends StatefulWidget {
+  const SignInPage({super.key});
+  @override State<SignInPage> createState() => _SignInPageState();
+}
+class _SignInPageState extends State<SignInPage> {
+  final email = TextEditingController();
+  final password = TextEditingController();
+  bool busy = false, obscure = true;
+  String? error;
+  Future<void> signIn() async {
+    setState(() { busy = true; error = null; });
+    try {
+      await FirebaseAuth.instance.signInWithEmailAndPassword(email: email.text.trim(), password: password.text);
+      final user = FirebaseAuth.instance.currentUser!;
+      await user.getIdToken(true);
+      final token = await user.getIdTokenResult();
+      if (token.claims?['luma_admin_role'] == null) {
+        try {
+          await FirebaseFunctions.instance.httpsCallable('adminBootstrapOwner').call();
+          await user.getIdToken(true);
+        } catch (_) {
+          await FirebaseAuth.instance.signOut();
+          throw Exception('This account is not provisioned as a Luma administrator. Ask the Owner to grant access.');
+        }
+      }
+    } catch (e) { error = e.toString().replaceFirst('Exception: ', ''); }
+    if (mounted) setState(() => busy = false);
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(body: Center(child: ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 420),
+    child: Padding(padding: const EdgeInsets.all(28), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Icon(Icons.shield_moon, size: 58, color: Color(0xffa995ff)),
+      const SizedBox(height: 18),
+      const Text('LUMA ADMIN', textAlign: TextAlign.center, style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: 2)),
+      const SizedBox(height: 7),
+      const Text('Secure platform command centre', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
+      const SizedBox(height: 30),
+      TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Owner / admin email', border: OutlineInputBorder())),
+      const SizedBox(height: 12),
+      TextField(controller: password, obscureText: obscure, decoration: InputDecoration(labelText: 'Password', border: const OutlineInputBorder(), suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => obscure = !obscure)))),
+      if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
+      const SizedBox(height: 18),
+      FilledButton(onPressed: busy ? null : signIn, child: Padding(padding: const EdgeInsets.all(13), child: Text(busy ? 'SECURE SIGN IN…' : 'SIGN IN'))),
+      const SizedBox(height: 12),
+      const Text('Access is verified by server-issued Firebase admin claims. Credentials are never stored in this app.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
+    ])),
+  )));
+}
+
+class AdminHome extends StatefulWidget {
+  const AdminHome({super.key});
+  @override State<AdminHome> createState() => _AdminHomeState();
+}
+class _AdminHomeState extends State<AdminHome> {
+  String role = 'Checking…';
+  Map<String, dynamic> metrics = {};
+  bool loading = true;
+  String? issue;
+  final search = TextEditingController();
+  @override void initState() { super.initState(); load(); }
+  Future<void> load() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser!;
+      final token = await user.getIdTokenResult(true);
+      final claims = token.claims ?? {};
+      final r = claims['luma_admin_role']?.toString();
+      if (r == null) throw Exception('No administrator role is assigned.');
+      role = r;
+      final response = await FirebaseFunctions.instance.httpsCallable('adminDashboard').call();
+      metrics = Map<String, dynamic>.from(response.data as Map);
+    } catch (e) { issue = e.toString(); }
+    if (mounted) setState(() => loading = false);
+  }
+  Future<void> action(String name, Map<String, dynamic> data) async {
+    try {
+      await FirebaseFunctions.instance.httpsCallable('adminAction').call({'action':name, ...data});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Request completed.')));
+      await load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Action failed: $e')));
+    }
+  }
+  void module(String key) {
+    final descriptions = <String,String>{
+      'Users':'Search accounts, inspect account state, warnings, restrictions and ban history.',
+      'Premium':'Review entitlement status and request time-limited admin grants or revocations.',
+      'Official Status':'Publish view-only verified Luma Official updates to Stories and the official conversation.',
+      'Moderation':'Review reports, handle appeals, restrict abusive accounts and audit decisions.',
+      'Analytics':'Registration, engagement, Premium and platform usage metrics.',
+      'App Control':'Feature flags, maintenance mode, supported versions and upload limits.',
+      'Promotions':'Campaigns, referral rewards, promo codes and redemption monitoring.',
+      'Support':'Support queue, assignment, escalation and resolution history.',
+      'Devices & Sessions':'Review registered devices and revoke compromised sessions.',
+      'Admin Accounts':'Owner-managed roles, suspension and access removal.',
+      'Broadcast':'Targeted platform announcements and audience selection.',
+      'Emergency Mode':'Publish urgent security or maintenance notices.',
+      'Live Monitor':'Service health, delivery failures and error monitoring.',
+      'Audit Log':'Immutable record of administrative actions.',
+    };
+    showModalBottomSheet(context:context, isScrollControlled:true, backgroundColor:const Color(0xff151927), builder:(ctx)=>Padding(
+      padding: EdgeInsets.fromLTRB(22,22,22,MediaQuery.of(ctx).viewInsets.bottom+28),
+      child: Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(key,style:const TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
+        const SizedBox(height:12), Text(descriptions[key] ?? 'Administration module'),
+        const SizedBox(height:18),
+        if (key == 'Users') TextField(controller:search,decoration:const InputDecoration(labelText:'UID / email / username',border:OutlineInputBorder())),
+        if (key == 'Users') const SizedBox(height:10),
+        if (key == 'Users') FilledButton(onPressed:()=>action('user_lookup',{'query':search.text.trim()}),child:const Text('Search account')),
+        if (key == 'Premium') Wrap(spacing:8,children:[7,30,90,365].map((d)=>ActionChip(label:Text('Grant $d days'),onPressed:()=>action('premium_grant_request',{'days':d}))).toList()),
+        if (key == 'Official Status') FilledButton(onPressed:()=>action('official_status_draft',{'placement':'stories_and_official_chat','publisher':'Luma Official','interaction':'view_only'}),child:const Text('Open official publishing workflow')),
+        if (key == 'Emergency Mode') FilledButton(onPressed:()=>action('emergency_draft',{}),child:const Text('Prepare emergency notice')),
+        if (key == 'Admin Accounts' && role == 'owner') FilledButton(onPressed:()=>action('admin_management_open',{}),child:const Text('Open administrator management')),
+        const SizedBox(height:10),
+        const Text('Sensitive changes are executed and validated by trusted server functions, not by the APK.',style:TextStyle(color:Colors.white38,fontSize:11)),
+      ]),
+    ));
+  }
+  @override Widget build(BuildContext context) {
+    final modules = <(String,IconData)>[
+      ('Users',Icons.people_alt),('Premium',Icons.workspace_premium),('Official Status',Icons.verified),
+      ('Moderation',Icons.gavel),('Analytics',Icons.query_stats),('App Control',Icons.tune),
+      ('Promotions',Icons.card_giftcard),('Support',Icons.support_agent),('Devices & Sessions',Icons.devices),
+      ('Admin Accounts',Icons.admin_panel_settings),('Broadcast',Icons.campaign),('Emergency Mode',Icons.warning_amber),
+      ('Live Monitor',Icons.monitor_heart),('Audit Log',Icons.receipt_long),
+    ];
+    return Scaffold(appBar:AppBar(title:const Text('Luma Admin'),actions:[IconButton(onPressed:()=>FirebaseAuth.instance.signOut(),icon:const Icon(Icons.logout))]),
+      body:RefreshIndicator(onRefresh:load,child:ListView(padding:const EdgeInsets.all(16),children:[
+        Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(gradient:const LinearGradient(colors:[Color(0xff33275e),Color(0xff17203a)]),borderRadius:BorderRadius.circular(20)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('PLATFORM OVERVIEW',style:TextStyle(letterSpacing:1.5,color:Colors.white70,fontSize:11)),
+          const SizedBox(height:8),Text('Welcome, $role',style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+          const SizedBox(height:5),Text(FirebaseAuth.instance.currentUser?.email ?? '',style:const TextStyle(color:Colors.white70)),
+        ])),
+        const SizedBox(height:16),
+        if (loading) const Center(child:Padding(padding:EdgeInsets.all(20),child:CircularProgressIndicator())),
+        if (issue != null) Card(child:Padding(padding:const EdgeInsets.all(14),child:Text('Dashboard data unavailable: $issue'))),
+        GridView.count(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),crossAxisCount:2,childAspectRatio:1.75,crossAxisSpacing:10,mainAxisSpacing:10,children:[
+          metric('Users',metrics['users']),metric('Premium',metrics['premium']),metric('Groups / Channels',metrics['communities']),metric('Reports',metrics['reports']),
+        ]),
+        const SizedBox(height:22),const Text('COMMAND MODULES',style:TextStyle(fontSize:12,letterSpacing:1.4,color:Colors.white60)),
+        const SizedBox(height:12),
+        GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),itemCount:modules.length,gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:2,mainAxisSpacing:10,crossAxisSpacing:10,childAspectRatio:1.4),itemBuilder:(ctx,i)=>InkWell(onTap:()=>module(modules[i].$1),borderRadius:BorderRadius.circular(16),child:Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[Icon(modules[i].$2,color:const Color(0xffb7a5ff),size:26),const SizedBox(height:10),Text(modules[i].$1,style:const TextStyle(fontWeight:FontWeight.w700)),const SizedBox(height:3),const Text('Open module',style:TextStyle(color:Colors.white38,fontSize:11))]))))),
+        const SizedBox(height:16),const Text('Owner account provisioning uses the allowlisted email and server-issued claims. No privileged service credentials are bundled.',style:TextStyle(color:Colors.white38,fontSize:11)),
+      ])));
+  }
+  Widget metric(String label,dynamic value)=>Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[Text(label,style:const TextStyle(color:Colors.white60,fontSize:12)),const SizedBox(height:5),Text(value?.toString() ?? '—',style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold))])));
+}
