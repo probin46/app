@@ -778,12 +778,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   // LISTENERS
   // ═══════════════════════════════════════════════════════════════════════
   void _listenToMe() {
-    _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) {
+    _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) async {
       final d = doc.data();
       if (!mounted || d == null) return;
+      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(d);
+      if (!mounted) return;
       setState(() {
         _myData = d;
-        _isMePremium = hasVerifiedPremium(d);
+        _isMePremium = verifiedPremium;
         final b = d['blocked_users'];
         _myBlocked = b is List ? b.map((e) => e.toString()).toList() : [];
       });
