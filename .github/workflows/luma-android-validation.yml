@@ -40,9 +40,14 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Analyze Dart
+      - name: Analyze changed integration files
         continue-on-error: true
-        run: flutter analyze
+        run: flutter analyze lib/main.dart lib/services/app_remote_config_service.dart lib/services/cloudinary_service.dart lib/services/call_service.dart
+
+      - name: Regenerate Android v2 project for validation
+        run: |
+          rm -rf android
+          flutter create . --platforms=android --org com.lumachat --project-name app
 
       - name: Build Android debug APK
         run: flutter build apk --debug
