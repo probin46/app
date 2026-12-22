@@ -1,12 +1,36 @@
 import 'dart:math';
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class CallService {
   static String? _appId;
 
   static void initialize(String appId) {
     _appId = appId;
+  }
+
+  /// Enforce Owner call controls even when a call is started outside the
+  /// standard /calls route (for example, from a chat or profile shortcut).
+  static Future<void> _assertCallsAllowed() async {
+    final flag = await FirebaseFirestore.instance
+        .collection('app_remote_config')
+        .doc('calls_enabled')
+        .get();
+    if (flag.exists && flag.data()?['enabled'] != true) {
+      throw StateError('Calling has been disabled by Luma.');
+    }
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final user = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    final data = user.data() ?? <String, dynamic>{};
+    if (data['account_status'] == 'banned') {
+      throw StateError('This account has been disabled.');
+    }
+    if (data['calling_restricted'] == true) {
+      throw StateError('Calling is restricted for this account.');
+    }
   }
 
   static String generateChannelName() {
@@ -16,6 +40,7 @@ class CallService {
   }
 
   static Future<RtcEngine> createVideoClient(String channelName) async {
+    await _assertCallsAllowed();
     if (_appId == null) throw Exception('CallService not initialized');
     await [Permission.microphone, Permission.camera].request();
 
@@ -46,6 +71,7 @@ class CallService {
   }
 
   static Future<RtcEngine> createVoiceClient(String channelName) async {
+    await _assertCallsAllowed();
     if (_appId == null) throw Exception('CallService not initialized');
     await Permission.microphone.request();
 
@@ -77,6 +103,7 @@ class CallService {
     required int uid,
     required bool isVideoCall,
   }) async {
+    await _assertCallsAllowed();
     await engine.joinChannel(
       token: token,
       channelId: channelName,
