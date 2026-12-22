@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut as firebaseSignOut } from "firebase/auth";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut as firebaseSignOut } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0",
@@ -37,15 +37,10 @@ export default function Home() {
         const code = (signInError as {code?: string}).code || "";
         if (code !== "auth/user-not-found") throw signInError;
         credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
-        await sendEmailVerification(credential.user);
         await firebaseSignOut(auth);
-        throw new Error("A verification email has been sent to the Owner inbox. Verify it, then return and sign in again.");
+        throw new Error("Owner account created. Sign in using the password you just set.");
       }
-      if (!credential.user.emailVerified) {
-        await sendEmailVerification(credential.user);
-        await firebaseSignOut(auth);
-        throw new Error("Verify the link sent to the Owner email before signing in.");
-      }
+      
       const idToken = await credential.user.getIdToken(true);
       setToken(idToken); setPassword("");
       setLoaded(true);
@@ -59,10 +54,9 @@ export default function Home() {
     try {
       if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
       const credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
-      await sendEmailVerification(credential.user);
       await firebaseSignOut(auth);
       setPassword("");
-      setError("Owner account created. Check the Owner inbox and verify the email before signing in.");
+      setError("Owner account created. Sign in using the password you just set.");
     } catch (e) {
       const code = (e as {code?: string}).code || "";
       if (code === "auth/email-already-in-use") {
@@ -107,7 +101,7 @@ export default function Home() {
           <button type="button" className="logout" disabled={busy} onClick={resetPassword}>Forgot password? Send reset email</button>
           <button type="button" className="logout" disabled={busy} onClick={createOwnerAccount}>Create Owner account</button>
         </form>
-        <div className="security-note"><span className="status-dot"/> 8+ character password · Email verification required.</div>
+        <div className="security-note"><span className="status-dot"/> 8+ character password · No email verification.</div>
       </section>
     </main>
   );
