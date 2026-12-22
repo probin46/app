@@ -8,6 +8,10 @@ export const dynamic = "force-dynamic";
 
 const OWNER_EMAIL = "nextechince@gmail.com";
 const PROJECT_ID = "luma-chat-2b103";
+const FEATURE_FLAG_KEYS = new Set([
+  "maintenance_mode", "messaging_enabled", "calls_enabled", "groups_enabled",
+  "status_enabled", "ai_enabled", "media_uploads_enabled", "new_signups_enabled"
+]);
 
 function services() {
   if (!getApps().length) {
@@ -211,7 +215,7 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
   }
   if (action === "app_flag_set") {
     if(!allowed(role,["owner","admin"])) fail("App control permission required.",403);
-    const key=String(data.key||"").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80); if(!key) fail("Feature key required.");
+    const key=String(data.key||"").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80); if(!FEATURE_FLAG_KEYS.has(key)) fail("Unknown app feature control.");
     await db.collection("app_remote_config").doc(key).set({enabled:data.enabled===true,updated_by:actor.uid,updated_at:FieldValue.serverTimestamp()},{merge:true});
     await audit(db,actor,action,key,{enabled:data.enabled===true}); return {success:true};
   }
