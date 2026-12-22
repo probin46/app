@@ -280,7 +280,7 @@ exports.adminOwnerLogin = onAdminCall(async request => {
 });
 const ADMIN_ROLES = new Set(['owner', 'admin', 'moderator', 'support', 'analyst']);
 
-async function requireAdmin(request, allowed = ['owner', 'admin', 'moderator', 'support', 'analyst']) {
+async function requireAdmin(request, allowed = ['owner']) {
   if (!request.auth) throw new AdminHttpsError('unauthenticated', 'Sign in required.');
   const role = request.auth.token.luma_admin_role;
   if (!ADMIN_ROLES.has(role) || !allowed.includes(role)) {
