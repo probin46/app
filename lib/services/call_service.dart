@@ -3,6 +3,7 @@ import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class CallService {
   static String? _appId;
@@ -21,8 +22,12 @@ class CallService {
     if (flag.exists && flag.data()?['enabled'] != true) {
       throw StateError('Calling has been disabled by Luma.');
     }
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
+    var uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      final prefs = await SharedPreferences.getInstance();
+      uid = prefs.getString('mock_user_id');
+    }
+    if (uid == null || uid.isEmpty) return;
     final user = await FirebaseFirestore.instance.collection('users').doc(uid).get();
     final data = user.data() ?? <String, dynamic>{};
     if (data['account_status'] == 'banned') {
