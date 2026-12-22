@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { initializeApp, getApps } from "firebase/app";
 import {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  getAuth, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut,
   type User
 } from "firebase/auth";
 
@@ -147,6 +147,19 @@ export default function Home() {
     }
   }
 
+  async function resetOwnerPassword() {
+    setLoginBusy(true); setError(""); setNotice("");
+    try {
+      if (email.trim().toLowerCase() !== OWNER_EMAIL) throw new Error("Password reset is available only for the allowlisted Owner email.");
+      await sendPasswordResetEmail(auth, OWNER_EMAIL);
+      setNotice("Password reset email sent. Check the Owner inbox and follow its secure link.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
   async function logout() {
     await signOut(auth);
     setTab("Overview");
@@ -208,7 +221,7 @@ export default function Home() {
           <input id="owner-email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required />
           <label htmlFor="owner-password">Password</label>
           <input id="owner-password" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required />
-          <button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? "Verifying…" : "Sign in securely"}</button>
+          <button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? "Verifying…" : "Sign in securely"}</button>\n          <button className="reset-link" type="button" disabled={loginBusy} onClick={resetOwnerPassword}>Forgot password? Send reset email</button>
         </form>
         <div className="security-note"><span className="status-dot" /> Owner-only access · Firebase authentication · Server-verified permissions</div>
       </section>
