@@ -1,26 +1,57 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
-/// Live, server-controlled app settings and announcements.
-/// The Admin dashboard writes these documents; every connected app receives
-/// changes through Firestore snapshots without requiring a reinstall.
+/// Live server-controlled settings, account moderation and announcements.
 class AppRemoteConfigService extends ChangeNotifier {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _flagsSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _broadcastsSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+  StreamSubscription<User?>? _authSub;
 
   final Map<String, bool> _flags = <String, bool>{};
   Map<String, dynamic>? _latestBroadcast;
+  Map<String, dynamic> _userControls = <String, dynamic>{};
+  String? _watchedUid;
   bool _started = false;
 
   Map<String, bool> get flags => Map.unmodifiable(_flags);
   Map<String, dynamic>? get latestBroadcast =>
       _latestBroadcast == null ? null : Map.unmodifiable(_latestBroadcast!);
+  bool get isBanned => _userControls['account_status'] == 'banned';
+  bool get messagingRestricted => _userControls['messaging_restricted'] == true;
+  bool get callingRestricted => _userControls['calling_restricted'] == true;
+  bool get groupCreationRestricted =>
+      _userControls['group_creation_restricted'] == true;
 
   bool isEnabled(String key, {bool defaultValue = false}) =>
       _flags[key] ?? defaultValue;
+
+  /// Feature controls default to enabled until an Owner explicitly changes them.
+  bool featureAllowed(String key) => isEnabled(key, defaultValue: true);
+
+  void watchUser(String? uid) {
+    if (_watchedUid == uid) return;
+    _watchedUid = uid;
+    _userSub?.cancel();
+    _userControls = <String, dynamic>{};
+    if (uid == null || uid.isEmpty) {
+      notifyListeners();
+      return;
+    }
+    _userSub = _firestore.collection('users').doc(uid).snapshots().listen(
+      (snapshot) {
+        _userControls = snapshot.data() ?? <String, dynamic>{};
+        notifyListeners();
+      },
+      onError: (Object error) =>
+          debugPrint('[ACCOUNT CONTROL] listener failed: $error'),
+    );
+  }
 
   void start() {
     if (_started) return;
@@ -30,10 +61,8 @@ class AppRemoteConfigService extends ChangeNotifier {
       (snapshot) {
         _flags
           ..clear()
-          ..addEntries(snapshot.docs.map((doc) => MapEntry(
-                doc.id,
-                doc.data()['enabled'] == true,
-              )));
+          ..addEntries(snapshot.docs.map((doc) =>
+              MapEntry(doc.id, doc.data()['enabled'] == true)));
         notifyListeners();
       },
       onError: (Object error) =>
@@ -49,17 +78,11 @@ class AppRemoteConfigService extends ChangeNotifier {
                 (item['audience'] == null || item['audience'] == 'all'))
             .toList();
         published.sort((a, b) {
-          final at = a['published_at'] is Timestamp
-              ? (a['published_at'] as Timestamp).millisecondsSinceEpoch
-              : (a['created_at'] is Timestamp
-                  ? (a['created_at'] as Timestamp).millisecondsSinceEpoch
-                  : 0);
-          final bt = b['published_at'] is Timestamp
-              ? (b['published_at'] as Timestamp).millisecondsSinceEpoch
-              : (b['created_at'] is Timestamp
-                  ? (b['created_at'] as Timestamp).millisecondsSinceEpoch
-                  : 0);
-          return bt.compareTo(at);
+          int time(Map<String, dynamic> item) {
+            final value = item['published_at'] ?? item['created_at'];
+            return value is Timestamp ? value.millisecondsSinceEpoch : 0;
+          }
+          return time(b).compareTo(time(a));
         });
         _latestBroadcast = published.isEmpty ? null : published.first;
         notifyListeners();
@@ -67,12 +90,17 @@ class AppRemoteConfigService extends ChangeNotifier {
       onError: (Object error) =>
           debugPrint('[BROADCAST] listener failed: $error'),
     );
+
+    _authSub = _auth.authStateChanges().listen((user) => watchUser(user?.uid));
+    watchUser(_auth.currentUser?.uid);
   }
 
   @override
   void dispose() {
     _flagsSub?.cancel();
     _broadcastsSub?.cancel();
+    _userSub?.cancel();
+    _authSub?.cancel();
     super.dispose();
   }
 }
