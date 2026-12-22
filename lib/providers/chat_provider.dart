@@ -232,6 +232,7 @@ class ChatProvider extends ChangeNotifier {
           ...chat,
           'id': chatId,
           'role': role,
+          'is_pinned': myData.containsKey('is_pinned') ? myData['is_pinned'] == true : chat['is_pinned'] == true,
           'unread_count': unreadCount,
           'participants_count': participantsCount,
           'last_message_at': lastMessageAt,
@@ -457,20 +458,65 @@ class ChatProvider extends ChangeNotifier {
   Future<void> togglePinChat(String chatId) async {
     try {
       final userId = _currentUserId;
-      if (userId == null) return;
+      if (userId == null || userId.isEmpty) return;
 
-      final chatDoc = await _firestore.collection('chats').doc(chatId).get();
-      if (!chatDoc.exists) return;
+      final chatsQuery = await _firestore
+          .collection('chats')
+          .where('participants', arrayContains: userId)
+          .get();
+      final chatRefs = chatsQuery.docs.map((doc) => doc.reference).toList();
+      final targetRef = _firestore.collection('chats').doc(chatId);
+      final userRef = _firestore.collection('users').doc(userId);
 
-      final currentlyPinned = chatDoc.data()?['is_pinned'] == true;
+      await _firestore.runTransaction((tx) async {
+        final userSnap = await tx.get(userRef);
+        final targetSnap = await tx.get(targetRef);
+        if (!targetSnap.exists) return;
 
-      await _firestore.collection('chats').doc(chatId).update({
-        'is_pinned': !currentlyPinned,
+        final userData = userSnap.data() ?? <String, dynamic>{};
+        final premium = userData['is_premium'] == true;
+        final limit = premium ? 10 : 5;
+        final targetData = targetSnap.data() ?? <String, dynamic>{};
+        final participantsData = targetData['participants_data'];
+        final myData = participantsData is Map
+            ? (participantsData[userId] is Map
+                ? Map<String, dynamic>.from(participantsData[userId] as Map)
+                : <String, dynamic>{})
+            : <String, dynamic>{};
+        final currentlyPinned = myData.containsKey('is_pinned')
+            ? myData['is_pinned'] == true
+            : targetData['is_pinned'] == true;
+
+        if (!currentlyPinned) {
+          var pinnedCount = 0;
+          for (final ref in chatRefs) {
+            if (ref.id == chatId) continue;
+            final snap = await tx.get(ref);
+            final data = snap.data() ?? <String, dynamic>{};
+            final allParticipants = data['participants_data'];
+            final mine = allParticipants is Map && allParticipants[userId] is Map
+                ? allParticipants[userId] as Map
+                : const <String, dynamic>{};
+            final pinned = mine.containsKey('is_pinned')
+                ? mine['is_pinned'] == true
+                : data['is_pinned'] == true;
+            if (pinned) pinnedCount++;
+          }
+          if (pinnedCount >= limit) {
+            throw StateError('Your plan allows up to $limit pinned chats.');
+          }
+        }
+
+        tx.update(targetRef, {
+          'participants_data.$userId.is_pinned': !currentlyPinned,
+        });
       });
 
       await loadChats();
     } catch (e) {
-      _error = 'Failed to pin/unpin chat: $e';
+      _error = e is StateError
+          ? e.message
+          : 'Failed to pin/unpin chat: $e';
       notifyListeners();
     }
   }
