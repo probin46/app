@@ -13,7 +13,7 @@ const firebaseConfig = {
 const firebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
 const functions = getFunctions(firebaseApp, "us-central1");
-const OWNER_EMAIL = "telexince@lumachat.com";
+const OWNER_EMAIL = "support.lumachat@gmail.com";
 
 type Metrics = { users?: number; premium?: number; communities?: number; reports?: number };
 type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
