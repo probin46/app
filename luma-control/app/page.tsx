@@ -43,7 +43,7 @@ function errorText(error: unknown) {
 function asRows(data: unknown): RecordRow[] {
   if (!data || typeof data !== "object") return [];
   const value = data as Record<string, unknown>;
-  for (const key of ["users", "reports", "entries"]) {
+  for (const key of ["users", "reports", "entries", "statuses"]) {
     if (Array.isArray(value[key])) return value[key] as RecordRow[];
   }
   return [];
@@ -185,7 +185,7 @@ export default function Home() {
     }
   }
 
-  async function loadList(action: "users_list" | "reports_list" | "audit_list") {
+  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list") {
     setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
     try {
       const response = await callAdmin<Record<string, unknown>>({ action, limit: 100 });
@@ -281,7 +281,7 @@ export default function Home() {
 
           {tab === "Moderation" && <><button className="refresh" disabled={busy} onClick={() => loadList("reports_list")}>Load open reports</button><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Report ID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Resolution note" /><button className="refresh" disabled={busy || !query.trim() || !reason.trim()} onClick={() => runAction({ action: "report_resolve", reportId: query, resolution: reason })}>Resolve report</button></div></>}
 
-          {tab === "Official Status" && <><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Official status content" maxLength={2000} /><button className="refresh" disabled={busy || !body.trim()} onClick={() => runAction({ action: "official_status_draft", body })}>Create status draft</button></>}
+          {tab === "Official Status" && <><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Official status content" maxLength={2000} /><div className="action-row"><button className="refresh primary-action" disabled={busy || !body.trim()} onClick={() => runAction({ action: "official_status_publish", body })}>Publish official status</button><button className="refresh" disabled={busy} onClick={() => loadList("official_status_list")}>View published statuses</button></div><p className="hint">Published text appears in the app’s Status feed for 24 hours. Review the wording before publishing.</p></>}
 
           {tab === "App Control" && <><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Feature flag key" /><select value={flagEnabled ? "enabled" : "disabled"} onChange={e => setFlagEnabled(e.target.value === "enabled")}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><button className="refresh" disabled={busy || !query.trim()} onClick={() => runAction({ action: "app_flag_set", key: query, enabled: flagEnabled })}>Save feature flag</button></div></>}
 
