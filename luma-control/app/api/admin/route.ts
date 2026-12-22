@@ -6,7 +6,7 @@ import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const OWNER_EMAIL = "support.lumachat@gmail.com";
+const OWNER_EMAIL = "nextechince@gmail.com";
 const PROJECT_ID = "luma-chat-2b103";
 
 function services() {
