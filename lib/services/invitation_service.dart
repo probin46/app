@@ -7,7 +7,15 @@ class InvitationService {
   static const String _chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   static final Random _random = Random();
 
-  static const String _baseUrl = 'https://aurachat-85f54.web.app';
+  static const String _baseUrl = 'https://luma-chat-web-sage.vercel.app';
+
+  /// Stable public profile URL. User IDs do not change when usernames change.
+  static String userProfileLink(String userId) => '$_baseUrl/user/$userId';
+
+  static String _chatLink(String chatType, String code) {
+    final segment = chatType.toLowerCase() == 'channel' ? 'channel' : 'group';
+    return '$_baseUrl/$segment/$code';
+  }
 
   /// Generate a custom invitation link for a group or channel
   static Future<Map<String, dynamic>> createInvitation({
@@ -36,7 +44,7 @@ class InvitationService {
     }
 
     final invitationId = _firestore.collection('invitations').doc().id;
-    final link = '$_baseUrl/join/$code';
+    final link = _chatLink(chatType, code);
 
     await _firestore.collection('invitations').doc(invitationId).set({
       'id': invitationId,
@@ -341,7 +349,7 @@ class InvitationService {
 
     // Create new invitation
     final newCode = _generateRandomCode(8);
-    final newLink = '$_baseUrl/join/$newCode';
+    final newLink = _chatLink(chatType, newCode);
     final invitationId = _firestore.collection('invitations').doc().id;
 
     await _firestore.collection('invitations').doc(invitationId).set({
