@@ -72,8 +72,12 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       db.collection("support_tickets").count().get(),
       db.collection("admin_accounts").where("status", "==", "active").count().get()
     ]);
+    const activitySnap = await db.collection("admin_audit_log").where("created_at", ">=", Timestamp.fromMillis(Date.now() - 7 * 86400000)).orderBy("created_at", "desc").limit(500).get();
+    const activityDays = Array.from({length:7}, (_,i) => { const date = new Date(); date.setHours(0,0,0,0); date.setDate(date.getDate() - (6-i)); return { day: date.toLocaleDateString("en-US",{weekday:"short"}), key: date.toISOString().slice(0,10), count: 0 }; });
+    for (const doc of activitySnap.docs) { const value = doc.data().created_at?.toDate?.(); if (value) { const item = activityDays.find(day => day.key === value.toISOString().slice(0,10)); if (item) item.count++; } }
+    const recent = activitySnap.docs.slice(0,6).map(doc => { const data = doc.data(); return { id:doc.id, action:String(data.action||"Admin action"), actor_email:String(data.actor_email||""), actor_role:String(data.actor_role||""), target:String(data.target||""), created_at:data.created_at?.toDate?.().toISOString?.() || null }; });
     await audit(db, actor, "dashboard_view");
-    return { users: counts[0].data().count, premium: counts[1].data().count, communities: counts[2].data().count, reports: counts[3].data().count, banned: counts[4].data().count, tickets: counts[5].data().count, admins: counts[6].data().count };
+    return { users: counts[0].data().count, active: counts[0].data().count - counts[4].data().count, premium: counts[1].data().count, communities: counts[2].data().count, reports: counts[3].data().count, banned: counts[4].data().count, tickets: counts[5].data().count, admins: counts[6].data().count, activity: activityDays, recent_activity: recent };
   }
   if (action === "users_list") {
     if (!allowed(role, ["owner","admin","support","moderator"])) fail("Not permitted.",403);
