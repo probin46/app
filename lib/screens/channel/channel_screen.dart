@@ -35,6 +35,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -4376,10 +4377,15 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Future<String?> _pickAndUploadWallpaper(String folder) async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return null;
+    final asset = await showLumaGalleryPicker(context, title: 'Choose wallpaper');
+    if (asset == null || !mounted) return null;
+    final file = await asset.originFile;
+    if (file == null) {
+      _showSnack('Could not open selected photo');
+      return null;
+    }
     _showSnack('Uploading wallpaper...');
-    final url = await CloudinaryService.uploadImage(File(x.path), folder);
+    final url = await CloudinaryService.uploadImage(file, folder);
     if (url == null) {
       _showSnack('Upload failed');
       return null;
@@ -5285,9 +5291,18 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         }),
         _buildListTile(Icons.videocam, Colors.orange, 'Video', 'Pick a video and trim / edit it', onTap: () async {
           Navigator.pop(context);
-          final x = await _picker.pickVideo(source: ImageSource.gallery);
-          if (x == null || !mounted) return;
-          await _editFilesAndSend([_EdSrc.file(File(x.path), isVideo: true)]);
+          final asset = await showLumaGalleryPicker(context, title: 'Choose video', allowVideos: true);
+          if (asset == null || !mounted) return;
+          if (asset.type != AssetType.video) {
+            _showSnack('Please select a video');
+            return;
+          }
+          final file = await asset.originFile;
+          if (file == null) {
+            _showSnack('Could not open selected video');
+            return;
+          }
+          await _editFilesAndSend([_EdSrc.file(file, isVideo: true)]);
         }),
       ],
     );
@@ -9612,11 +9627,16 @@ class _ChannelInfoSheetState extends State<_ChannelInfoSheet> {
   }
 
   Future<void> _changePhoto() async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
+    final asset = await showLumaGalleryPicker(context, title: 'Choose channel photo');
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file == null) {
+      _snack('Could not open selected photo');
+      return;
+    }
     setState(() => _busy = true);
     _snack('Uploading photo...');
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/channel_avatars');
+    final url = await CloudinaryService.uploadImage(file, 'luma/channel_avatars');
     if (!mounted) return;
     setState(() => _busy = false);
     if (url == null) {
