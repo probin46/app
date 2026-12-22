@@ -47,6 +47,7 @@ import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
 import '../../services/notification_api_service.dart';
 import '../../services/premium_access.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/ai_generation_service.dart';
 import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
@@ -479,6 +480,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   String? _hardBlockReason() {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('messaging_enabled')) return 'Messaging is temporarily disabled by Luma.';
+    if (remote.messagingRestricted) return 'Messaging has been restricted for this account.';
+    if (remote.isBanned) return 'This account has been disabled by Luma moderation.';
     if (_currentUserId == null) return 'Sign in to send messages';
     if (_chatId == null) return 'This chat is not ready yet';
     if (_iBlockedOther) return 'You blocked this user';
@@ -1403,6 +1408,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _uploadAndPostMedia(MediaDraft d) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+      return;
+    }
     final me = _currentUserId;
     if (me == null) return;
     final tempId = 'up_${const Uuid().v4()}';
@@ -1584,6 +1594,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _finishRecording({required bool cancel}) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!cancel && !remote.featureAllowed('media_uploads_enabled')) {
+      await _audioRecorder.cancel();
+      if (mounted) _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+      return;
+    }
     if (_recStarting) {
       _recFinishEarly = true;
       return;
@@ -5450,6 +5466,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+      return;
+    }
     _showSnack('Uploading file…', loading: true);
     final url = await CloudinaryService.uploadFile(file, 'luma/files');
     if (url != null) {
