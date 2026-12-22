@@ -100,6 +100,30 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await audit(db, actor, action, query);
     return snap.exists ? { found: true, uid: snap.id, profile: snap.data() } : { found: false };
   }
+  if (action === "official_status_publish") {
+    if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
+    const body = String(data.body || "").trim().slice(0,2000);
+    if (!body) fail("Status content is required.");
+    const ref = await db.collection("official_statuses").add({
+      status: "published",
+      publisher: "Luma Official",
+      placement: ["stories", "official_chat"],
+      interaction: "view_only",
+      type: "text",
+      body,
+      created_by: actor.uid,
+      created_at: FieldValue.serverTimestamp(),
+      published_at: FieldValue.serverTimestamp(),
+      expires_at: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000)
+    });
+    await audit(db, actor, "official_status_published", ref.id);
+    return { success: true, status_id: ref.id, status: "published" };
+  }
+  if (action === "official_status_list") {
+    if (!allowed(role, ["owner","admin","moderator"])) fail("Not permitted.",403);
+    const snap = await db.collection("official_statuses").orderBy("created_at","desc").limit(50).get();
+    return { statuses: snap.docs.map(doc => ({ id: doc.id, ...doc.data(), created_at: doc.data().created_at?.toDate?.().toISOString?.() || null })) };
+  }
   if (action === "official_status_draft" || action === "emergency_draft") {
     if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
     const collection = action === "official_status_draft" ? "official_statuses" : "admin_emergency_drafts";
