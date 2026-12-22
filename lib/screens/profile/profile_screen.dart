@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../services/invitation_service.dart';
+import '../../services/premium_access.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
 import '../../widgets/luma_gallery_picker.dart';
@@ -88,9 +89,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final userId = authProvider.user?.uid ?? authProvider.mockUserId;
       if (userId == null) return;
 
+      final extension = pickedFile.path.split('.').last.toLowerCase();
+      final isGif = extension == 'gif';
+      if (isGif) {
+        final userDoc = await FirebaseFirestore.instance.collection('users').doc(userId).get();
+        if (!hasVerifiedPremium(userDoc.data())) {
+          _toast('Animated profile pictures are a Premium feature', error: true);
+          return;
+        }
+      }
+      final safeExtension = const {'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(extension)
+          ? extension
+          : 'jpg';
       final fileBytes = await pickedFile.readAsBytes();
       final fileName =
-          'profile_${DateTime.now().millisecondsSinceEpoch}.jpg';
+          'profile_${DateTime.now().millisecondsSinceEpoch}.$safeExtension';
 
       final uri = Uri.parse(
         'https://api.cloudinary.com/v1_1/$_cloudName/image/upload',
