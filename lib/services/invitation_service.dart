@@ -7,7 +7,7 @@ class InvitationService {
   static const String _chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   static final Random _random = Random();
 
-  static const String _baseUrl = 'https://luma-chat-web-sage.vercel.app';
+  static const String _baseUrl = 'https://luma-chat-web-telex5.vercel.app';
 
   /// Stable public profile URL. User IDs do not change when usernames change.
   static String userProfileLink(String userId) => '$_baseUrl/user/$userId';
