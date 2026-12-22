@@ -599,6 +599,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _contactSearch.dispose();
     _musicSearch.dispose();
     _audioPlayer.dispose();
+    _voiceTts.stop();
     _audioRecorder.cancel();
     super.dispose();
   }
@@ -3985,7 +3986,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               _openMedia(m);
                             }),
                           if (_isMePremium && ['audio', 'voice'].contains((m['type'] ?? '').toString().toLowerCase()))
-                            _menuTile(Icons.transcribe, 'Transcribe voice note', () {
+                            _menuTile(Icons.text_snippet, 'Transcribe voice note', () {
                               close();
                               _transcribeVoiceMessage(m);
                             }),
