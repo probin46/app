@@ -233,7 +233,7 @@ class ChatProvider extends ChangeNotifier {
           ...chat,
           'id': chatId,
           'role': role,
-          'is_pinned': myData.containsKey('is_pinned') ? myData['is_pinned'] == true : chat['is_pinned'] == true,
+          'is_pinned': myData['is_pinned'] == true,
           'unread_count': unreadCount,
           'participants_count': participantsCount,
           'last_message_at': lastMessageAt,
@@ -484,9 +484,7 @@ class ChatProvider extends ChangeNotifier {
                 ? Map<String, dynamic>.from(participantsData[userId] as Map)
                 : <String, dynamic>{})
             : <String, dynamic>{};
-        final currentlyPinned = myData.containsKey('is_pinned')
-            ? myData['is_pinned'] == true
-            : targetData['is_pinned'] == true;
+        final currentlyPinned = myData['is_pinned'] == true;
 
         if (!currentlyPinned) {
           var pinnedCount = 0;
@@ -498,9 +496,7 @@ class ChatProvider extends ChangeNotifier {
             final mine = allParticipants is Map && allParticipants[userId] is Map
                 ? allParticipants[userId] as Map
                 : const <String, dynamic>{};
-            final pinned = mine.containsKey('is_pinned')
-                ? mine['is_pinned'] == true
-                : data['is_pinned'] == true;
+            final pinned = mine['is_pinned'] == true;
             if (pinned) pinnedCount++;
           }
           if (pinnedCount >= limit) {
@@ -510,6 +506,7 @@ class ChatProvider extends ChangeNotifier {
 
         tx.update(targetRef, {
           'participants_data.$userId.is_pinned': !currentlyPinned,
+          'is_pinned': FieldValue.delete(),
         });
       });
 
