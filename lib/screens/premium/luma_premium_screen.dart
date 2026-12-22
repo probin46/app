@@ -150,7 +150,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Monthly',
-                            price: '\$4.99',
+                            price: '\$2.00',
                             subtitle: 'per month',
                             isSelected: _selectedPlanIndex == 0,
                             onTap: () => setState(() => _selectedPlanIndex = 0),
@@ -160,8 +160,8 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Yearly',
-                            price: '\$39.99',
-                            subtitle: 'Save 33%',
+                            price: '\$20.00',
+                            subtitle: 'Save 17%',
                             isSelected: _selectedPlanIndex == 1,
                             onTap: () => setState(() => _selectedPlanIndex = 1),
                           ),
@@ -178,7 +178,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
                       child: Text(
-                        _selectedPlanIndex == 0 ? 'Subscribe for \$4.99/month' : 'Subscribe for \$39.99/year',
+                        _selectedPlanIndex == 0 ? 'Subscribe for \$2.00/month' : 'Subscribe for \$20.00/year',
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     ),
