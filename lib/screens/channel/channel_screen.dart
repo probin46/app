@@ -3790,6 +3790,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final out = <Widget>[];
 
     switch (type) {
+      case 'poll':
+        out.add(_pollBubble(m, theme));
+        break;
       case 'audio':
         if (url != null) out.add(_buildAudioBubble(m, theme));
         break;
@@ -3814,7 +3817,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     }
 
     final text = (m['text'] ?? '').toString();
-    if (text.isNotEmpty) {
+    if (text.isNotEmpty && type != 'poll') {
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 6),
         child: _CollapsibleText(
@@ -4761,6 +4764,66 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   // ─── Admin composer ───
+
+  Future<void> _createPoll() async {
+    if (!_can('post')) { _showSnack('Only channel admins can create polls'); return; }
+    final question=TextEditingController(); final ctrls=[TextEditingController(),TextEditingController()];
+    bool multiple=false,anonymous=false; DateTime? closesAt;
+    try {
+      final ok=await showDialog<bool>(context:context,builder:(dc)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+        title:const Text('Create channel poll'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          TextField(controller:question,maxLength:180,autofocus:true,decoration:const InputDecoration(labelText:'Question')),
+          ...List.generate(ctrls.length,(i)=>TextField(controller:ctrls[i],maxLength:100,decoration:InputDecoration(labelText:'Option ${i+1}',
+            suffixIcon:ctrls.length>2?IconButton(icon:const Icon(Icons.remove_circle_outline),onPressed:()=>setD(()=>ctrls.removeAt(i))):null))),
+          TextButton.icon(onPressed:ctrls.length>=10?null:()=>setD(()=>ctrls.add(TextEditingController())),icon:const Icon(Icons.add),label:const Text('Add option')),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Multiple answers'),value:multiple,onChanged:(v)=>setD(()=>multiple=v)),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Anonymous voting'),value:anonymous,onChanged:(v)=>setD(()=>anonymous=v)),
+          ListTile(contentPadding:EdgeInsets.zero,title:const Text('Closing time'),subtitle:Text(closesAt==null?'No closing time':DateFormat('MMM d, HH:mm').format(closesAt!)),
+            trailing:IconButton(icon:const Icon(Icons.schedule),onPressed:()async{final d=await showDatePicker(context:ctx,firstDate:DateTime.now(),lastDate:DateTime.now().add(const Duration(days:365)),initialDate:DateTime.now());
+              if(d==null||!ctx.mounted)return;final t=await showTimePicker(context:ctx,initialTime:TimeOfDay.now());if(t!=null)setD(()=>closesAt=DateTime(d.year,d.month,d.day,t.hour,t.minute));})),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(dc,false),child:const Text('Cancel')),FilledButton(onPressed:(){
+          if(question.text.trim().isNotEmpty&&ctrls.map((c)=>c.text.trim()).where((v)=>v.isNotEmpty).length>=2)Navigator.pop(dc,true);
+        },child:const Text('Publish poll'))])));
+      if(ok!=true||!mounted)return;
+      final labels=ctrls.map((c)=>c.text.trim()).where((v)=>v.isNotEmpty).toList();
+      await _postMessage({'type':'poll','media_type':'poll','text':question.text.trim(),'poll_options':{for(final x in labels)x:0},
+        'poll_votes':<String,dynamic>{},'poll_multiple':multiple,'poll_anonymous':anonymous,'poll_closed':false,
+        'poll_closed_at':closesAt==null?null:Timestamp.fromDate(closesAt!)});
+    } finally {question.dispose();for(final c in ctrls){c.dispose();}}
+  }
+
+  Future<void> _votePoll(Map<String,dynamic> m,String option) async {
+    final id=m['id']?.toString(),me=_me;if(id==null||me==null)return;
+    try{await FirebaseFirestore.instance.runTransaction((tx)async{
+      final ref=_msgs.doc(id);final snap=await tx.get(ref);if(!snap.exists)return;
+      final data=snap.data() as Map<String,dynamic>;final end=data['poll_closed_at'];
+      if(data['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now())))return;
+      final opts=Map<String,dynamic>.from(data['poll_options']??{});if(!opts.containsKey(option))return;
+      final raw=Map<String,dynamic>.from(data['poll_votes']??{});
+      final votes=<String,List<String>>{for(final e in raw.entries)e.key:List<String>.from(e.value??const[])};
+      if(data['poll_multiple']!=true){for(final v in votes.values){v.remove(me);}}
+      final selected=votes.putIfAbsent(option,()=> <String>[]);if(selected.contains(me)){selected.remove(me);}else{selected.add(me);}
+      tx.update(ref,{'poll_votes':votes,'poll_options':{for(final e in opts.entries)e.key:(votes[e.key]??[]).length}});
+    });}catch(e){_showSnack('Vote failed: $e');}
+  }
+
+  Widget _pollBubble(Map<String,dynamic> m,ThemeData theme){
+    final opts=Map<String,dynamic>.from(m['poll_options']??{}),raw=Map<String,dynamic>.from(m['poll_votes']??{});
+    final mine=<String>{for(final e in raw.entries)if(List<String>.from(e.value??const[]).contains(_me))e.key};
+    final total=opts.values.fold<int>(0,(a,v)=>a+(v is num?v.toInt():0));final end=m['poll_closed_at'];
+    final closed=m['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now()));
+    return Container(width:300,padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:theme.colorScheme.surfaceContainerHighest.withOpacity(.45),borderRadius:BorderRadius.circular(14)),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        const Row(children:[Icon(Icons.poll_outlined,color:_kAccent),SizedBox(width:7),Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11))]),
+        const SizedBox(height:8),Text((m['text']??'Poll').toString(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w700)),
+        ...opts.entries.map((e){final n=e.value is num?(e.value as num).toInt():0;return InkWell(onTap:closed?null:()=>_votePoll(m,e.key),
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Column(children:[
+            Row(children:[Icon(mine.contains(e.key)?Icons.check_circle:Icons.radio_button_unchecked,size:17,color:_kAccent),const SizedBox(width:8),Expanded(child:Text(e.key)),Text('$n')]),
+            const SizedBox(height:4),LinearProgressIndicator(value:total==0?0:n/total,minHeight:5,color:_kAccent)])));}),
+        Text('$total votes · ${closed?'Closed':(m['poll_anonymous']==true?'Anonymous':'Visible')}',style:TextStyle(fontSize:11,color:theme.hintColor)),
+      ]));
+  }
+
   Widget _buildComposer(ThemeData theme, bool isDark) {
     final iconColor = theme.colorScheme.onSurface.withOpacity(0.55);
     final surface = isDark ? const Color(0xFF1F2C34) : Colors.white;
@@ -4829,6 +4892,17 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                           padding: EdgeInsets.zero,
                           icon: Icon(Icons.text_fields, color: _fmtBarOpen ? _kAccent : iconColor),
                           onPressed: () => setState(() => _fmtBarOpen = !_fmtBarOpen),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 44,
+                        height: 48,
+                        child: IconButton(
+                          tooltip: 'Attach',
+                          padding: EdgeInsets.zero,
+                          icon: Icon(Icons.poll_outlined, color: iconColor),
+                          tooltip: 'Create poll',
+                          onPressed: _createPoll,
                         ),
                       ),
                       SizedBox(
