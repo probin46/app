@@ -4407,7 +4407,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
         child: EmojiEffect(emoji: text.trim(), size: 40),
       ));
-    } else if (!hideText && text.isNotEmpty) {
+    } else if (!hideText && text.isNotEmpty && type != 'poll') {
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
       final rich = _RichMessageText(
         text: text,
