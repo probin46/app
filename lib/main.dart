@@ -421,9 +421,25 @@ class _AuthRouterState extends State<AuthRouter> {
     // 3. Pending signup flow
     final pendingPhone = prefs.getString('pending_phone');
     final pendingEmail = prefs.getString('pending_email');
-    if (pendingPhone == null) return const PhoneEntryScreen();
-    if (pendingEmail == null) return const EmailEntryScreen();
-    return const PhoneEntryScreen();
+    if (pendingPhone == null) {
+      return _RemoteFeatureGate(
+        featureKey: 'new_signups_enabled',
+        disabledMessage: 'New registrations are temporarily disabled.',
+        child: const PhoneEntryScreen(),
+      );
+    }
+    if (pendingEmail == null) {
+      return _RemoteFeatureGate(
+        featureKey: 'new_signups_enabled',
+        disabledMessage: 'New registrations are temporarily disabled.',
+        child: const EmailEntryScreen(),
+      );
+    }
+    return _RemoteFeatureGate(
+      featureKey: 'new_signups_enabled',
+      disabledMessage: 'New registrations are temporarily disabled.',
+      child: const PhoneEntryScreen(),
+    );
   }
 
   bool _profileOk(Map<String, dynamic>? d) =>
