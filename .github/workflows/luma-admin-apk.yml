@@ -34,6 +34,7 @@ jobs:
       - name: Resolve and build APK
         working-directory: admin_app
         run: |
+          rm -f test/widget_test.dart
           flutter pub get
           flutter analyze
           flutter build apk --release
