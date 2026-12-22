@@ -290,12 +290,16 @@ class InvitationService {
     final invitation = data['invitation'] as Map<String, dynamic>?;
     if (invitation == null || invitation['enabled'] != true) return null;
 
+    final chatType = (data['type'] ?? 'group').toString();
+    final code = invitation['code'] as String?;
     return {
       'chat_name': data['name'],
-      'chat_type': data['type'],
+      'chat_type': chatType,
       'member_count': data['member_count'] ?? 0,
-      'code': invitation['code'],
-      'link': invitation['link'],
+      'code': code,
+      // Rebuild legacy stored URLs on read so existing groups/channels also
+      // share the current Luma web domain and the correct route.
+      'link': code == null ? invitation['link'] : _chatLink(chatType, code),
     };
   }
 
