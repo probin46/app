@@ -72,6 +72,7 @@ import 'services/call_server.dart';
 import 'services/call_service.dart';
 import 'services/call_signaling_service.dart';
 import 'services/luma_notifications.dart'; // NEW: grouped notifications + quick reply
+import 'services/app_remote_config_service.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -786,6 +787,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider(create: (_) => AppRemoteConfigService()..start()),
         ChangeNotifierProvider(create: (_) => LumaAuthProvider()),
         ChangeNotifierProvider(create: (_) => ChatProvider()),
         ChangeNotifierProxyProvider<LumaAuthProvider, SettingsProvider>(
@@ -811,10 +813,96 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             themeMode: settingsProvider.themeMode,
             initialRoute: '/',
             builder: (context, child) {
-              // The app silently handles offline states in the background (no banner).
-              return _LumaDeepLinkHandler(
-                currentUserId: authProvider.currentUserId,
-                child: _AppLockWrapper(child: child ?? const SizedBox.shrink()),
+              return Consumer<AppRemoteConfigService>(
+                builder: (context, remote, _) {
+                  final appContent = _LumaDeepLinkHandler(
+                    currentUserId: authProvider.currentUserId,
+                    child: _AppLockWrapper(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  );
+                  final broadcast = remote.latestBroadcast;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      appContent,
+                      if (broadcast != null)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: SafeArea(
+                            bottom: false,
+                            child: Material(
+                              color: const Color(0xFF263B68),
+                              elevation: 8,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 11,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      (broadcast['title'] ?? 'Luma announcement').toString(),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      (broadcast['body'] ?? '').toString(),
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (remote.isEnabled('maintenance_mode'))
+                        Positioned.fill(
+                          child: Material(
+                            color: const Color(0xF20B1020),
+                            child: SafeArea(
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(28),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: const [
+                                      Icon(Icons.construction_rounded,
+                                          color: Color(0xFF9ABEFF), size: 54),
+                                      SizedBox(height: 18),
+                                      Text(
+                                        'Luma is under maintenance',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 23,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      SizedBox(height: 10),
+                                      Text(
+                                        'We are making improvements. Please try again shortly.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(color: Colors.white70),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               );
             },
             routes: {
