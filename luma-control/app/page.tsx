@@ -40,16 +40,7 @@ export default function Home() {
     event.preventDefault(); setBusy(true); setError("");
     try {
       if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
-      let credential;
-      try {
-        credential = await signInWithEmailAndPassword(auth, OWNER_EMAIL, password);
-      } catch (signInError) {
-        const code = (signInError as {code?: string}).code || "";
-        if (code !== "auth/user-not-found") throw signInError;
-        credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
-        await firebaseSignOut(auth);
-        throw new Error("Owner account created. Sign in using the password you just set.");
-      }
+      const credential = await signInWithEmailAndPassword(auth, OWNER_EMAIL, password);
       
       const tokenResult = await credential.user.getIdTokenResult(true);
       if (tokenResult.claims.luma_admin_role !== "owner" || tokenResult.claims.luma_admin !== true) {
