@@ -34,8 +34,6 @@ async function exchangeCustomToken(customToken: string) {
 
 export default function Home() {
   const [password, setPassword] = useState("");
-  const [setupCode, setSetupCode] = useState("");
-  const [firstSetup, setFirstSetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [token, setToken] = useState("");
@@ -46,13 +44,11 @@ export default function Home() {
   async function signIn(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      if (password.length < 12) throw new Error("Password must contain at least 12 characters.");
-      const result = await callable(firstSetup ? "adminOwnerSetup" : "adminOwnerLogin", {
-        email: OWNER_EMAIL, password, ...(firstSetup ? { setupCode } : {})
-      });
+      if (password.length < 16) throw new Error("Use a password with at least 16 characters.");
+      const result = await callable("adminOwnerLogin", { email: OWNER_EMAIL, password });
       if (!result.customToken) throw new Error("Firebase did not return an Owner sign-in token.");
       const idToken = await exchangeCustomToken(result.customToken);
-      setToken(idToken); setPassword(""); setSetupCode("");
+      setToken(idToken); setPassword("");
       await refresh(idToken);
     } catch (e) { setError(e instanceof Error ? e.message : "Sign-in failed."); }
     finally { setBusy(false); }
@@ -79,14 +75,12 @@ export default function Home() {
         <form onSubmit={signIn}>
           <label>Owner account</label>
           <div className="identity">{OWNER_EMAIL}</div>
-          {firstSetup && <><label htmlFor="setup">One-time setup authorization</label><input id="setup" type="password" autoComplete="off" value={setupCode} onChange={e=>setSetupCode(e.target.value)} required /></>}
           <label htmlFor="password">Owner password</label>
-          <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={12} required />
+          <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={16} required />
           {error && <div className="error" role="alert">{error}</div>}
-          <button className="primary" disabled={busy}>{busy ? "Verifying…" : firstSetup ? "Create Owner access" : "Sign in securely"}</button>
+          <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
         </form>
-        <button className="text-button" onClick={()=>{setFirstSetup(v=>!v);setError("");}}>{firstSetup ? "Already configured? Sign in" : "First-time Owner setup"}</button>
-        <div className="security-note"><span className="status-dot"/> Session is memory-only. Sign out to clear access.</div>
+        <div className="security-note"><span className="status-dot"/> 16+ character password · Session is memory-only.</div>
       </section>
     </main>
   );
