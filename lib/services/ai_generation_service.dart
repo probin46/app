@@ -71,6 +71,63 @@ class AiGenerationService {
     }
     throw const AiGenerationException('Luma AI could not generate an answer for that request.');
   }
+  static Future<String> transcribeAudio(
+    List<int> audioBytes, {
+    String mimeType = 'audio/mp4',
+  }) async {
+    final apiKey = ApiConfig.geminiApiKey.trim();
+    if (apiKey.isEmpty) {
+      throw const AiGenerationException('Luma AI is not configured yet.');
+    }
+    if (audioBytes.isEmpty) {
+      throw const AiGenerationException('This voice message is empty.');
+    }
+    final uri = Uri.https('generativelanguage.googleapis.com',
+        '/v1beta/models/$model:generateContent', {'key': apiKey});
+    late final http.Response response;
+    try {
+      response = await http.post(
+        uri,
+        headers: const {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'contents': [{
+            'role': 'user',
+            'parts': [
+              {'text': 'Transcribe the spoken words in this audio exactly. Return only the transcript. If no speech is present, say that no speech was detected.'},
+              {'inline_data': {'mime_type': mimeType, 'data': base64Encode(audioBytes)}},
+            ],
+          }],
+          'generationConfig': {'temperature': 0.1, 'maxOutputTokens': 4096},
+        }),
+      ).timeout(_timeout);
+    } on Exception {
+      throw const AiGenerationException('Could not connect to Luma AI. Please try again.');
+    }
+    Map<String, dynamic> payload;
+    try {
+      final decoded = jsonDecode(response.body);
+      payload = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+    } catch (_) {
+      throw const AiGenerationException('Luma AI returned an unreadable response.');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final error = payload['error'];
+      final message = error is Map ? (error['message'] ?? '').toString() : '';
+      throw AiGenerationException(message.isNotEmpty ? message : 'Transcription failed (' + response.statusCode.toString() + ').');
+    }
+    final candidates = payload['candidates'];
+    if (candidates is List && candidates.isNotEmpty && candidates.first is Map) {
+      final content = candidates.first['content'];
+      final parts = content is Map ? content['parts'] : null;
+      if (parts is List) {
+        final answer = parts.whereType<Map>().map((part) => part['text'])
+            .whereType<String>().join('\\n').trim();
+        if (answer.isNotEmpty) return answer;
+      }
+    }
+    throw const AiGenerationException('No transcript was returned for this voice message.');
+  }
+
 }
 
 class AiGenerationException implements Exception {
