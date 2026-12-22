@@ -173,6 +173,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   @override
+
+  Future<void> _editLumaMood(String userId) async {
+    const moods=['Available','Busy','Sleeping','Gaming','Studying','Travelling','Invisible'];
+    String mood='Available', audience='everyone'; int expiry=8;
+    final note=TextEditingController();
+    final current=await FirebaseFirestore.instance.collection('users').doc(userId).get();
+    final data=current.data()??{};
+    mood=(data['luma_mood']??'Available').toString();
+    audience=(data['luma_mood_visibility']??'everyone').toString();
+    note.text=(data['luma_mood_message']??'').toString();
+    expiry=(data['luma_mood_expiry_hours'] as num?)?.toInt()??8;
+    if(!moods.contains(mood))mood='Available';
+    try{
+      final save=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,builder:(ctx)=>StatefulBuilder(builder:(ctx,setM)=>Padding(
+        padding:EdgeInsets.only(left:20,right:20,top:20,bottom:MediaQuery.of(ctx).viewInsets.bottom+20),
+        child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Luma Mood',style:Theme.of(ctx).textTheme.titleLarge),const SizedBox(height:14),
+          DropdownButtonFormField<String>(value:mood,decoration:const InputDecoration(labelText:'Your mood'),items:moods.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)setM(()=>mood=v);}),
+          const SizedBox(height:10),TextField(controller:note,maxLength:80,decoration:const InputDecoration(labelText:'Mood message (optional)')),
+          DropdownButtonFormField<String>(value:audience,decoration:const InputDecoration(labelText:'Who can see it?'),
+            items:const [DropdownMenuItem(value:'everyone',child:Text('Everyone')),DropdownMenuItem(value:'contacts',child:Text('My contacts')),DropdownMenuItem(value:'nobody',child:Text('Only me'))],
+            onChanged:(v){if(v!=null)setM(()=>audience=v);}),
+          const SizedBox(height:10),DropdownButtonFormField<int>(value:expiry,decoration:const InputDecoration(labelText:'Automatically clear after'),
+            items:const [DropdownMenuItem(value:1,child:Text('1 hour')),DropdownMenuItem(value:8,child:Text('8 hours')),DropdownMenuItem(value:24,child:Text('24 hours')),DropdownMenuItem(value:72,child:Text('3 days')),DropdownMenuItem(value:168,child:Text('1 week'))],
+            onChanged:(v){if(v!=null)setM(()=>expiry=v);}),
+          const SizedBox(height:14),Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+            TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save mood'))]),
+        ]))));
+      if(save==true){
+        await FirebaseFirestore.instance.collection('users').doc(userId).set({
+          'luma_mood':mood,'luma_mood_message':note.text.trim(),'luma_mood_visibility':audience,
+          'luma_mood_expiry_hours':expiry,'luma_mood_updated_at':FieldValue.serverTimestamp(),
+          'luma_mood_expires_at':Timestamp.fromDate(DateTime.now().add(Duration(hours:expiry))),
+        },SetOptions(merge:true));
+        _toast('Luma Mood updated');
+      }
+    }catch(e){_toast('Could not update mood: $e',error:true);}
+    finally{note.dispose();}
+  }
+
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
@@ -318,6 +359,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 32),
+
+                StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+                  stream: FirebaseFirestore.instance.collection('users').doc(authProvider.user?.uid ?? authProvider.mockUserId).snapshots(),
+                  builder:(context,snapshot){
+                    final data=snapshot.data?.data()??{};
+                    final mood=(data['luma_mood']??'Available').toString();
+                    final msg=(data['luma_mood_message']??'').toString();
+                    final expires=data['luma_mood_expires_at'];
+                    final active=expires is! Timestamp || expires.toDate().isAfter(DateTime.now());
+                    return Card(child:ListTile(leading:const Icon(Icons.brightness_5_outlined,color:Color(0xFF3390EC)),
+                      title:const Text('Luma Mood'),subtitle:Text(active?'$mood${msg.isEmpty?'':' · $msg'}':'No active mood'),
+                      trailing:const Icon(Icons.edit_outlined),onTap:()=>_editLumaMood(authProvider.user?.uid ?? authProvider.mockUserId ?? '')));
+                  }),
+                const SizedBox(height: 20),
 
                 // ── Info cards ──
                 _sectionTitle(theme, 'ACCOUNT'),
