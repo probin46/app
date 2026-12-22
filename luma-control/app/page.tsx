@@ -16,11 +16,11 @@ const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const OWNER_EMAIL = "nextechince@gmail.com";
 
-type Metrics = { users: number; premium: number; communities: number; reports: number };
-type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
+type Metrics = { users: number; premium: number; communities: number; reports: number; banned: number; tickets: number; admins: number };
+type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles";
 type RecordRow = Record<string, unknown>;
 
-const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Audit Log"];
+const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Audit Log", "Admin Roles"];
 const moduleCopy: Record<Tab, string> = {
   Overview: "Live platform metrics and service health.",
   Users: "Find accounts, inspect profiles, and apply account controls.",
@@ -30,7 +30,8 @@ const moduleCopy: Record<Tab, string> = {
   "Official Status": "Prepare official Luma status posts.",
   "App Control": "Manage remote feature flags for the app.",
   Broadcast: "Prepare announcements for the Luma audience.",
-  "Audit Log": "Review the history of privileged actions."
+  "Audit Log": "Review the history of privileged actions.",
+  "Admin Roles": "Manage administrator access and permissions. The Owner account is protected."
 };
 
 function errorText(error: unknown) {
@@ -44,7 +45,7 @@ function errorText(error: unknown) {
 function asRows(data: unknown): RecordRow[] {
   if (!data || typeof data !== "object") return [];
   const value = data as Record<string, unknown>;
-  for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets"]) {
+  for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets", "admins"]) {
     if (Array.isArray(value[key])) return value[key] as RecordRow[];
   }
   return [];
@@ -71,6 +72,7 @@ export default function Home() {
   const [body, setBody] = useState("");
   const [duration, setDuration] = useState("30");
   const [flagEnabled, setFlagEnabled] = useState(true);
+  const [newRole, setNewRole] = useState("admin");
   const [rows, setRows] = useState<RecordRow[]>([]);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -186,7 +188,7 @@ export default function Home() {
     }
   }
 
-  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list") {
+  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list" | "admin_accounts_list") {
     setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
     try {
       const response = await callAdmin<Record<string, unknown>>({ action, limit: 100 });
@@ -208,6 +210,8 @@ export default function Home() {
       ? ["id", "type", "reason", "reporter_uid", "reported_uid", "status", "created_at"]
       : tab === "Support"
       ? ["id", "subject", "user_uid", "status", "assigned_to", "created_at"]
+      : tab === "Admin Roles"
+      ? ["uid", "email", "role", "status", "updated_at"]
       : tab === "App Control"
       ? ["id", "enabled", "updated_by", "updated_at"]
       : ["created_at", "actor_email", "actor_role", "action", "target"];
@@ -241,7 +245,10 @@ export default function Home() {
     ["Registered users", metrics?.users, "Accounts in Luma Chat"],
     ["Premium members", metrics?.premium, "Premium entitlement flag"],
     ["Groups & channels", metrics?.communities, "Community conversations"],
-    ["Open reports", metrics?.reports, "Awaiting moderation"]
+    ["Open reports", metrics?.reports, "Awaiting moderation"],
+    ["Banned users", metrics?.banned, "Accounts currently disabled"],
+    ["Support tickets", metrics?.tickets, "Tickets in the support queue"],
+    ["Admin accounts", metrics?.admins, "Provisioned control accounts"]
   ];
 
   return (
@@ -319,6 +326,13 @@ export default function Home() {
           {tab === "Broadcast" && <><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Announcement title" maxLength={120} /><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Announcement message" maxLength={2000} /><div className="action-row"><button className="refresh" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_draft", title, body, audience: "all" })}>Save broadcast draft</button><button className="refresh primary-action" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_publish", title, body, audience: "all" })}>Publish to app now</button></div><p className="hint">Published announcements appear live at the top of the Luma app. Drafts remain private.</p></>}
 
           {tab === "Audit Log" && <button className="refresh" disabled={busy} onClick={() => loadList("audit_list")}>Load latest 100 audit entries</button>}
+
+          {tab === "Admin Roles" && <>
+            <div className="role-warning">Owner-only access management. The primary Owner account cannot be reassigned, suspended or removed.</div>
+            <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("admin_accounts_list")}>Load administrator accounts</button></div>
+            <div className="role-editor"><label htmlFor="admin-target-uid">Firebase user UID</label><input id="admin-target-uid" value={uid} onChange={e => setUid(e.target.value)} placeholder="Paste administrator UID" /><label htmlFor="admin-role-select">Access role</label><select id="admin-role-select" value={newRole} onChange={e => setNewRole(e.target.value)}><option value="admin">Admin</option><option value="moderator">Moderator</option><option value="support">Support</option><option value="analyst">Analyst</option></select><button className="refresh primary-action" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "admin_set_role", uid: uid.trim(), role: newRole })}>Assign / update role</button></div>
+            <div className="action-row"><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "admin_suspend", uid: uid.trim() })}>Suspend administrator</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "admin_remove", uid: uid.trim() })}>Remove administrator</button></div>
+          </>}
 
           {busy && <p className="working">Working securely…</p>}
           {rows.length > 0 && <div className="table-wrap"><table><thead><tr>{columns.map(col => <th key={col}>{col.replaceAll("_", " ")}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.uid || row.id || index)}>{columns.map(col => <td key={col}>{displayValue(row[col])}</td>)}</tr>)}</tbody></table></div>}
