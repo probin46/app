@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { initializeApp, getApps } from "firebase/app";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
@@ -104,7 +104,7 @@ export default function Home() {
     }
   }
 
-  async function login(event: React.FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoginBusy(true); setError(""); setNotice("");
     try {
