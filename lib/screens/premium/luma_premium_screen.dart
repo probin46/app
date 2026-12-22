@@ -211,9 +211,9 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                   _buildBenefitRow(Icons.palette, 'Premium Themes', 'Exclusive chat backgrounds, bubble colors, and fonts.'),
 
                   _buildCategoryTitle(theme, 'Speed & Limits'),
-                  _buildBenefitRow(Icons.cloud_upload, '2GB File Uploads', 'Send massive files without compression.'),
-                  _buildBenefitRow(Icons.speed, 'Faster Downloads', 'No speed limits when downloading media.'),
-                  _buildBenefitRow(Icons.video_settings, '4K Video Quality', 'Upload videos in 4K instead of 720p.'),
+                  _buildBenefitRow(Icons.cloud_upload, '2GB File Uploads', 'The app allows up to 2GB; the storage provider account must also support files of this size.'),
+                  _buildBenefitRow(Icons.speed, 'Faster Downloads (coming soon)', 'Download acceleration is not active yet; actual speed also depends on your network and storage provider.'),
+                  _buildBenefitRow(Icons.video_settings, '4K Video Quality', 'Original video quality is preserved when the source and storage provider support 4K.'),
 
                   _buildCategoryTitle(theme, 'AI & Smart Tools'),
                   _buildBenefitRow(Icons.auto_awesome, 'AI Message Summarizer', 'Tap a long message to get an instant AI summary.'),
@@ -224,7 +224,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                   _buildCategoryTitle(theme, 'Chat & Reactions'),
                   _buildBenefitRow(Icons.emoji_emotions, 'Unlimited Reactions', 'Access to 100+ custom emojis and reactions.'),
                   _buildBenefitRow(Icons.folder_special, 'Premium Chat Folders', 'Create up to 20 custom chat folders.'),
-                  _buildBenefitRow(Icons.schedule, 'Schedule Messages', 'Schedule messages to be sent at a specific time.'),
+                  _buildBenefitRow(Icons.schedule, 'Schedule Messages', 'Channel scheduling exists; direct and group scheduled delivery is not active yet.'),
                   _buildBenefitRow(Icons.push_pin, 'Pin up to 10 Chats', 'Pin more chats to the top of your list.'),
 
                   const SizedBox(height: 32),
