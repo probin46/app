@@ -286,16 +286,37 @@ exports.adminAction = onAdminCall(async request => {
     await writeAdminAudit(actor, 'emergency_draft_created', ref.id);
     return { success: true, draft_id: ref.id };
   }
-  if (action === 'premium_grant_request') {
+  if (action === 'premium_grant_request' || action === 'premium_grant' || action === 'premium_revoke_admin_grant') {
     if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
+    const uid = String(data.uid || '');
+    if (!uid) throw new AdminHttpsError('invalid-argument', 'Target user UID required.');
+    const target = await admin.auth().getUser(uid);
+    if (target.email?.toLowerCase() === OWNER_EMAIL) throw new AdminHttpsError('permission-denied', 'Owner account is protected.');
+    if (action === 'premium_revoke_admin_grant') {
+      const claims = { ...(target.customClaims || {}) };
+      delete claims.luma_admin_premium_expires_at;
+      await admin.auth().setCustomUserClaims(uid, claims);
+      await db.collection('users').doc(uid).set({
+        admin_premium_expires_at: admin.firestore.FieldValue.delete(),
+        admin_premium_grant_source: admin.firestore.FieldValue.delete(),
+        admin_premium_granted_by: admin.firestore.FieldValue.delete(),
+      }, { merge: true });
+      await admin.auth().revokeRefreshTokens(uid);
+      await writeAdminAudit(actor, 'premium_admin_grant_revoked', uid);
+      return { success: true };
+    }
     const days = Number(data.days);
     if (![7, 30, 90, 365].includes(days)) throw new AdminHttpsError('invalid-argument', 'Unsupported grant duration.');
-    const ref = await db.collection('admin_premium_grant_requests').add({
-      days, status: 'awaiting_target_user', requested_by: actor.uid,
-      created_at: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    await writeAdminAudit(actor, 'premium_grant_request_started', ref.id, { days });
-    return { success: true, request_id: ref.id };
+    const expiryMs = Date.now() + days * 86400000;
+    const claims = { ...(target.customClaims || {}), luma_admin_premium_expires_at: Math.floor(expiryMs / 1000) };
+    await admin.auth().setCustomUserClaims(uid, claims);
+    await db.collection('users').doc(uid).set({
+      admin_premium_expires_at: admin.firestore.Timestamp.fromMillis(expiryMs),
+      admin_premium_grant_source: 'admin_grant',
+      admin_premium_granted_by: actor.uid,
+    }, { merge: true });
+    await writeAdminAudit(actor, 'premium_admin_grant', uid, { days, expires_at_ms: expiryMs });
+    return { success: true, uid, days, expires_at_ms: expiryMs };
   }
   if (action === 'admin_management_open') {
     if (actor.role !== 'owner') throw new AdminHttpsError('permission-denied', 'Owner only.');
