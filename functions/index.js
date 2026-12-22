@@ -189,6 +189,95 @@ exports.sendCustomNotification = onCall(async request => {
 // ─────────────────────────────────────────────────────────────────────────────
 const { onCall: onAdminCall, HttpsError: AdminHttpsError } = require('firebase-functions/v2/https');
 const OWNER_EMAIL = 'telexince@lumachat.com';
+
+const crypto = require('crypto');
+const { defineSecret } = require('firebase-functions/params');
+const OWNER_SETUP_CODE = defineSecret('LUMA_ADMIN_OWNER_SETUP_CODE');
+
+function passwordDigest(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+function validateOwnerEmail(email) {
+  if (String(email || '').trim().toLowerCase() !== OWNER_EMAIL) {
+    throw new AdminHttpsError('permission-denied', 'Only the allowlisted Owner email can use this setup.');
+  }
+}
+async function ownerAuthUser() {
+  try {
+    return await admin.auth().getUserByEmail(OWNER_EMAIL);
+  } catch (error) {
+    if (error.code !== 'auth/user-not-found') throw error;
+    return admin.auth().createUser({ email: OWNER_EMAIL, emailVerified: true, disabled: false });
+  }
+}
+async function issueOwnerToken(user) {
+  await admin.auth().setCustomUserClaims(user.uid, {
+    ...(user.customClaims || {}), luma_admin: true, luma_admin_role: 'owner'
+  });
+  await db.collection('admin_accounts').doc(user.uid).set({
+    uid: user.uid, email: OWNER_EMAIL, role: 'owner', status: 'active',
+    updated_at: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  const customToken = await admin.auth().createCustomToken(user.uid);
+  return { success: true, customToken, role: 'owner' };
+}
+
+exports.adminOwnerSetup = onAdminCall({ secrets: [OWNER_SETUP_CODE] }, async request => {
+  const data = request.data || {};
+  validateOwnerEmail(data.email);
+  const password = String(data.password || '');
+  const suppliedCode = String(data.setupCode || '');
+  if (password.length < 12 || password.length > 256) {
+    throw new AdminHttpsError('invalid-argument', 'Choose an Owner password with at least 12 characters.');
+  }
+  const expectedCode = OWNER_SETUP_CODE.value();
+  if (!expectedCode || !safeEqual(suppliedCode, expectedCode)) {
+    throw new AdminHttpsError('permission-denied', 'The one-time Owner setup authorization is invalid.');
+  }
+  const credentialRef = db.collection('admin_security').doc('owner_credentials');
+  const result = await db.runTransaction(async tx => {
+    const current = await tx.get(credentialRef);
+    if (current.exists) throw new AdminHttpsError('already-exists', 'Owner setup has already been completed.');
+    const salt = crypto.randomBytes(32).toString('hex');
+    const hash = passwordDigest(password, salt);
+    tx.create(credentialRef, {
+      email: OWNER_EMAIL, salt, hash, algorithm: 'scrypt', status: 'active',
+      created_at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  if (!result) throw new AdminHttpsError('internal', 'Owner setup could not be completed.');
+  const user = await ownerAuthUser();
+  const response = await issueOwnerToken(user);
+  await writeAdminAudit({ uid: user.uid, email: OWNER_EMAIL, role: 'owner' }, 'owner_password_setup', user.uid);
+  return response;
+});
+
+exports.adminOwnerLogin = onAdminCall(async request => {
+  const data = request.data || {};
+  validateOwnerEmail(data.email);
+  const password = String(data.password || '');
+  if (!password || password.length > 256) throw new AdminHttpsError('invalid-argument', 'Owner password is required.');
+  const credentialRef = db.collection('admin_security').doc('owner_credentials');
+  const credential = await credentialRef.get();
+  if (!credential.exists || credential.data().status !== 'active') {
+    throw new AdminHttpsError('failed-precondition', 'Owner setup has not been completed.');
+  }
+  const saved = credential.data();
+  const candidate = passwordDigest(password, saved.salt);
+  if (!safeEqual(candidate, saved.hash)) {
+    throw new AdminHttpsError('permission-denied', 'Incorrect Owner email or password.');
+  }
+  const user = await ownerAuthUser();
+  const response = await issueOwnerToken(user);
+  await writeAdminAudit({ uid: user.uid, email: OWNER_EMAIL, role: 'owner' }, 'owner_login', user.uid);
+  return response;
+});
 const ADMIN_ROLES = new Set(['owner', 'admin', 'moderator', 'support', 'analyst']);
 
 async function requireAdmin(request, allowed = ['owner', 'admin', 'moderator', 'support', 'analyst']) {
