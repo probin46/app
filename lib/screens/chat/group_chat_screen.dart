@@ -3798,6 +3798,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     } finally {question.dispose();for(final c in ctrls){c.dispose();}}
   }
 
+  Future<void> _closePoll(Map<String,dynamic> m) async {
+    final id=m['id']?.toString(); if(id==null)return;
+    try { await _msgs.doc(id).update({'poll_closed':true,'poll_closed_at':FieldValue.serverTimestamp()}); }
+    catch(e){_showSnack('Could not close poll: $e');}
+  }
+
   Future<void> _votePoll(Map<String,dynamic> m,String option) async {
     final id=m['id']?.toString(),me=_currentUserId;if(id==null||me==null)return;
     try{await FirebaseFirestore.instance.runTransaction((tx)async{
@@ -3819,7 +3825,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final total=opts.values.fold<int>(0,(a,v)=>a+(v is num?v.toInt():0));final end=m['poll_closed_at'];
     final closed=m['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now()));
     return Container(width:260,padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Row(children:[Icon(Icons.poll_outlined,color:_kAccent),SizedBox(width:7),Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11))]),
+      Row(children:[const Icon(Icons.poll_outlined,color:_kAccent),const SizedBox(width:7),const Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11)),
+        const Spacer(),if((m['sender_id']==_currentUserId || _isAdmin) && !closed) IconButton(tooltip:'Close poll',visualDensity:VisualDensity.compact,
+          icon:const Icon(Icons.lock_outline,size:18),onPressed:()=>_closePoll(m))]),
       const SizedBox(height:8),Text((m['text']??'Poll').toString(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w700)),
       ...opts.entries.map((e){final n=e.value is num?(e.value as num).toInt():0;return InkWell(onTap:closed?null:()=>_votePoll(m,e.key),
         child:Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Column(children:[
