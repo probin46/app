@@ -25,3 +25,48 @@ form{display:grid;gap:10px}label{font-size:12px;color:#c5c8d6;margin-top:8px}.id
 @media(max-width:650px){.action-row{align-items:stretch}.action-row button{flex:1}.action-row input,.action-row select{min-width:100%}.table-wrap{margin-left:-4px;width:calc(100% + 8px)}}
 
 .auth-card .reset-link{display:block;width:100%;margin-top:12px;padding:10px;border:0;background:transparent;color:#b9a8f7;font-size:12px;text-decoration:underline}.auth-card .reset-link:disabled{opacity:.55}
+
+
+/* Luma Control — refined operations-console treatment */
+:root{--line:#252d40;--panel:#111827;--purple:#a995ff;--muted:#8994aa}
+body{background:radial-gradient(ellipse at 78% -12%,#28234b 0%,transparent 34%),#090d16}
+.sidebar{background:linear-gradient(180deg,#101625 0%,#0b101a 100%);padding:28px 17px}
+.side-brand{padding-bottom:38px}
+.brand-mini{display:grid;place-items:center;background:linear-gradient(145deg,#a78bfa,#5d5acb);box-shadow:0 8px 28px #7565d844;font-size:21px;font-weight:800;color:white}
+.nav-item{position:relative;min-height:42px;border:1px solid transparent;transition:background .18s,border-color .18s,color .18s}
+.nav-item.active{background:linear-gradient(100deg,#2b2550,#1a2135);border-color:#403765;color:#eeeaff;box-shadow:inset 3px 0 #a995ff}
+.nav-item:hover{background:#1b2233;border-color:#303950}
+.main-panel{padding:34px clamp(18px,3.3vw,52px);max-width:1720px}
+.topbar{padding-bottom:18px;border-bottom:1px solid #20283a}
+.topbar h2{font-size:26px;letter-spacing:-.5px}
+.secure-pill{border:1px solid #285246;background:#10251f}
+.refresh{transition:transform .16s,border-color .16s,background .16s}
+.refresh:hover:not(:disabled){transform:translateY(-1px);border-color:#7162ad;background:#211d38}
+.welcome{position:relative;min-height:176px;padding:34px 38px;background:radial-gradient(circle at 82% 45%,#4e438044,transparent 23%),linear-gradient(115deg,#27204b,#17283d 72%,#172b36);border-color:#3a365b;box-shadow:0 18px 45px #00000020}
+.welcome h1{font-size:clamp(24px,2.5vw,34px);letter-spacing:-.9px}
+.welcome p{font-size:13px}
+.welcome-orb{border-radius:27px;background:linear-gradient(145deg,#ffffff20,#ffffff08);box-shadow:0 10px 35px #00000022}
+.metric-grid{gap:15px}
+.metric-card{position:relative;overflow:hidden;padding:20px;background:linear-gradient(145deg,#151d2d,#101622);border-color:#273249;transition:transform .18s,border-color .18s}
+.metric-card:hover{transform:translateY(-2px);border-color:#514777}
+.metric-card:after{content:"";position:absolute;right:-28px;top:-38px;width:100px;height:100px;border-radius:50%;background:#9b86e90b}
+.metric-card strong{font-size:32px;letter-spacing:-1px}
+.metric-symbol{width:28px;height:28px;display:grid;place-items:center;border-radius:9px;background:#a995ff16}
+.panel{background:linear-gradient(145deg,#131b2a,#101621);border-color:#273146}
+.module-grid button{min-height:100px;background:#151e2e;transition:transform .16s,border-color .16s,background .16s}
+.module-grid button:hover{transform:translateY(-2px);border-color:#62558e;background:#1c2236}
+.module-grid button span{width:30px;height:30px;display:grid;place-items:center;border-radius:10px;background:#a995ff14}
+.health-line{border-color:#252e40}
+.workspace{padding:26px}
+.workspace h1{font-size:25px;letter-spacing:-.5px}
+.workspace>p{margin-bottom:20px}
+.action-row input,.workspace>input,.workspace textarea,.action-row select{min-height:43px;border:1px solid #2b354b;background:#0c1220;border-radius:10px;color:#edf0f8;padding:11px 13px;outline:none}
+.action-row input:focus,.workspace>input:focus,.workspace textarea:focus,.action-row select:focus{border-color:#8b78db;box-shadow:0 0 0 3px #8b78db22}
+.primary-action{background:linear-gradient(110deg,#8068df,#536fca);border-color:transparent;color:white;font-weight:700}
+.hint{color:#8792a9!important;font-size:11px!important;margin-top:10px!important}
+.table-wrap{border-color:#2a3449}
+.table-wrap tbody tr:hover{background:#1a2232}
+.table-wrap th{background:#171f30;color:#c7baff}
+.table-wrap td{font-size:11px}
+footer{padding:16px 0;border-top:1px solid #20283a}
+@media(max-width:650px){.main-panel{padding:18px 12px}.welcome{padding:23px 20px;min-height:140px}.workspace{padding:19px 14px}.topbar h2{font-size:22px}.metric-card strong{font-size:26px}}
