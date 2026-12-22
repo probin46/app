@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:share_plus/share_plus.dart';
+import '../../services/invitation_service.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
 import '../../widgets/luma_gallery_picker.dart';
@@ -131,6 +133,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _shareProfile() async {
+    final authProvider =
+        Provider.of<LumaAuthProvider>(context, listen: false);
+    final userId = authProvider.user?.uid ?? authProvider.mockUserId;
+    if (userId == null || userId.isEmpty) {
+      _toast('Could not create profile link', error: true);
+      return;
+    }
+
+    final link = InvitationService.userProfileLink(userId);
+    final username = authProvider.userName?.trim();
+    final display = username != null && username.isNotEmpty
+        ? '@$username'
+        : 'my Luma profile';
+    await Share.share('Connect with $display on Luma Chat!\n$link');
+  }
+
   Future<void> _saveProfile() async {
     setState(() => _isLoading = true);
 
@@ -169,6 +188,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             backgroundColor: theme.scaffoldBackgroundColor,
             elevation: 0,
             actions: [
+              if (!_isEditing)
+                IconButton(
+                  tooltip: 'Share profile link',
+                  icon: const Icon(Icons.share_outlined),
+                  onPressed: _shareProfile,
+                ),
               if (!_isEditing)
                 IconButton(
                   icon: const Icon(Icons.edit_outlined),
