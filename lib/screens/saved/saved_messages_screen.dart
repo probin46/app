@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -24,6 +26,7 @@ class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
   String _query = '';
   bool _loading = true;
   String? _userId;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _savedSubscription;
 
   final List<Map<String, dynamic>> _filters = const [
     {'key': 'all', 'label': 'All', 'icon': Icons.layers_outlined},
@@ -59,6 +62,7 @@ class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
   void dispose() {
     _searchController.dispose();
     _noteController.dispose();
+    _savedSubscription?.cancel();
     super.dispose();
   }
 
@@ -69,7 +73,8 @@ class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
       setState(() => _loading = false);
       return;
     }
-    FirebaseFirestore.instance
+    _savedSubscription?.cancel();
+    _savedSubscription = FirebaseFirestore.instance
         .collection('users')
         .doc(_userId)
         .collection('saved')
