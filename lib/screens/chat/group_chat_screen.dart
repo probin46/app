@@ -44,6 +44,7 @@ import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
 import '../../services/premium_access.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/ai_generation_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
@@ -416,6 +417,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   String? _hardBlockReason() {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('messaging_enabled')) return 'Messaging is temporarily disabled by Luma.';
+    if (remote.messagingRestricted) return 'Messaging has been restricted for this account.';
+    if (remote.isBanned) return 'This account has been disabled by Luma moderation.';
     if (_currentUserId == null) return 'Sign in to send messages';
     if (!_isMember) return 'You are no longer a member of this group';
     if (_isMuted) return 'You have been muted by an admin';
@@ -1153,6 +1158,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _pickAndSendMedia(String type) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     Navigator.pop(context);
     final asset = await showLumaGalleryPicker(
       context,
@@ -1185,6 +1195,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _sendAssets(List<AssetEntity> assets) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     for (var i = 0; i < assets.length; i++) {
       final a = assets[i];
@@ -1323,6 +1338,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _finishRecording({required bool cancel}) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!cancel && !remote.featureAllowed('media_uploads_enabled')) {
+      await _audioRecorder.cancel();
+      if (mounted) _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     if (_recStarting) {
       _recFinishEarly = true;
       return;
@@ -5644,6 +5665,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     _showSnack('Uploading file...');
     final url = await CloudinaryService.uploadFile(file, 'luma/files');
     if (url != null) {
