@@ -12,7 +12,8 @@
     "next": "15.5.31",
     "react": "19.0.4",
     "react-dom": "19.0.4",
-    "firebase": "^11.10.0"
+    "firebase": "^11.10.0",
+    "firebase-admin": "^13.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
