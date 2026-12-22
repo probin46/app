@@ -79,6 +79,7 @@ class PremiumBillingService {
         (payload['error'] ?? 'Google Play could not verify your subscription.').toString(),
       );
     }
+    await user.getIdToken(true);
     return true;
   }
 
