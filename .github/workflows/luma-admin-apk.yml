@@ -18,31 +18,121 @@ jobs:
         with:
           distribution: zulu
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.0'
           channel: stable
-      - name: Generate Android shell
+
+      # Generate the separate Admin Android project with the same toolchain
+      # and Gradle versions used by the working Luma Chat Android build.
+      - name: Generate Android project
         working-directory: admin_app
-        run: flutter create . --platforms=android --org com.lumachat --project-name luma_admin
-      - name: Set standalone package and branding
+        run: flutter create . --platforms=android --org com.lumachat --project-name admin
+
+      - name: Align Android Gradle toolchain with Luma Chat
         working-directory: admin_app
         run: |
-          sed -i 's/applicationId "com.lumachat.luma_admin"/applicationId "com.lumachat.admin"/' android/app/build.gradle
-          sed -i 's/namespace "com.lumachat.luma_admin"/namespace "com.lumachat.admin"/' android/app/build.gradle
-          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle
+          cat > android/settings.gradle << 'EOF'
+          pluginManagement {
+              def flutterSdkPath = {
+                  def properties = new Properties()
+                  file("local.properties").withInputStream { properties.load(it) }
+                  def flutterSdkPath = properties.getProperty("flutter.sdk")
+                  assert flutterSdkPath != null, "flutter.sdk not set in local.properties"
+                  return flutterSdkPath
+              }()
+              includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
+              repositories {
+                  google()
+                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          plugins {
+              id "dev.flutter.flutter-plugin-loader" version "1.0.0"
+              id "com.android.application" version "8.1.4" apply false
+              id "org.jetbrains.kotlin.android" version "2.0.0" apply false
+          }
+          include ":app"
+          EOF
+
+          cat > android/build.gradle << 'EOF'
+          allprojects {
+              repositories {
+                  google()
+                  maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+                  mavenCentral()
+              }
+          }
+          rootProject.buildDir = '../build'
+          subprojects {
+              project.buildDir = "${rootProject.buildDir}/${project.name}"
+          }
+          subprojects {
+              project.evaluationDependsOn(':app')
+          }
+          tasks.register("clean", Delete) {
+              delete rootProject.buildDir
+          }
+          EOF
+
+          cat > android/gradle/wrapper/gradle-wrapper.properties << 'EOF'
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-all.zip
+          EOF
+
+          cat > android/gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G
+          android.useAndroidX=true
+          android.enableJetifier=true
+          android.enableR8.fullMode=false
+          kotlin.jvm.target.validation.mode=warning
+          EOF
+
+          python3 << 'PYEOF'
+          import re
+          p = 'android/app/build.gradle'
+          s = open(p).read()
+          s = re.sub(r'namespace\\s+"[^"]+"', 'namespace "com.lumachat.admin"', s)
+          s = re.sub(r'applicationId\\s+"[^"]+"', 'applicationId "com.lumachat.admin"', s)
+          s = re.sub(r'compileSdk\\s*=?\\s*flutter.compileSdkVersion', 'compileSdk = 35', s)
+          s = re.sub(r'targetSdk\\s*=?\\s*flutter.targetSdkVersion', 'targetSdk = 34', s)
+          s = re.sub(r'minSdk\\s*=?\\s*flutter.minSdkVersion', 'minSdk = 23', s)
+          open(p, 'w').write(s)
+          PYEOF
+
           mkdir -p android/app/src/main/kotlin/com/lumachat/admin
-          sed -i 's/package com.lumachat.luma_admin/package com.lumachat.admin/' android/app/src/main/kotlin/com/lumachat/luma_admin/MainActivity.kt
-          mv android/app/src/main/kotlin/com/lumachat/luma_admin/MainActivity.kt android/app/src/main/kotlin/com/lumachat/admin/MainActivity.kt
-          sed -i 's/android:label="luma_admin"/android:label="Luma Admin"/' android/app/src/main/AndroidManifest.xml
-      - name: Resolve and build APK
+          cat > android/app/src/main/kotlin/com/lumachat/admin/MainActivity.kt << 'EOF'
+          package com.lumachat.admin
+
+          import io.flutter.embedding.android.FlutterFragmentActivity
+
+          class MainActivity : FlutterFragmentActivity()
+          EOF
+
+          python3 << 'PYEOF'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          s = s.replace('android:label="admin"', 'android:label="Luma Admin"')
+          if 'android.permission.INTERNET' not in s:
+              s = s.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\\n    <uses-permission android:name="android.permission.INTERNET" />')
+          open(p, 'w').write(s)
+          PYEOF
+
+      - name: Resolve, analyze and build release APK
         working-directory: admin_app
         run: |
           rm -f test/widget_test.dart
           flutter pub get
           flutter analyze
-          flutter build apk --release
+          flutter build apk --release --verbose
+
       - uses: actions/upload-artifact@v4
         with:
           name: luma-admin-android-apk
