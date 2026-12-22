@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:app_links/app_links.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -59,6 +60,7 @@ import 'screens/calls/incoming_call_screen.dart';
 import 'screens/search/global_search_screen.dart';
 import 'screens/contacts/contacts_screen.dart';
 import 'screens/invite/invite_friends_screen.dart';
+import 'screens/invite/invitation_screen.dart';
 import 'screens/saved/saved_messages_screen.dart';
 import 'screens/archive/archived_chats_screen.dart';
 import 'services/notification_service.dart';
@@ -809,7 +811,10 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             initialRoute: '/',
             builder: (context, child) {
               // The app silently handles offline states in the background (no banner).
-              return _AppLockWrapper(child: child ?? const SizedBox.shrink());
+              return _LumaDeepLinkHandler(
+                currentUserId: authProvider.currentUserId,
+                child: _AppLockWrapper(child: child ?? const SizedBox.shrink()),
+              );
             },
             routes: {
               '/': (_) => const AuthRouter(),
@@ -875,6 +880,124 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// PUBLIC LINKS: group invitations, channel invitations and user profiles
+// ═════════════════════════════════════════════════════════════════════════════
+class _LumaDeepLinkHandler extends StatefulWidget {
+  final String? currentUserId;
+  final Widget child;
+
+  const _LumaDeepLinkHandler({
+    required this.currentUserId,
+    required this.child,
+  });
+
+  @override
+  State<_LumaDeepLinkHandler> createState() => _LumaDeepLinkHandlerState();
+}
+
+class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
+  final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSubscription;
+  Uri? _pendingUri;
+  String? _lastHandledLink;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenForLinks();
+  }
+
+  Future<void> _listenForLinks() async {
+    _linkSubscription = _appLinks.uriLinkStream.listen(
+      _receiveLink,
+      onError: (Object error) =>
+          debugPrint('Luma link listener error: $error'),
+    );
+
+    if (kIsWeb) {
+      _receiveLink(Uri.base);
+      return;
+    }
+
+    try {
+      final initial = await _appLinks.getInitialLink();
+      if (initial != null) _receiveLink(initial);
+    } catch (error) {
+      debugPrint('Could not read initial Luma link: $error');
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LumaDeepLinkHandler oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentUserId != widget.currentUserId &&
+        widget.currentUserId != null &&
+        _pendingUri != null) {
+      _openPendingLink();
+    }
+  }
+
+  void _receiveLink(Uri uri) {
+    final segments = uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    final isSupportedPath = segments.length >= 2 &&
+        const {'join', 'group', 'channel', 'user'}.contains(segments.first);
+    final hasJoinQuery = uri.queryParameters['join']?.trim().isNotEmpty == true;
+    if (!isSupportedPath && !hasJoinQuery) return;
+
+    _pendingUri = uri;
+    if (widget.currentUserId != null) _openPendingLink();
+  }
+
+  void _openPendingLink() {
+    final uri = _pendingUri;
+    if (uri == null || widget.currentUserId == null) return;
+    final key = uri.toString();
+    if (_lastHandledLink == key) return;
+
+    final segments = uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    final queryCode = uri.queryParameters['join']?.trim();
+    final kind = segments.isNotEmpty ? segments.first : '';
+    final value = segments.length > 1 ? segments[1].trim() : '';
+    final code = kind == 'join' || kind == 'group' || kind == 'channel'
+        ? value
+        : queryCode ?? '';
+
+    if (code.isNotEmpty) {
+      _lastHandledLink = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => InvitationScreen(inviteCode: code),
+          ),
+        );
+      });
+      return;
+    }
+
+    if (kind == 'user' && value.isNotEmpty) {
+      _lastHandledLink = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        navigatorKey.currentState?.pushNamed(
+          '/public_profile',
+          arguments: {'userId': value},
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
