@@ -1042,6 +1042,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   final me = _currentUserId;
   if (me == null) return null;
   if (!system) {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
+    if (!remote.featureAllowed('media_uploads_enabled') &&
+        const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return null;
+    }
     final reason = _blockReason();
     if (reason != null) {
       _showSnack(reason);
