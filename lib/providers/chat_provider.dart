@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
+import '../services/premium_access.dart';
 
 class ChatProvider extends ChangeNotifier {
   final firebase_auth.FirebaseAuth _auth = firebase_auth.FirebaseAuth.instance;
@@ -474,7 +475,7 @@ class ChatProvider extends ChangeNotifier {
         if (!targetSnap.exists) return;
 
         final userData = userSnap.data() ?? <String, dynamic>{};
-        final premium = userData['is_premium'] == true;
+        final premium = hasVerifiedPremium(userData);
         final limit = premium ? 10 : 5;
         final targetData = targetSnap.data() ?? <String, dynamic>{};
         final participantsData = targetData['participants_data'];
