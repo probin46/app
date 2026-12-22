@@ -1,0 +1,45 @@
+name: Build Luma Admin APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'admin_app/**'
+      - '.github/workflows/luma-admin-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.22.0'
+          channel: stable
+      - name: Generate Android shell
+        working-directory: admin_app
+        run: flutter create . --platforms=android --org com.lumachat --project-name luma_admin
+      - name: Set standalone package and branding
+        working-directory: admin_app
+        run: |
+          sed -i 's/applicationId "com.lumachat.luma_admin"/applicationId "com.lumachat.admin"/' android/app/build.gradle
+          sed -i 's/namespace "com.lumachat.luma_admin"/namespace "com.lumachat.admin"/' android/app/build.gradle
+          sed -i 's/android:label="luma_admin"/android:label="Luma Admin"/' android/app/src/main/AndroidManifest.xml
+      - name: Resolve and build APK
+        working-directory: admin_app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luma-admin-android-apk
+          path: admin_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
