@@ -14,7 +14,8 @@ function services() {
     const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
     if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON is not configured in Vercel.");
     const credentials = JSON.parse(raw);
-    initializeApp({ credential: cert(credentials), projectId: credentials.project_id || PROJECT_ID });
+    if (credentials.project_id !== PROJECT_ID) throw new Error("The Firebase service account belongs to the wrong project.");
+    initializeApp({ credential: cert(credentials), projectId: PROJECT_ID });
   }
   return { auth: getAuth(), db: getFirestore() };
 }
@@ -207,15 +208,27 @@ export async function POST(request: NextRequest) {
       if(String(decoded.email||"").toLowerCase()!==OWNER_EMAIL || decoded.email_verified!==true) return jsonError("Verified Owner email required.",403);
       const owners = await db.collection("admin_accounts").where("role","==","owner").limit(2).get();
       if(!owners.empty && !owners.docs.some(doc=>doc.id===decoded.uid)) return jsonError("An Owner is already provisioned.",409);
+      const ownerLock = db.collection("admin_system").doc("owner");
+      try {
+        await db.runTransaction(async transaction => {
+          const lock = await transaction.get(ownerLock);
+          if (lock.exists && lock.data()?.uid !== decoded.uid) throw Object.assign(new Error("An Owner is already provisioned."), { status: 409 });
+          if (!lock.exists) transaction.create(ownerLock, { uid: decoded.uid, email: OWNER_EMAIL, created_at: FieldValue.serverTimestamp() });
+        });
+      } catch (lockError) {
+        const status = Number((lockError as {status?:number}).status || 0);
+        if (status === 409) return jsonError("An Owner is already provisioned.",409);
+        throw lockError;
+      }
       const user = await auth.getUser(decoded.uid);
       await auth.setCustomUserClaims(decoded.uid,{...(user.customClaims||{}),luma_admin:true,luma_admin_role:"owner"});
       await db.collection("admin_accounts").doc(decoded.uid).set({uid:decoded.uid,email:OWNER_EMAIL,role:"owner",status:"active",provisioned_at:FieldValue.serverTimestamp()},{merge:true});
       await db.collection("admin_audit_log").add({actor_uid:decoded.uid,actor_email:OWNER_EMAIL,actor_role:"owner",action:"owner_bootstrap",target:decoded.uid,created_at:FieldValue.serverTimestamp()});
-      return NextResponse.json({success:true,role:"owner"});
+      return NextResponse.json({success:true,role:"owner"},{headers:{"Cache-Control":"no-store"}});
     }
     const {auth,db,actor} = await actorFor(request);
-    if(action==="dashboard") return NextResponse.json(await handleAction(db,auth,actor,{action:"dashboard"}));
-    return NextResponse.json(await handleAction(db,auth,actor,data));
+    if(action==="dashboard") return NextResponse.json(await handleAction(db,auth,actor,{action:"dashboard"}), { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(await handleAction(db,auth,actor,data), { headers: { "Cache-Control": "no-store" } });
   } catch(error) {
     const status = Number((error as {status?:number;code?:string}).status || 0);
     const code = String((error as {code?:string}).code || "");
