@@ -2194,6 +2194,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (targets == null || targets.isEmpty || !mounted) return;
     try {
       final batch = FirebaseFirestore.instance.batch();
+      final notificationRequests = <Map<String, String>>[];
       for (final t in targets) {
         final chatRef = FirebaseFirestore.instance.collection('chats').doc(t.id);
         for (final m in list) {
@@ -2209,6 +2210,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             'sent_to_fcm': false,
             ...payload,
           });
+          notificationRequests.add({'chatId': t.id, 'messageId': newId});
         }
         batch.update(chatRef, {
           'last_message': _stripFormatting(_previewOf(_forwardPayload(list.last))),
@@ -2217,6 +2219,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         });
       }
       await batch.commit();
+      for (final request in notificationRequests) {
+        unawaited(NotificationApiService.notifyMessage(chatId: request['chatId']!, messageId: request['messageId']!));
+      }
       _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}', icon: Icons.check_circle_outline);
       if (mounted && _multiSelectMode) {
         setState(() {
