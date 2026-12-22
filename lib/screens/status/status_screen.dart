@@ -50,6 +50,8 @@ class _StatusScreenState extends State<StatusScreen> {
   String _query = '';
   final _searchCtrl = TextEditingController();
   StreamSubscription? _liveSub;
+  StreamSubscription? _officialSub;
+  List<Map<String, dynamic>> _officialStatuses = [];
   Timer? _liveDebounce;
   Audience _defaultAudience = const Audience(AudienceMode.contacts);
 
@@ -72,6 +74,7 @@ class _StatusScreenState extends State<StatusScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadPrefs();
       _loadAll();
+      _listenToOfficialStatuses();
       // Reload automatically when anyone posts / deletes a status.
       var first = true;
       _liveSub = StatusService.watchRecent().listen((_) {
@@ -90,9 +93,89 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   void dispose() {
     _liveSub?.cancel();
+    _officialSub?.cancel();
     _liveDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _listenToOfficialStatuses() {
+    _officialSub?.cancel();
+    _officialSub = FirebaseFirestore.instance
+        .collection('official_statuses')
+        .where('status', isEqualTo: 'published')
+        .snapshots()
+        .listen((snapshot) {
+      final now = DateTime.now();
+      final items = snapshot.docs.map((doc) {
+        final data = doc.data();
+        return <String, dynamic>{'id': doc.id, ...data};
+      }).where((item) {
+        final expiry = item['expires_at'];
+        return expiry is! Timestamp || expiry.toDate().isAfter(now);
+      }).toList();
+      items.sort((a, b) {
+        final at = a['published_at'] is Timestamp
+            ? (a['published_at'] as Timestamp).millisecondsSinceEpoch : 0;
+        final bt = b['published_at'] is Timestamp
+            ? (b['published_at'] as Timestamp).millisecondsSinceEpoch : 0;
+        return bt.compareTo(at);
+      });
+      if (mounted) setState(() => _officialStatuses = items);
+    }, onError: (error) {
+      debugPrint('[STATUS] official feed listener failed: $error');
+    });
+  }
+
+  Widget _officialStatusTile(ThemeData theme, Map<String, dynamic> item) {
+    final body = (item['body'] ?? '').toString();
+    final rawTime = item['published_at'] ?? item['created_at'];
+    final time = rawTime is Timestamp ? timeAgo(rawTime.toDate()) : 'Just now';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF182D49), Color(0xFF242044)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: const Color(0xFF4779B8).withOpacity(0.55)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: const Color(0xFF4B83C5).withOpacity(0.2),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.campaign_rounded, color: Color(0xFF9CCBFF)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Expanded(child: Text('Luma Official',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14))),
+                  const Icon(Icons.verified_rounded, color: Color(0xFF80B9FF), size: 16),
+                ]),
+                const SizedBox(height: 3),
+                Text(time, style: TextStyle(
+                  fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.55))),
+                const SizedBox(height: 9),
+                Text(body, style: const TextStyle(fontSize: 13, height: 1.4)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ── Data ──────────────────────────────────────────────────────────────────
@@ -419,6 +502,13 @@ class _StatusScreenState extends State<StatusScreen> {
                   SliverToBoxAdapter(child: _header(theme)),
                   if (!_searching)
                     SliverToBoxAdapter(child: _myRow(theme)),
+                  if (!_searching && _officialStatuses.isNotEmpty) ...[
+                    _sliverLabel(theme, 'Luma Official'),
+                    SliverList.builder(
+                      itemCount: _officialStatuses.length,
+                      itemBuilder: (_, i) => _officialStatusTile(theme, _officialStatuses[i]),
+                    ),
+                  ],
                   if (searching) ...[
                     if (shown.isEmpty)
                       SliverFillRemaining(
