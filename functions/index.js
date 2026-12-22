@@ -301,5 +301,122 @@ exports.adminAction = onAdminCall(async request => {
     if (actor.role !== 'owner') throw new AdminHttpsError('permission-denied', 'Owner only.');
     return { success: true };
   }
+  if (action === 'admin_set_role') {
+    if (actor.role !== 'owner') throw new AdminHttpsError('permission-denied', 'Owner only.');
+    const uid = String(data.uid || '');
+    const role = String(data.role || '');
+    if (!uid || !['admin', 'moderator', 'support', 'analyst'].includes(role)) {
+      throw new AdminHttpsError('invalid-argument', 'Valid UID and non-owner role required.');
+    }
+    const target = await admin.auth().getUser(uid);
+    if (target.email?.toLowerCase() === OWNER_EMAIL) throw new AdminHttpsError('permission-denied', 'Owner identity cannot be reassigned.');
+    await admin.auth().setCustomUserClaims(uid, { ...(target.customClaims || {}), luma_admin: true, luma_admin_role: role });
+    await db.collection('admin_accounts').doc(uid).set({
+      uid, email: target.email || '', role, status: 'active',
+      updated_at: admin.firestore.FieldValue.serverTimestamp(), updated_by: actor.uid,
+    }, { merge: true });
+    await writeAdminAudit(actor, 'admin_role_assigned', uid, { role });
+    return { success: true, uid, role };
+  }
+  if (action === 'admin_suspend' || action === 'admin_remove') {
+    if (actor.role !== 'owner') throw new AdminHttpsError('permission-denied', 'Owner only.');
+    const uid = String(data.uid || '');
+    if (!uid || uid === actor.uid) throw new AdminHttpsError('invalid-argument', 'A different administrator UID is required.');
+    const target = await admin.auth().getUser(uid);
+    if (target.email?.toLowerCase() === OWNER_EMAIL || target.customClaims?.luma_admin_role === 'owner') {
+      throw new AdminHttpsError('permission-denied', 'The Owner cannot be suspended or removed.');
+    }
+    const claims = { ...(target.customClaims || {}) };
+    delete claims.luma_admin; delete claims.luma_admin_role;
+    await admin.auth().setCustomUserClaims(uid, claims);
+    await admin.auth().revokeRefreshTokens(uid);
+    await db.collection('admin_accounts').doc(uid).set({
+      status: action === 'admin_suspend' ? 'suspended' : 'removed',
+      role: admin.firestore.FieldValue.delete(),
+      updated_at: admin.firestore.FieldValue.serverTimestamp(), updated_by: actor.uid,
+    }, { merge: true });
+    await writeAdminAudit(actor, action, uid);
+    return { success: true };
+  }
+  if (action === 'user_ban' || action === 'user_unban') {
+    if (!['owner', 'admin', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Moderation permission required.');
+    const uid = String(data.uid || '');
+    if (!uid) throw new AdminHttpsError('invalid-argument', 'User UID required.');
+    const target = await admin.auth().getUser(uid);
+    if (target.email?.toLowerCase() === OWNER_EMAIL || target.customClaims?.luma_admin_role === 'owner') {
+      throw new AdminHttpsError('permission-denied', 'Owner account is protected.');
+    }
+    const banned = action === 'user_ban';
+    await admin.auth().updateUser(uid, { disabled: banned });
+    await admin.auth().revokeRefreshTokens(uid);
+    await db.collection('users').doc(uid).set({
+      account_status: banned ? 'banned' : 'active',
+      moderation_reason: String(data.reason || '').slice(0, 500),
+      moderation_actor: actor.uid,
+      moderation_updated_at: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await writeAdminAudit(actor, action, uid, { reason: String(data.reason || '').slice(0, 300) });
+    return { success: true };
+  }
+  if (action === 'user_restrict') {
+    if (!['owner', 'admin', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Moderation permission required.');
+    const uid = String(data.uid || '');
+    if (!uid) throw new AdminHttpsError('invalid-argument', 'User UID required.');
+    await db.collection('users').doc(uid).set({
+      messaging_restricted: data.messaging === true,
+      calling_restricted: data.calling === true,
+      group_creation_restricted: data.groups === true,
+      moderation_reason: String(data.reason || '').slice(0, 500),
+      moderation_actor: actor.uid,
+      moderation_updated_at: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await writeAdminAudit(actor, 'user_restrict', uid);
+    return { success: true };
+  }
+  if (action === 'report_resolve') {
+    if (!['owner', 'admin', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Moderation permission required.');
+    const reportId = String(data.reportId || '');
+    if (!reportId) throw new AdminHttpsError('invalid-argument', 'Report ID required.');
+    await db.collection('reports').doc(reportId).set({
+      status: 'resolved', resolution: String(data.resolution || '').slice(0, 500),
+      resolved_by: actor.uid, resolved_at: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await writeAdminAudit(actor, 'report_resolved', reportId);
+    return { success: true };
+  }
+  if (action === 'app_flag_set') {
+    if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'App control permission required.');
+    const key = String(data.key || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    if (!key) throw new AdminHttpsError('invalid-argument', 'Feature key required.');
+    await db.collection('app_remote_config').doc(key).set({
+      enabled: data.enabled === true, updated_by: actor.uid,
+      updated_at: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await writeAdminAudit(actor, 'app_flag_set', key, { enabled: data.enabled === true });
+    return { success: true };
+  }
+  if (action === 'broadcast_draft') {
+    if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Broadcast permission required.');
+    const ref = await db.collection('admin_broadcasts').add({
+      status: 'draft', audience: String(data.audience || 'all'),
+      title: String(data.title || '').slice(0, 120), body: String(data.body || '').slice(0, 2000),
+      created_by: actor.uid, created_at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    await writeAdminAudit(actor, 'broadcast_draft_created', ref.id);
+    return { success: true, draft_id: ref.id };
+  }
+  if (action === 'support_ticket_update') {
+    if (!['owner', 'admin', 'support'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Support permission required.');
+    const ticketId = String(data.ticketId || '');
+    const status = String(data.status || '');
+    if (!ticketId || !['pending', 'in_progress', 'resolved', 'escalated'].includes(status)) {
+      throw new AdminHttpsError('invalid-argument', 'Ticket ID and valid status required.');
+    }
+    await db.collection('support_tickets').doc(ticketId).set({
+      status, assigned_to: actor.uid, updated_at: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await writeAdminAudit(actor, 'support_ticket_update', ticketId, { status });
+    return { success: true };
+  }
   throw new AdminHttpsError('failed-precondition', 'This operation is not enabled yet.');
 });
