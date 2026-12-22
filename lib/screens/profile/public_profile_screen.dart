@@ -254,6 +254,24 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                                   ),
                                 ),
 
+                              if ((liveData?['luma_mood'] is String) &&
+                                  (liveData?['luma_mood_visibility'] == 'everyone' ||
+                                   (liveData?['luma_mood_visibility'] == 'contacts' && isContact)) &&
+                                  (liveData?['luma_mood_expires_at'] is! Timestamp ||
+                                   (liveData?['luma_mood_expires_at'] as Timestamp).toDate().isAfter(DateTime.now())))
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                                  child: Card(
+                                    child: ListTile(
+                                      leading: const Icon(Icons.brightness_5_outlined, color: Color(0xFF3390EC)),
+                                      title: Text('Luma Mood · ${liveData?['luma_mood']}'),
+                                      subtitle: (liveData?['luma_mood_message'] as String?)?.isNotEmpty == true
+                                          ? Text(liveData!['luma_mood_message'] as String)
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+
                               const SizedBox(height: 28),
 
                               // Primary actions
