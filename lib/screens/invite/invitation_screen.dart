@@ -125,7 +125,7 @@ class _InvitationScreenState extends State<InvitationScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF0A0A0F),
       appBar: AppBar(
-        title: const Text('Join Group'),
+        title: Text(_preview?['chat_type'] == 'channel' ? 'Join Channel' : 'Join Group'),
         backgroundColor: const Color(0xFF0A0A0F),
         elevation: 0,
       ),
