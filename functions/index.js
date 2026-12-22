@@ -181,3 +181,125 @@ exports.sendCustomNotification = onCall(async request => {
   }
   throw new HttpsError('invalid-argument', 'Topic or userIds required');
 });
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Luma Admin: privileged operations are server-side only.
+// No service-account credentials or admin secrets are shipped in the APK.
+// ─────────────────────────────────────────────────────────────────────────────
+const { onCall: onAdminCall, HttpsError: AdminHttpsError } = require('firebase-functions/v2/https');
+const OWNER_EMAIL = 'telexince@lumachat.com';
+const ADMIN_ROLES = new Set(['owner', 'admin', 'moderator', 'support', 'analyst']);
+
+function requireAdmin(request, allowed = ['owner', 'admin', 'moderator', 'support', 'analyst']) {
+  if (!request.auth) throw new AdminHttpsError('unauthenticated', 'Sign in required.');
+  const role = request.auth.token.luma_admin_role;
+  if (!ADMIN_ROLES.has(role) || !allowed.includes(role)) {
+    throw new AdminHttpsError('permission-denied', 'Administrator permission required.');
+  }
+  return { uid: request.auth.uid, role, email: String(request.auth.token.email || '') };
+}
+
+async function writeAdminAudit(actor, action, target, details = {}) {
+  await db.collection('admin_audit_log').add({
+    actor_uid: actor.uid, actor_email: actor.email, actor_role: actor.role,
+    action, target: String(target || ''), details,
+    created_at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+}
+
+exports.adminBootstrapOwner = onAdminCall(async request => {
+  if (!request.auth) throw new AdminHttpsError('unauthenticated', 'Sign in required.');
+  const email = String(request.auth.token.email || '').toLowerCase();
+  if (email !== OWNER_EMAIL || request.auth.token.email_verified !== true) {
+    throw new AdminHttpsError('permission-denied', 'Verified owner email required.');
+  }
+  const owners = await db.collection('admin_accounts').where('role', '==', 'owner').limit(1).get();
+  if (!owners.empty && !owners.docs.some(doc => doc.id === request.auth.uid)) {
+    throw new AdminHttpsError('already-exists', 'An Owner is already provisioned.');
+  }
+  const user = await admin.auth().getUser(request.auth.uid);
+  await admin.auth().setCustomUserClaims(request.auth.uid, {
+    ...(user.customClaims || {}), luma_admin: true, luma_admin_role: 'owner'
+  });
+  await db.collection('admin_accounts').doc(request.auth.uid).set({
+    uid: request.auth.uid, email, role: 'owner', status: 'active',
+    provisioned_at: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  await db.collection('admin_audit_log').add({
+    actor_uid: request.auth.uid, actor_email: email, actor_role: 'owner',
+    action: 'owner_bootstrap', target: request.auth.uid,
+    created_at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { success: true, role: 'owner' };
+});
+
+exports.adminDashboard = onAdminCall(async request => {
+  const actor = requireAdmin(request);
+  const counts = await Promise.all([
+    db.collection('users').count().get(),
+    db.collection('users').where('luma_premium', '==', true).count().get(),
+    db.collection('chats').where('type', 'in', ['group', 'channel']).count().get(),
+    db.collection('reports').where('status', '==', 'open').count().get(),
+  ]);
+  await writeAdminAudit(actor, 'dashboard_view', '');
+  return {
+    users: counts[0].data().count,
+    premium: counts[1].data().count,
+    communities: counts[2].data().count,
+    reports: counts[3].data().count,
+  };
+});
+
+exports.adminAction = onAdminCall(async request => {
+  const actor = requireAdmin(request);
+  const data = request.data || {};
+  const action = String(data.action || '');
+  if (action === 'user_lookup') {
+    if (!['owner', 'admin', 'support', 'moderator'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
+    const query = String(data.query || '').trim().slice(0, 128);
+    if (!query) throw new AdminHttpsError('invalid-argument', 'Search query required.');
+    let snap = await db.collection('users').doc(query).get();
+    if (!snap.exists) {
+      const byEmail = await db.collection('users').where('email', '==', query.toLowerCase()).limit(5).get();
+      snap = byEmail.docs[0] || snap;
+    }
+    await writeAdminAudit(actor, 'user_lookup', query);
+    return snap.exists ? { found: true, uid: snap.id, profile: snap.data() } : { found: false };
+  }
+  if (action === 'official_status_draft') {
+    if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
+    const ref = await db.collection('official_statuses').add({
+      status: 'draft', publisher: 'Luma Official', placement: ['stories', 'official_chat'],
+      interaction: 'view_only', created_by: actor.uid,
+      created_at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    await writeAdminAudit(actor, 'official_status_draft_created', ref.id);
+    return { success: true, draft_id: ref.id };
+  }
+  if (action === 'emergency_draft') {
+    if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
+    const ref = await db.collection('admin_emergency_drafts').add({
+      status: 'draft', created_by: actor.uid,
+      created_at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    await writeAdminAudit(actor, 'emergency_draft_created', ref.id);
+    return { success: true, draft_id: ref.id };
+  }
+  if (action === 'premium_grant_request') {
+    if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
+    const days = Number(data.days);
+    if (![7, 30, 90, 365].includes(days)) throw new AdminHttpsError('invalid-argument', 'Unsupported grant duration.');
+    const ref = await db.collection('admin_premium_grant_requests').add({
+      days, status: 'awaiting_target_user', requested_by: actor.uid,
+      created_at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    await writeAdminAudit(actor, 'premium_grant_request_started', ref.id, { days });
+    return { success: true, request_id: ref.id };
+  }
+  if (action === 'admin_management_open') {
+    if (actor.role !== 'owner') throw new AdminHttpsError('permission-denied', 'Owner only.');
+    return { success: true };
+  }
+  throw new AdminHttpsError('failed-precondition', 'This operation is not enabled yet.');
+});
