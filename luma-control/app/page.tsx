@@ -1,7 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { initializeApp, getApps } from "firebase/app";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  type User
+} from "firebase/auth";
 import { getFunctions, httpsCallable } from "firebase/functions";
 
 const firebaseConfig = {
@@ -9,106 +13,246 @@ const firebaseConfig = {
   authDomain: "luma-chat-2b103.firebaseapp.com",
   projectId: "luma-chat-2b103",
 };
-const firebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-const functions = getFunctions(firebaseApp, "us-central1");
+const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const functions = getFunctions(app, "us-central1");
 const OWNER_EMAIL = "support.lumachat@gmail.com";
 
-type Metrics = { users?: number; premium?: number; communities?: number; reports?: number };
+type Metrics = { users: number; premium: number; communities: number; reports: number };
 type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
+type RecordRow = Record<string, unknown>;
 
+const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Official Status", "App Control", "Broadcast", "Audit Log"];
+const moduleCopy: Record<Tab, string> = {
+  Overview: "Live platform metrics and service health.",
+  Users: "Find accounts, inspect profiles, and apply account controls.",
+  Premium: "Grant or revoke time-limited administrative Premium access.",
+  Moderation: "Review reports and enforce account restrictions.",
+  "Official Status": "Prepare official Luma status posts.",
+  "App Control": "Manage remote feature flags for the app.",
+  Broadcast: "Prepare announcements for the Luma audience.",
+  "Audit Log": "Review the history of privileged actions."
+};
+
+function errorText(error: unknown) {
+  const message = error instanceof Error ? error.message : "The request failed.";
+  return message.replace(/^Firebase:\s*/i, "").replace(/\(functions\/[^)]+\)\.?/i, "").trim();
+}
+function asRows(data: unknown): RecordRow[] {
+  if (!data || typeof data !== "object") return [];
+  const value = data as Record<string, unknown>;
+  for (const key of ["users", "reports", "entries"]) {
+    if (Array.isArray(value[key])) return value[key] as RecordRow[];
+  }
+  return [];
+}
+function displayValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
 
 export default function Home() {
-  const [error, setError] = useState("");
-  const [metrics, setMetrics] = useState<Metrics>({});
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [email, setEmail] = useState(OWNER_EMAIL);
+  const [password, setPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("Overview");
-  const [loaded, setLoaded] = useState(false);
+  const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [query, setQuery] = useState("");
   const [uid, setUid] = useState("");
   const [reason, setReason] = useState("");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [duration, setDuration] = useState("30");
-  const [result, setResult] = useState("");
-  const [busyAction, setBusyAction] = useState(false);
+  const [flagEnabled, setFlagEnabled] = useState(true);
+  const [rows, setRows] = useState<RecordRow[]>([]);
+  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  async function callAdmin<T = Record<string, unknown>>(data: Record<string, unknown>) {
+  useEffect(() => onAuthStateChanged(auth, current => {
+    setUser(current);
+    setAuthReady(true);
+    if (!current) {
+      setMetrics(null);
+      setRows([]);
+      setResult(null);
+    }
+  }), []);
+
+  async function callAdmin<T = Record<string, unknown>>(data: Record<string, unknown>): Promise<T> {
     const callable = httpsCallable<Record<string, unknown>, T>(functions, "adminAction");
     const response = await callable(data);
     return response.data;
   }
-  async function refresh() {
-    setBusyAction(true); setError("");
+
+  async function refreshDashboard() {
+    if (!auth.currentUser) return;
+    setBusy(true); setError(""); setNotice("");
     try {
       const callable = httpsCallable<Record<string, never>, Metrics>(functions, "adminDashboard");
       const response = await callable({});
-      setMetrics(response.data); setLoaded(true);
-    } catch (e) { setError(e instanceof Error ? e.message : "Dashboard request failed."); }
-    finally { setBusyAction(false); }
-  }
-  async function runAction(data: Record<string, unknown>) {
-    setBusyAction(true); setError(""); setResult("");
-    try { setResult(JSON.stringify(await callAdmin(data), null, 2)); }
-    catch (e) { setError(e instanceof Error ? e.message : "Admin operation failed."); }
-    finally { setBusyAction(false); }
-  }
-  async function loadList(action: "users_list" | "reports_list" | "audit_list") {
-    setBusyAction(true); setError(""); setResult("");
-    try { setResult(JSON.stringify(await callAdmin({action}), null, 2)); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not load records."); }
-    finally { setBusyAction(false); }
+      setMetrics(response.data);
+      setNotice("Dashboard data refreshed.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
+  async function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoginBusy(true); setError(""); setNotice("");
+    try {
+      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const bootstrap = httpsCallable<Record<string, never>, { success: boolean }>(functions, "adminBootstrapOwner");
+      await bootstrap({});
+      await credential.user.getIdToken(true);
+      setPassword("");
+      setNotice("Owner access verified.");
+      await refreshDashboard();
+    } catch (e) {
+      setError(errorText(e));
+      if (auth.currentUser) await signOut(auth).catch(() => {});
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function logout() {
+    await signOut(auth);
+    setTab("Overview");
+    setError("");
+    setNotice("Signed out.");
+  }
+
+  async function runAction(data: Record<string, unknown>) {
+    setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
+    try {
+      const response = await callAdmin<Record<string, unknown>>(data);
+      setResult(response);
+      setRows(asRows(response));
+      setNotice("Action completed successfully.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadList(action: "users_list" | "reports_list" | "audit_list") {
+    setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
+    try {
+      const response = await callAdmin<Record<string, unknown>>({ action, limit: 100 });
+      setResult(response);
+      setRows(asRows(response));
+      setNotice("Records loaded.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const columns = useMemo(() => {
+    if (!rows.length) return [];
+    const preferred = tab === "Users"
+      ? ["uid", "email", "username", "display_name", "account_status", "luma_premium", "created_at"]
+      : tab === "Moderation"
+      ? ["id", "type", "reason", "reporter_uid", "reported_uid", "status", "created_at"]
+      : ["created_at", "actor_email", "actor_role", "action", "target"];
+    const keys = Object.keys(rows[0]);
+    return [...preferred.filter(key => keys.includes(key)), ...keys.filter(key => !preferred.includes(key))].slice(0, 7);
+  }, [rows, tab]);
+
+  if (!authReady) return <main className="auth-shell"><section className="auth-card"><div className="brand-mark">L</div><p className="muted">Checking secure Owner session…</p></section></main>;
+
+  if (!user) return (
+    <main className="auth-shell">
+      <section className="auth-card">
+        <div className="brand-mark">L</div>
+        <div className="eyebrow">LUMA CHAT / PRIVATE CONSOLE</div>
+        <h1>Owner <span>sign in</span></h1>
+        <p className="muted">Sign in with the allowlisted Owner account to access platform controls.</p>
+        {error && <div className="error" role="alert">{error}</div>}
+        <form onSubmit={login}>
+          <label htmlFor="owner-email">Owner email</label>
+          <input id="owner-email" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" required />
+          <label htmlFor="owner-password">Password</label>
+          <input id="owner-password" type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required />
+          <button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? "Verifying…" : "Sign in securely"}</button>
+        </form>
+        <div className="security-note"><span className="status-dot" /> Owner-only access · Firebase authentication · Server-verified permissions</div>
+      </section>
+    </main>
+  );
+
   const cards: [string, number | undefined, string][] = [
-    ["Registered users", metrics.users, "Accounts in Luma Chat"],
-    ["Premium members", metrics.premium, "Premium entitlement flag"],
-    ["Groups & channels", metrics.communities, "Community conversations"],
-    ["Open reports", metrics.reports, "Awaiting moderation"]
+    ["Registered users", metrics?.users, "Accounts in Luma Chat"],
+    ["Premium members", metrics?.premium, "Premium entitlement flag"],
+    ["Groups & channels", metrics?.communities, "Community conversations"],
+    ["Open reports", metrics?.reports, "Awaiting moderation"]
   ];
-  const nav: Tab[] = ["Overview","Users","Premium","Moderation","Official Status","App Control","Broadcast","Audit Log"];
-  const moduleCopy: Record<Tab,string> = {
-    Overview: "Live platform metrics and service status.",
-    Users: "Search accounts and apply Owner-authorized account controls.",
-    Premium: "Grant or revoke administrative Premium entitlements.",
-    Moderation: "Review open reports and apply moderation actions.",
-    "Official Status": "Create official status announcements.",
-    "App Control": "Manage remote application feature flags.",
-    Broadcast: "Prepare platform-wide broadcast announcements.",
-    "Audit Log": "Review recent administrative actions."
-  };
 
   return (
     <main className="console">
       <aside className="sidebar">
         <div className="side-brand"><div className="brand-mini">L</div><div><b>Luma Control</b><small>PLATFORM CONSOLE</small></div></div>
         <div className="side-label">WORKSPACE</div>
-        <nav>{nav.map(item=><button key={item} className={tab===item?"nav-item active":"nav-item"} onClick={()=>setTab(item)}><span className="nav-icon">{item==="Overview"?"◫":item==="Users"?"♙":item==="Premium"?"✧":item==="Moderation"?"⚑":item==="Official Status"?"◈":item==="App Control"?"⚙":item==="Broadcast"?"◉":"≡"}</span>{item}</button>)}</nav>
-        <div className="side-bottom"><div className="owner-chip"><span className="avatar">O</span><div><b>Owner</b><small>{OWNER_EMAIL}</small></div></div></div>
+        <nav>{nav.map(item => <button key={item} className={tab === item ? "nav-item active" : "nav-item"} onClick={() => { setTab(item); setRows([]); setResult(null); setError(""); setNotice(""); }}><span className="nav-icon">{item === "Overview" ? "◫" : item === "Users" ? "♙" : item === "Premium" ? "✧" : item === "Moderation" ? "⚑" : item === "Official Status" ? "◈" : item === "App Control" ? "⚙" : item === "Broadcast" ? "◉" : "≡"}</span>{item}</button>)}</nav>
+        <div className="side-bottom">
+          <div className="owner-chip"><span className="avatar">O</span><div><b>Owner</b><small>{user.email || OWNER_EMAIL}</small></div></div>
+          <button className="logout" onClick={logout}>Sign out</button>
+        </div>
       </aside>
+
       <section className="main-panel">
-        <header className="topbar"><div><span className="eyebrow">LUMA CHAT / CONTROL</span><h2>{tab}</h2></div><div className="top-actions"><span className="secure-pill"><span className="status-dot"/> CONTROL CONSOLE</span><button className="refresh" onClick={()=>refresh()}>↻ Refresh</button></div></header>
+        <header className="topbar">
+          <div><span className="eyebrow">LUMA CHAT / CONTROL</span><h2>{tab}</h2></div>
+          <div className="top-actions"><span className="secure-pill"><span className="status-dot" /> OWNER SESSION</span><button className="refresh" disabled={busy} onClick={refreshDashboard}>↻ Refresh</button></div>
+        </header>
+
         {error && <div className="error banner" role="alert">{error}</div>}
-        {tab==="Overview" ? <>
-          <section className="welcome"><div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Welcome back, Owner.</h1><p>Here is the current pulse of your Luma platform.</p></div><div className="welcome-orb">L</div></section>
-          <div className="section-heading"><div><h3>Platform metrics</h3><p>Live platform data is unavailable until secure admin data access is connected.</p></div><span className="live-label"><span className="status-dot"/> NOT CONNECTED</span></div>
-          <section className="metric-grid">{cards.map(([label,value,desc])=><article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>—</strong><small>{desc}</small></article>)}</section>
-          <section className="lower-grid"><article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item,i)=><button key={item} onClick={()=>setTab(item)}><span>{["♙","✧","⚑","◈","⚙","◉","≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article><article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">ACTIVE</span></div><div className="health-line"><i/> Owner-only authorization</div><div className="health-line"><i/> Verified Owner email identity</div><div className="health-line"><i/> No privileged actions exposed</div><div className="health-line"><i/> No admin service keys in browser</div><p>The login screen has been removed. Firebase still enforces authorization for privileged operations; unauthenticated requests will be rejected until a secure backend access method is configured.</p></article></section>
+        {notice && <div className="notice banner" role="status">{notice}</div>}
+
+        {tab === "Overview" ? <>
+          <section className="welcome"><div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Welcome back, Owner.</h1><p>{moduleCopy.Overview}</p></div><div className="welcome-orb">L</div></section>
+          <div className="section-heading"><div><h3>Platform metrics</h3><p>Counts are returned by the protected Firebase admin service.</p></div><span className="live-label"><span className="status-dot" /> {metrics ? "CONNECTED" : "AWAITING REFRESH"}</span></div>
+          <section className="metric-grid">{cards.map(([label, value, desc]) => <article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>{value === undefined ? "—" : value.toLocaleString()}</strong><small>{desc}</small></article>)}</section>
+          <section className="lower-grid">
+            <article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item, i) => <button key={item} onClick={() => setTab(item)}><span>{["♙", "✧", "⚑", "◈", "⚙", "◉", "≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article>
+            <article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">SERVER ENFORCED</span></div><div className="health-line"><i /> Firebase Owner authentication</div><div className="health-line"><i /> Server-side role verification</div><div className="health-line"><i /> Privileged actions require Owner claims</div><div className="health-line"><i /> Audit records for admin operations</div><p>All privileged actions are checked by the Firebase backend. A signed-in account without an active Owner role cannot use the control API.</p></article>
+          </section>
         </> : <section className="workspace panel">
           <div className="eyebrow">OWNER WORKSPACE</div><h1>{tab}</h1><p>{moduleCopy[tab]}</p>
+
           {tab === "Users" && <>
-            <div className="action-row"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="UID or exact email"/><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"user_lookup",query})}>Find user</button><button className="refresh" disabled={busyAction} onClick={()=>loadList("users_list")}>Load users</button></div>
-            <div className="action-row"><input value={uid} onChange={e=>setUid(e.target.value)} placeholder="Target user UID"/><input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Moderation reason"/></div>
-            <div className="action-row"><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"user_ban",uid,reason})}>Ban user</button><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"user_unban",uid,reason})}>Unban user</button><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"user_restrict",uid,reason,messaging:true,calling:true,groups:true})}>Restrict messaging/calls/groups</button></div>
+            <div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="UID or exact email" /><button className="refresh" disabled={busy || !query.trim()} onClick={() => runAction({ action: "user_lookup", query })}>Find user</button><button className="refresh" disabled={busy} onClick={() => loadList("users_list")}>Load users</button></div>
+            <div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (required for moderation)" /></div>
+            <div className="action-row"><button className="refresh danger" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_ban", uid, reason })}>Ban user</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_unban", uid, reason })}>Unban user</button><button className="refresh" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason, messaging: true, calling: true, groups: true })}>Restrict messaging / calls / groups</button></div>
           </>}
-          {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e=>setUid(e.target.value)} placeholder="Target user UID"/><select value={duration} onChange={e=>setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"premium_grant",uid,days:Number(duration)})}>Grant Premium</button><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"premium_revoke_admin_grant",uid})}>Revoke admin grant</button></div></>}
-          {tab === "Moderation" && <><button className="refresh" disabled={busyAction} onClick={()=>loadList("reports_list")}>Load open reports</button><div className="action-row"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Report ID"/><input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Resolution note"/><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"report_resolve",reportId:query,resolution:reason})}>Resolve report</button></div></>}
-          {tab === "Official Status" && <><textarea value={body} onChange={e=>setBody(e.target.value)} placeholder="Official status content"/><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"official_status_draft",body})}>Create status draft</button></>}
-          {tab === "App Control" && <><div className="action-row"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Feature flag key"/><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"app_flag_set",key:query,enabled:true})}>Enable</button><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"app_flag_set",key:query,enabled:false})}>Disable</button></div></>}
-          {tab === "Broadcast" && <><input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Announcement title"/><textarea value={body} onChange={e=>setBody(e.target.value)} placeholder="Announcement message"/><button className="refresh" disabled={busyAction} onClick={()=>runAction({action:"broadcast_draft",title,body,audience:"all"})}>Save broadcast draft</button></>}
-          {tab === "Audit Log" && <button className="refresh" disabled={busyAction} onClick={()=>loadList("audit_list")}>Load latest 100 audit entries</button>}
-          {result && <pre className="result-output">{result}</pre>}
-          {busyAction && <p>Working…</p>}
+
+          {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_grant", uid, days: Number(duration) })}>Grant Premium</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_revoke_admin_grant", uid })}>Revoke admin grant</button></div></>}
+
+          {tab === "Moderation" && <><button className="refresh" disabled={busy} onClick={() => loadList("reports_list")}>Load open reports</button><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Report ID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Resolution note" /><button className="refresh" disabled={busy || !query.trim() || !reason.trim()} onClick={() => runAction({ action: "report_resolve", reportId: query, resolution: reason })}>Resolve report</button></div></>}
+
+          {tab === "Official Status" && <><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Official status content" maxLength={2000} /><button className="refresh" disabled={busy || !body.trim()} onClick={() => runAction({ action: "official_status_draft", body })}>Create status draft</button></>}
+
+          {tab === "App Control" && <><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Feature flag key" /><select value={flagEnabled ? "enabled" : "disabled"} onChange={e => setFlagEnabled(e.target.value === "enabled")}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select><button className="refresh" disabled={busy || !query.trim()} onClick={() => runAction({ action: "app_flag_set", key: query, enabled: flagEnabled })}>Save feature flag</button></div></>}
+
+          {tab === "Broadcast" && <><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Announcement title" maxLength={120} /><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Announcement message" maxLength={2000} /><button className="refresh" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_draft", title, body, audience: "all" })}>Save broadcast draft</button></>}
+
+          {tab === "Audit Log" && <button className="refresh" disabled={busy} onClick={() => loadList("audit_list")}>Load latest 100 audit entries</button>}
+
+          {busy && <p className="working">Working securely…</p>}
+          {rows.length > 0 && <div className="table-wrap"><table><thead><tr>{columns.map(col => <th key={col}>{col.replaceAll("_", " ")}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.uid || row.id || index)}>{columns.map(col => <td key={col}>{displayValue(row[col])}</td>)}</tr>)}</tbody></table></div>}
+          {result && rows.length === 0 && <pre className="result-output">{JSON.stringify(result, null, 2)}</pre>}
         </section>}
-        <footer>Private Luma operations · Existing Firebase project · Not indexed</footer>
+        <footer>Private Luma operations · Firebase protected · Not indexed</footer>
       </section>
     </main>
   );
