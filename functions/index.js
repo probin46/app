@@ -257,7 +257,7 @@ exports.adminDashboard = onAdminCall(async request => {
 });
 
 exports.adminAction = onAdminCall(async request => {
-  const actor = requireAdmin(request);
+  const actor = await requireAdmin(request);
   const data = request.data || {};
   const action = String(data.action || '');
   if (action === 'user_lookup') {
