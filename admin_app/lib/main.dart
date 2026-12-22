@@ -312,7 +312,7 @@ class _AdminHomeState extends State<AdminHome> {
       ('Users',Icons.people_alt),('Premium',Icons.workspace_premium),('Official Status',Icons.verified),
       ('Moderation',Icons.gavel),('Analytics',Icons.query_stats),('App Control',Icons.tune),
       ('Promotions',Icons.card_giftcard),('Support',Icons.support_agent),('Devices & Sessions',Icons.devices),
-      ('Admin Accounts',Icons.admin_panel_settings),('Broadcast',Icons.campaign),('Emergency Mode',Icons.warning_amber),
+      ('Broadcast',Icons.campaign),('Emergency Mode',Icons.warning_amber),
       ('Live Monitor',Icons.monitor_heart),('Audit Log',Icons.receipt_long),
     ];
     return Scaffold(appBar:AppBar(title:const Text('Luma Admin'),actions:[IconButton(onPressed:()=>FirebaseAuth.instance.signOut(),icon:const Icon(Icons.logout))]),
