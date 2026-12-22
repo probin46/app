@@ -1183,7 +1183,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _sendAssets(List<AssetEntity> assets) async {
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     for (var i = 0; i < assets.length; i++) {
       final a = assets[i];
       try {
@@ -1191,7 +1191,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         if (file == null) continue;
         final size = await file.length();
         if (size > limit) {
-          _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+          _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium for >200MB');
           continue;
         }
         final isVideo = a.type == AssetType.video;
@@ -4636,14 +4636,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _sendEdited(List<_EditedMedia> list) async {
     if (list.isEmpty) return;
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     var first = true;
     for (var i = 0; i < list.length; i++) {
       final e = list[i];
       try {
         final size = await e.file.length();
         if (size > limit) {
-          _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+          _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium for >200MB');
           continue;
         }
         _showSnack('Uploading ${i + 1}/${list.length}...');
