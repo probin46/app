@@ -45,6 +45,7 @@ import 'sticker_kit.dart';
 import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
 import '../../services/notification_api_service.dart';
+import '../../services/premium_access.dart';
 import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
 import '../../widgets/luma_gallery_picker.dart';
@@ -778,7 +779,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted || d == null) return;
       setState(() {
         _myData = d;
-        _isMePremium = d['is_premium'] == true;
+        _isMePremium = hasVerifiedPremium(d);
         final b = d['blocked_users'];
         _myBlocked = b is List ? b.map((e) => e.toString()).toList() : [];
       });
@@ -1361,13 +1362,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   // ─── Media: pick -> preview/edit -> upload with local progress bubble ───
-  int get _sizeLimit => _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+  int get _sizeLimit => _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
 
   Future<MediaDraft?> _draftFromPath(String path, bool isVideo) async {
     try {
       final d = await MediaDraft.fromFile(path, isVideo: isVideo);
       if (d.size > _sizeLimit) {
-        _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium to send files over 200MB!', icon: Icons.lock_outline);
+        _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium to send files over 200MB!', icon: Icons.lock_outline);
         return null;
       }
       return d;
