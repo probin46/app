@@ -1247,7 +1247,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     LumaToast.info(context, 'Uploading wallpaper…');
     final url = await CloudinaryService.uploadImage(file, 'luma/wallpapers');
-    LumaToast.hide();
     if (url == null) {
       if (mounted) LumaToast.error(context, 'Wallpaper upload failed');
       return;
