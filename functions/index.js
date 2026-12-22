@@ -191,11 +191,16 @@ const { onCall: onAdminCall, HttpsError: AdminHttpsError } = require('firebase-f
 const OWNER_EMAIL = 'telexince@lumachat.com';
 const ADMIN_ROLES = new Set(['owner', 'admin', 'moderator', 'support', 'analyst']);
 
-function requireAdmin(request, allowed = ['owner', 'admin', 'moderator', 'support', 'analyst']) {
+async function requireAdmin(request, allowed = ['owner', 'admin', 'moderator', 'support', 'analyst']) {
   if (!request.auth) throw new AdminHttpsError('unauthenticated', 'Sign in required.');
   const role = request.auth.token.luma_admin_role;
   if (!ADMIN_ROLES.has(role) || !allowed.includes(role)) {
     throw new AdminHttpsError('permission-denied', 'Administrator permission required.');
+  }
+  const account = await db.collection('admin_accounts').doc(request.auth.uid).get();
+  const saved = account.exists ? account.data() || {} : {};
+  if (saved.status !== 'active' || saved.role !== role) {
+    throw new AdminHttpsError('permission-denied', 'Administrator access is inactive or has changed. Sign in again.');
   }
   return { uid: request.auth.uid, role, email: String(request.auth.token.email || '') };
 }
@@ -235,7 +240,7 @@ exports.adminBootstrapOwner = onAdminCall(async request => {
 });
 
 exports.adminDashboard = onAdminCall(async request => {
-  const actor = requireAdmin(request);
+  const actor = await requireAdmin(request);
   const counts = await Promise.all([
     db.collection('users').count().get(),
     db.collection('users').where('luma_premium', '==', true).count().get(),
