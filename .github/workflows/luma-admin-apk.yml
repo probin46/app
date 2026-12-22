@@ -98,11 +98,11 @@ jobs:
           import re
           p = 'android/app/build.gradle'
           s = open(p).read()
-          s = re.sub(r'namespace\\s+"[^"]+"', 'namespace "com.lumachat.admin"', s)
-          s = re.sub(r'applicationId\\s+"[^"]+"', 'applicationId "com.lumachat.admin"', s)
-          s = re.sub(r'compileSdk\\s*=?\\s*flutter.compileSdkVersion', 'compileSdk = 35', s)
-          s = re.sub(r'targetSdk\\s*=?\\s*flutter.targetSdkVersion', 'targetSdk = 34', s)
-          s = re.sub(r'minSdk\\s*=?\\s*flutter.minSdkVersion', 'minSdk = 23', s)
+          s = s.replace('namespace "com.lumachat.admin"', 'namespace "com.lumachat.admin"')
+          s = s.replace('applicationId "com.lumachat.admin"', 'applicationId "com.lumachat.admin"')
+          s = s.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 35')
+          s = s.replace('targetSdk = flutter.targetSdkVersion', 'targetSdk = 34')
+          s = s.replace('minSdk = flutter.minSdkVersion', 'minSdk = 23')
           open(p, 'w').write(s)
           PYEOF
 
@@ -121,7 +121,7 @@ jobs:
           s = s.replace('android:label="admin"', 'android:label="Luma Admin"')
           if 'android.permission.INTERNET' not in s:
               s = s.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
-                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\\n    <uses-permission android:name="android.permission.INTERNET" />')
+                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <uses-permission android:name="android.permission.INTERNET" />')
           open(p, 'w').write(s)
           PYEOF
 
