@@ -250,7 +250,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
               final userDoc = uid.isEmpty
                   ? null
                   : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-              final isPremium = userDoc?.data()?['is_premium'] == true;
+              final isPremium = hasVerifiedPremium(userDoc?.data());
               final folderLimit = isPremium ? 20 : 4;
               if (_folders.length >= folderLimit) {
                 if (ctx.mounted) {
@@ -491,6 +491,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
           'email': d['email'],
           'is_bot': d['is_bot'] == true,
           'is_premium': d['is_premium'] == true,
+          'premium_verified': d['premium_verified'] == true,
+          'premium_expires_at': d['premium_expires_at'],
           'is_online': d['is_online'] == true,
           'last_seen': d['last_seen'],
         };
