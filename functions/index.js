@@ -271,8 +271,8 @@ exports.adminAction = onAdminCall(async request => {
     if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
     const ref = await db.collection('official_statuses').add({
       status: 'draft', publisher: 'Luma Official', placement: ['stories', 'official_chat'],
-      interaction: 'view_only', created_by: actor.uid,
-      created_at: admin.firestore.FieldValue.serverTimestamp(),
+      interaction: 'view_only', body: String(data.body || '').slice(0, 2000),
+      created_by: actor.uid, created_at: admin.firestore.FieldValue.serverTimestamp(),
     });
     await writeAdminAudit(actor, 'official_status_draft_created', ref.id);
     return { success: true, draft_id: ref.id };
@@ -280,8 +280,8 @@ exports.adminAction = onAdminCall(async request => {
   if (action === 'emergency_draft') {
     if (!['owner', 'admin'].includes(actor.role)) throw new AdminHttpsError('permission-denied', 'Not permitted.');
     const ref = await db.collection('admin_emergency_drafts').add({
-      status: 'draft', created_by: actor.uid,
-      created_at: admin.firestore.FieldValue.serverTimestamp(),
+      status: 'draft', body: String(data.body || '').slice(0, 2000),
+      created_by: actor.uid, created_at: admin.firestore.FieldValue.serverTimestamp(),
     });
     await writeAdminAudit(actor, 'emergency_draft_created', ref.id);
     return { success: true, draft_id: ref.id };
