@@ -32,6 +32,9 @@ jobs:
           sed -i 's/namespace "com.lumachat.luma_admin"/namespace "com.lumachat.admin"/' android/app/build.gradle
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle
+          mkdir -p android/app/src/main/kotlin/com/lumachat/admin
+          sed -i 's/package com.lumachat.luma_admin/package com.lumachat.admin/' android/app/src/main/kotlin/com/lumachat/luma_admin/MainActivity.kt
+          mv android/app/src/main/kotlin/com/lumachat/luma_admin/MainActivity.kt android/app/src/main/kotlin/com/lumachat/admin/MainActivity.kt
           sed -i 's/android:label="luma_admin"/android:label="Luma Admin"/' android/app/src/main/AndroidManifest.xml
       - name: Resolve and build APK
         working-directory: admin_app
