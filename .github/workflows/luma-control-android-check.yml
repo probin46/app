@@ -40,6 +40,9 @@ jobs:
       - name: Resolve Flutter dependencies
         run: flutter pub get
 
+      - name: Generate Luma Chat launcher icons
+        run: dart run flutter_launcher_icons
+
       - name: Build Android debug APK
         run: flutter build apk --debug
 
