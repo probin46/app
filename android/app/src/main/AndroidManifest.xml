@@ -56,6 +56,32 @@
                       android:pathPrefix="/join" />
             </intent-filter>
 
+            <!-- Luma web share links: groups, channels and public profiles -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                      android:host="luma-chat-web-sage.vercel.app"
+                      android:pathPrefix="/group" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                      android:host="luma-chat-web-sage.vercel.app"
+                      android:pathPrefix="/channel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                      android:host="luma-chat-web-sage.vercel.app"
+                      android:pathPrefix="/user" />
+            </intent-filter>
+
             <!-- DEEP LINK: Open app when aurachat://... is tapped -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
