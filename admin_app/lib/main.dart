@@ -13,8 +13,59 @@ const firebaseOptions = FirebaseOptions(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: firebaseOptions);
-  runApp(const LumaAdminApp());
+  try {
+    await Firebase.initializeApp(options: firebaseOptions);
+    runApp(const LumaAdminApp());
+  } catch (error, stackTrace) {
+    debugPrint('Luma Admin startup failed: $error');
+    debugPrintStack(stackTrace: stackTrace);
+    runApp(AdminStartupFailure(error: error.toString()));
+  }
+}
+
+class AdminStartupFailure extends StatelessWidget {
+  const AdminStartupFailure({super.key, required this.error});
+  final String error;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData.dark(useMaterial3: true),
+    home: Scaffold(
+      backgroundColor: const Color(0xff090b12),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.cloud_off, size: 56, color: Colors.orangeAccent),
+                const SizedBox(height: 18),
+                const Text('Luma Admin could not connect',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                const Text(
+                  'The app is still running. Check your internet connection and try again. If this continues, send this error to support.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 16),
+                SelectableText(error,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+                const SizedBox(height: 22),
+                FilledButton.icon(
+                  onPressed: () => main(),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('RETRY')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class LumaAdminApp extends StatelessWidget {
