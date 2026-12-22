@@ -44,7 +44,7 @@ export default function Home() {
   async function signIn(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      if (password.length < 16) throw new Error("Use a password with at least 16 characters.");
+      if (password.length < 8) throw new Error("Use a password with at least 8 characters.");
       const result = await callable("adminOwnerLogin", { email: OWNER_EMAIL, password });
       if (!result.customToken) throw new Error("Firebase did not return an Owner sign-in token.");
       const idToken = await exchangeCustomToken(result.customToken);
@@ -76,11 +76,11 @@ export default function Home() {
           <label>Owner account</label>
           <div className="identity">{OWNER_EMAIL}</div>
           <label htmlFor="password">Owner password</label>
-          <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={16} required />
+          <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} required />
           {error && <div className="error" role="alert">{error}</div>}
           <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
         </form>
-        <div className="security-note"><span className="status-dot"/> 16+ character password · Session is memory-only.</div>
+        <div className="security-note"><span className="status-dot"/> 8+ character password · Session is memory-only.</div>
       </section>
     </main>
   );
