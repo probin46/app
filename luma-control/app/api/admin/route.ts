@@ -205,6 +205,22 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await db.collection("app_remote_config").doc(key).set({enabled:data.enabled===true,updated_by:actor.uid,updated_at:FieldValue.serverTimestamp()},{merge:true});
     await audit(db,actor,action,key,{enabled:data.enabled===true}); return {success:true};
   }
+  if (action === "broadcast_publish") {
+    if(!allowed(role,["owner","admin"])) fail("Broadcast permission required.",403);
+    const title=String(data.title||"").trim(), body=String(data.body||"").trim();
+    if(!title||!body) fail("Announcement title and message are required.");
+    const ref=await db.collection("admin_broadcasts").add({
+      status:"published",
+      audience:String(data.audience||"all"),
+      title:title.slice(0,120),
+      body:body.slice(0,2000),
+      created_by:actor.uid,
+      created_at:FieldValue.serverTimestamp(),
+      published_at:FieldValue.serverTimestamp()
+    });
+    await audit(db,actor,"broadcast_published",ref.id);
+    return {success:true,broadcast_id:ref.id,status:"published"};
+  }
   if (action === "broadcast_draft") {
     if(!allowed(role,["owner","admin"])) fail("Broadcast permission required.",403);
     const title=String(data.title||"").trim(), body=String(data.body||"").trim();
