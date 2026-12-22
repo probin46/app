@@ -560,6 +560,9 @@ class _CallListenerState extends State<CallListener> {
 
   void _onCallSignal(CallSignal signal) {
     try {
+      final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+      if (!remote.featureAllowed('calls_enabled') ||
+          remote.callingRestricted || remote.isBanned) return;
       if (signal.type == CallSignalType.incoming) {
         final inForeground =
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -815,6 +818,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             builder: (context, child) {
               return Consumer<AppRemoteConfigService>(
                 builder: (context, remote, _) {
+                  remote.watchUser(authProvider.currentUserId);
                   final appContent = _LumaDeepLinkHandler(
                     currentUserId: authProvider.currentUserId,
                     child: _AppLockWrapper(
@@ -864,6 +868,29 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
+                      if (remote.isBanned)
+                        Positioned.fill(
+                          child: Material(
+                            color: const Color(0xF20B1020),
+                            child: SafeArea(
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(28),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: const [
+                                      Icon(Icons.gpp_bad_outlined, color: Colors.redAccent, size: 54),
+                                      SizedBox(height: 18),
+                                      Text('Account disabled', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)),
+                                      SizedBox(height: 10),
+                                      Text('This account has been disabled by Luma moderation. Contact support if you believe this is a mistake.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (remote.isEnabled('maintenance_mode'))
                         Positioned.fill(
                           child: Material(
@@ -908,21 +935,26 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             routes: {
               '/': (_) => const AuthRouter(),
               '/terms': (_) => const TermsScreen(),
-              '/phone_entry': (_) => const PhoneEntryScreen(),
-              '/email_entry': (_) => const EmailEntryScreen(),
+              '/phone_entry': (_) => _RemoteFeatureGate(featureKey: 'new_signups_enabled', child: const PhoneEntryScreen(), disabledMessage: 'New registrations are temporarily disabled.'),
+              '/email_entry': (_) => _RemoteFeatureGate(featureKey: 'new_signups_enabled', child: const EmailEntryScreen(), disabledMessage: 'New registrations are temporarily disabled.'),
               '/signin_passcode': (_) => const SigninPasscodeScreen(),
               '/passcode_setup': (_) => const PasscodeSetupScreen(),
               '/setup_profile': (_) => const SetupProfileScreen(),
               '/main': (_) => const MainAppScreen(),
 
               // 🟢 CHAT ROUTES
-              '/chat': (_) => const ChatScreen(),
+              '/chat': (_) => _RemoteFeatureGate(featureKey: 'messaging_enabled', restricted: (remote) => remote.messagingRestricted, disabledMessage: 'Messaging is unavailable for this account or has been disabled by Luma.', child: const ChatScreen()),
               '/group_chat': (context) {
                 final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-                return GroupChatScreen(
-                  chatId: args?['chatId'] ?? '',
-                  chatName: args?['chatName'] ?? 'Group',
-                  chatAvatar: args?['chatAvatar'],
+                return _RemoteFeatureGate(
+                  featureKey: 'messaging_enabled',
+                  restricted: (remote) => remote.messagingRestricted,
+                  disabledMessage: 'Messaging is unavailable for this account or has been disabled by Luma.',
+                  child: GroupChatScreen(
+                    chatId: args?['chatId'] ?? '',
+                    chatName: args?['chatName'] ?? 'Group',
+                    chatAvatar: args?['chatAvatar'],
+                  ),
                 );
               },
 
@@ -935,23 +967,28 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               '/language': (_) => const LanguageScreen(),
               '/public_profile': (_) => const PublicProfileScreen(),
               '/profile': (_) => const ProfileScreen(),
-              '/create_group': (_) => const CreateGroupScreen(),
-              '/create_channel': (_) => const CreateChannelScreen(),
-              '/status': (_) => const StatusScreen(),
-              '/create_status': (_) => const CreateStatusScreen(),
+              '/create_group': (_) => _RemoteFeatureGate(featureKey: 'groups_enabled', restricted: (remote) => remote.groupCreationRestricted, disabledMessage: 'Group creation is currently unavailable.', child: const CreateGroupScreen()),
+              '/create_channel': (_) => _RemoteFeatureGate(featureKey: 'groups_enabled', restricted: (remote) => remote.groupCreationRestricted, disabledMessage: 'Channel creation is currently unavailable.', child: const CreateChannelScreen()),
+              '/status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const StatusScreen()),
+              '/create_status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const CreateStatusScreen()),
               '/report': (_) => const ReportScreen(),
               '/appeal': (_) => const AppealScreen(),
-              '/ai_chatbot': (_) => const AIChatbotScreen(),
-              '/ai_studio': (_) => const AIStudioScreen(),
+              '/ai_chatbot': (_) => _RemoteFeatureGate(featureKey: 'ai_enabled', disabledMessage: 'Luma AI is temporarily unavailable.', child: const AIChatbotScreen()),
+              '/ai_studio': (_) => _RemoteFeatureGate(featureKey: 'ai_enabled', disabledMessage: 'Luma AI is temporarily unavailable.', child: const AIStudioScreen()),
               '/premium': (_) => const LumaPremiumScreen(), // NEW PREMIUM SCREEN
               '/channel': (context) {
                 final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-                return ChannelChatScreen(
-                  channelId: args?['channelId'] as String? ?? '',
-                  channelName: args?['channelName'] as String? ?? 'Channel',
+                return _RemoteFeatureGate(
+                  featureKey: 'messaging_enabled',
+                  restricted: (remote) => remote.messagingRestricted,
+                  disabledMessage: 'Messaging is unavailable for this account or has been disabled by Luma.',
+                  child: ChannelChatScreen(
+                    channelId: args?['channelId'] as String? ?? '',
+                    channelName: args?['channelName'] as String? ?? 'Channel',
+                  ),
                 );
               },
-              '/calls': (_) => const CallScreen.pick(),
+              '/calls': (_) => _RemoteFeatureGate(featureKey: 'calls_enabled', restricted: (remote) => remote.callingRestricted, disabledMessage: 'Calling is currently unavailable.', child: const CallScreen.pick()),
               '/global_search': (_) => const GlobalSearchScreen(),
               '/contacts': (_) => const ContactsScreen(),
               '/settings': (_) => const SettingsScreen(),
@@ -967,6 +1004,50 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
           );
         },
       ),
+    );
+  }
+}
+
+
+/// Enforces Owner-controlled feature switches and per-user restrictions at
+/// navigation boundaries, including screens opened from notifications.
+class _RemoteFeatureGate extends StatelessWidget {
+  const _RemoteFeatureGate({
+    required this.featureKey,
+    required this.child,
+    this.restricted,
+    this.disabledMessage = 'This feature is temporarily unavailable.',
+  });
+
+  final String featureKey;
+  final Widget child;
+  final bool Function(AppRemoteConfigService)? restricted;
+  final String disabledMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<AppRemoteConfigService>(
+      builder: (context, remote, _) {
+        final blocked = !remote.featureAllowed(featureKey) ||
+            remote.isBanned ||
+            (restricted?.call(remote) ?? false);
+        if (!blocked) return child;
+        return Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.lock_outline_rounded, size: 48),
+                  const SizedBox(height: 16),
+                  Text(disabledMessage, textAlign: TextAlign.center),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
