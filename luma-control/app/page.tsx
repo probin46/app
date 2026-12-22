@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, signOut as firebaseSignOut } from "firebase/auth";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut as firebaseSignOut } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0",
@@ -54,6 +54,16 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
+  async function resetPassword() {
+    setBusy(true); setError("");
+    try {
+      await sendPasswordResetEmail(auth, OWNER_EMAIL);
+      setError("Password reset email sent to the Owner inbox. Open the link, set a new password, then return here.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send reset email.");
+    } finally { setBusy(false); }
+  }
+
   async function refresh() {
     setError("Dashboard data and privileged actions are not connected on the Spark-compatible build.");
     setLoaded(true);
@@ -75,6 +85,7 @@ export default function Home() {
           <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} required />
           {error && <div className="error" role="alert">{error}</div>}
           <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
+          <button type="button" className="logout" disabled={busy} onClick={resetPassword}>Forgot password? Send reset email</button>
         </form>
         <div className="security-note"><span className="status-dot"/> 8+ character password · Email verification required.</div>
       </section>
