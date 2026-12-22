@@ -27,7 +27,6 @@ class LumaAdminApp extends StatelessWidget {
     theme: ThemeData.dark(useMaterial3: true).copyWith(
       scaffoldBackgroundColor: const Color(0xff090b12),
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff8b72ff), brightness: Brightness.dark),
-      cardTheme: const CardThemeData(color: Color(0xff151927), margin: EdgeInsets.zero),
     ),
     home: const Gate(),
   );
