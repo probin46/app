@@ -226,7 +226,8 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       body:body.slice(0,2000),
       created_by:actor.uid,
       created_at:FieldValue.serverTimestamp(),
-      published_at:FieldValue.serverTimestamp()
+      published_at:FieldValue.serverTimestamp(),
+      expires_at:Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000)
     });
     await audit(db,actor,"broadcast_published",ref.id);
     return {success:true,broadcast_id:ref.id,status:"published"};
