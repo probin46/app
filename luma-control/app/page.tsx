@@ -54,6 +54,25 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
+  async function createOwnerAccount() {
+    setBusy(true); setError("");
+    try {
+      if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
+      const credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
+      await sendEmailVerification(credential.user);
+      await firebaseSignOut(auth);
+      setPassword("");
+      setError("Owner account created. Check the Owner inbox and verify the email before signing in.");
+    } catch (e) {
+      const code = (e as {code?: string}).code || "";
+      if (code === "auth/email-already-in-use") {
+        setError("An account already exists for the Owner email. Use Forgot password to set a new password.");
+      } else {
+        setError(e instanceof Error ? e.message : "Could not create the Owner account.");
+      }
+    } finally { setBusy(false); }
+  }
+
   async function resetPassword() {
     setBusy(true); setError("");
     try {
@@ -86,6 +105,7 @@ export default function Home() {
           {error && <div className="error" role="alert">{error}</div>}
           <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
           <button type="button" className="logout" disabled={busy} onClick={resetPassword}>Forgot password? Send reset email</button>
+          <button type="button" className="logout" disabled={busy} onClick={createOwnerAccount}>Create Owner account</button>
         </form>
         <div className="security-note"><span className="status-dot"/> 8+ character password · Email verification required.</div>
       </section>
