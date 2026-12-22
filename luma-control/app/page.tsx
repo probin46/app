@@ -1,35 +1,28 @@
 "use client";
 
 import { useState } from "react";
+import { initializeApp, getApps } from "firebase/app";
+import { getAuth, signInWithCustomToken } from "firebase/auth";
+import { getFunctions, httpsCallable } from "firebase/functions";
 
-const API_KEY = "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0";
-const PROJECT = "luma-chat-2b103";
+const firebaseConfig = {
+  apiKey: "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0",
+  authDomain: "luma-chat-2b103.firebaseapp.com",
+  projectId: "luma-chat-2b103",
+};
+const firebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+const functions = getFunctions(firebaseApp, "us-central1");
 const OWNER_EMAIL = "telexince@lumachat.com";
-const FUNCTION_BASE = "https://us-central1-luma-chat-2b103.cloudfunctions.net";
 
 type Metrics = { users?: number; premium?: number; communities?: number; reports?: number };
 type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" | "App Control" | "Broadcast" | "Audit Log";
 
-async function callable(name: string, data: Record<string, string>, token?: string) {
-  const response = await fetch(`${FUNCTION_BASE}/${name}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ data }),
-    cache: "no-store"
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.error) throw new Error(payload.error?.message || `Request failed (${response.status})`);
-  return payload.result ?? payload.data ?? payload;
-}
-
-async function exchangeCustomToken(customToken: string) {
-  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${API_KEY}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: customToken, returnSecureToken: true }), cache: "no-store"
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error?.message || "Firebase sign-in failed.");
-  return String(payload.idToken);
+async function callable<T = Record<string, unknown>>(name: string, data: Record<string, unknown>, token?: string): Promise<T> {
+  if (token && !auth.currentUser) throw new Error("Your Owner session expired. Sign in again.");
+  const call = httpsCallable<Record<string, unknown>, T>(functions, name);
+  const response = await call(data);
+  return response.data;
 }
 
 export default function Home() {
@@ -45,9 +38,10 @@ export default function Home() {
     event.preventDefault(); setBusy(true); setError("");
     try {
       if (password.length < 8) throw new Error("Use a password with at least 8 characters.");
-      const result = await callable("adminOwnerLogin", { email: OWNER_EMAIL, password });
+      const result = await callable<{ customToken?: string }>("adminOwnerLogin", { email: OWNER_EMAIL, password });
       if (!result.customToken) throw new Error("Firebase did not return an Owner sign-in token.");
-      const idToken = await exchangeCustomToken(result.customToken);
+      const credential = await signInWithCustomToken(auth, result.customToken);
+      const idToken = await credential.user.getIdToken();
       setToken(idToken); setPassword("");
       await refresh(idToken);
     } catch (e) { setError(e instanceof Error ? e.message : "Sign-in failed."); }
