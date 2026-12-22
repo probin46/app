@@ -457,6 +457,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> togglePinChat(String chatId) async {
+    _error = null;
     try {
       final userId = _currentUserId;
       if (userId == null || userId.isEmpty) return;
