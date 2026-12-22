@@ -244,7 +244,20 @@ class _MainAppScreenState extends State<MainAppScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
+              final uid = _myUid;
+              final userDoc = uid.isEmpty
+                  ? null
+                  : await FirebaseFirestore.instance.collection('users').doc(uid).get();
+              final isPremium = userDoc?.data()?['is_premium'] == true;
+              final folderLimit = isPremium ? 20 : 4;
+              if (_folders.length >= folderLimit) {
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  LumaToast.warning(context, 'Your plan allows up to $folderLimit chat folders.');
+                }
+                return;
+              }
               final name = ctrl.text.trim();
               if (name.isEmpty) {
                 LumaToast.warning(ctx, 'Type a folder name first');
