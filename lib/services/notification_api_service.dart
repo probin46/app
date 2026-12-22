@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 /// Only Firebase-authenticated accounts can request server-side FCM delivery.
 class NotificationApiService {
   static const String _endpoint =
-      'https://luma-chat-web-sage.vercel.app/api/notifications/message';
+      'https://luma-chat-web-git-main-telex5.vercel.app/api/notifications/message';
 
   static Future<void> notifyMessage({
     required String chatId,
@@ -25,7 +25,7 @@ class NotificationApiService {
           'Content-Type': 'application/json',
         },
         body: jsonEncode({'chatId': chatId, 'messageId': messageId}),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 10));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         assert(() {
           // ignore: avoid_print
