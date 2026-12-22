@@ -93,7 +93,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final isGif = extension == 'gif';
       if (isGif) {
         final userDoc = await FirebaseFirestore.instance.collection('users').doc(userId).get();
-        if (!hasVerifiedPremium(userDoc.data())) {
+        if (!await hasVerifiedPremiumForCurrentUser(userDoc.data())) {
           _toast('Animated profile pictures are a Premium feature', error: true);
           return;
         }
