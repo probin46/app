@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/premium_access.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -1633,7 +1634,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       final cached = otherUserId.isNotEmpty ? _userCache[otherUserId] : null;
       name = cached?['display_name'] ?? 'Loading...';
       avatar = cached?['avatar_url'];
-      isPremium = cached?['is_premium'] == true;
+      isPremium = hasVerifiedPremium(cached);
     } else {
       name = (chat['name'] ?? chat['title'] ?? 'Unknown') as String;
       avatar = chat['avatar_url'] as String?;
