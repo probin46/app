@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut as firebaseSignOut } from "firebase/auth";
+import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut as firebaseSignOut } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0",
@@ -41,30 +41,17 @@ export default function Home() {
         throw new Error("Owner account created. Sign in using the password you just set.");
       }
       
-      const idToken = await credential.user.getIdToken(true);
+      const tokenResult = await credential.user.getIdTokenResult(true);
+      if (tokenResult.claims.luma_admin_role !== "owner" || tokenResult.claims.luma_admin !== true) {
+        await firebaseSignOut(auth);
+        throw new Error("This account is authenticated but has no provisioned Owner admin role. The secure Firebase admin backend is not deployed.");
+      }
+      const idToken = tokenResult.token;
       setToken(idToken); setPassword("");
       setLoaded(true);
-      setError("Owner identity verified. Admin data/actions still need a secure backend; no privileged controls are enabled yet.");
+      setError("");
     } catch (e) { setError(e instanceof Error ? e.message : "Sign-in failed."); }
     finally { setBusy(false); }
-  }
-
-  async function createOwnerAccount() {
-    setBusy(true); setError("");
-    try {
-      if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
-      const credential = await createUserWithEmailAndPassword(auth, OWNER_EMAIL, password);
-      await firebaseSignOut(auth);
-      setPassword("");
-      setError("Owner account created. Sign in using the password you just set.");
-    } catch (e) {
-      const code = (e as {code?: string}).code || "";
-      if (code === "auth/email-already-in-use") {
-        setError("An account already exists for the Owner email. Use Forgot password to set a new password.");
-      } else {
-        setError(e instanceof Error ? e.message : "Could not create the Owner account.");
-      }
-    } finally { setBusy(false); }
   }
 
   async function resetPassword() {
@@ -99,9 +86,9 @@ export default function Home() {
           {error && <div className="error" role="alert">{error}</div>}
           <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
           <button type="button" className="logout" disabled={busy} onClick={resetPassword}>Forgot password? Send reset email</button>
-          <button type="button" className="logout" disabled={busy} onClick={createOwnerAccount}>Create Owner account</button>
+          
         </form>
-        <div className="security-note"><span className="status-dot"/> 8+ character password · No email verification.</div>
+        <div className="security-note"><span className="status-dot"/> Owner role required · Password protected.</div>
       </section>
     </main>
   );
