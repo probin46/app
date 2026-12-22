@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/cloudinary_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
 class CreateStatusScreen extends StatefulWidget {
@@ -99,6 +100,10 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
           : _textController.text.trim();
 
       if (_selectedImage != null) {
+        final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+        if (!remote.featureAllowed('media_uploads_enabled')) {
+          throw Exception('Media uploads are temporarily disabled by Luma.');
+        }
         final uploadResult = await CloudinaryService.uploadImageWithId(
           _selectedImage!,
           'luma/statuses/$userId',
