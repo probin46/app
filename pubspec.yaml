@@ -68,6 +68,7 @@ dependencies:
   country_code_picker: ^3.0.0
   # Storage & Preferences
   shared_preferences: ^2.2.2
+  flutter_secure_storage: ^9.2.4
 
   # Notifications
   flutter_local_notifications: ^17.0.0
