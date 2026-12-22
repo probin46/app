@@ -4792,6 +4792,12 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     } finally {question.dispose();for(final c in ctrls){c.dispose();}}
   }
 
+  Future<void> _closePoll(Map<String,dynamic> m) async {
+    final id=m['id']?.toString(); if(id==null)return;
+    try { await _msgs.doc(id).update({'poll_closed':true,'poll_closed_at':FieldValue.serverTimestamp()}); }
+    catch(e){_showSnack('Could not close poll: $e');}
+  }
+
   Future<void> _votePoll(Map<String,dynamic> m,String option) async {
     final id=m['id']?.toString(),me=_me;if(id==null||me==null)return;
     try{await FirebaseFirestore.instance.runTransaction((tx)async{
@@ -4814,7 +4820,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final closed=m['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now()));
     return Container(width:300,padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:theme.colorScheme.surfaceContainerHighest.withOpacity(.45),borderRadius:BorderRadius.circular(14)),
       child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        const Row(children:[Icon(Icons.poll_outlined,color:_kAccent),SizedBox(width:7),Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11))]),
+        Row(children:[const Icon(Icons.poll_outlined,color:_kAccent),const SizedBox(width:7),const Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11)),
+        const Spacer(),if((m['sender_id']==_me || _isAdmin) && !closed) IconButton(tooltip:'Close poll',visualDensity:VisualDensity.compact,
+          icon:const Icon(Icons.lock_outline,size:18),onPressed:()=>_closePoll(m))]),
         const SizedBox(height:8),Text((m['text']??'Poll').toString(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w700)),
         ...opts.entries.map((e){final n=e.value is num?(e.value as num).toInt():0;return InkWell(onTap:closed?null:()=>_votePoll(m,e.key),
           child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Column(children:[
