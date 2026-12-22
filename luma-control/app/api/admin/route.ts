@@ -67,10 +67,13 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       db.collection("users").count().get(),
       db.collection("users").where("luma_premium", "==", true).count().get(),
       db.collection("chats").where("type", "in", ["group", "channel"]).count().get(),
-      db.collection("reports").where("status", "==", "open").count().get()
+      db.collection("reports").where("status", "==", "open").count().get(),
+      db.collection("users").where("account_status", "==", "banned").count().get(),
+      db.collection("support_tickets").count().get(),
+      db.collection("admin_accounts").where("status", "==", "active").count().get()
     ]);
     await audit(db, actor, "dashboard_view");
-    return { users: counts[0].data().count, premium: counts[1].data().count, communities: counts[2].data().count, reports: counts[3].data().count };
+    return { users: counts[0].data().count, premium: counts[1].data().count, communities: counts[2].data().count, reports: counts[3].data().count, banned: counts[4].data().count, tickets: counts[5].data().count, admins: counts[6].data().count };
   }
   if (action === "users_list") {
     if (!allowed(role, ["owner","admin","support","moderator"])) fail("Not permitted.",403);
@@ -157,6 +160,11 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await auth.setCustomUserClaims(uid,{...(target.customClaims||{}),luma_admin_premium_expires_at:Math.floor(expiryMs/1000)});
     await db.collection("users").doc(uid).set({admin_premium_expires_at:Timestamp.fromMillis(expiryMs),admin_premium_grant_source:"admin_grant",admin_premium_granted_by:actor.uid},{merge:true});
     await audit(db,actor,action,uid,{days,expires_at_ms:expiryMs}); return {success:true,uid,days,expires_at_ms:expiryMs};
+  }
+  if (action === "admin_accounts_list") {
+    if(role!=="owner") fail("Owner only.",403);
+    const snap=await db.collection("admin_accounts").orderBy("provisioned_at","desc").limit(100).get().catch(()=>db.collection("admin_accounts").limit(100).get());
+    return { admins:snap.docs.map(doc=>({uid:doc.id,...doc.data()})) };
   }
   if (action === "admin_management_open") { if(role!=="owner") fail("Owner only.",403); return {success:true}; }
   if (action === "admin_set_role") {
