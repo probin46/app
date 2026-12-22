@@ -542,6 +542,9 @@ class _CallListenerState extends State<CallListener> {
   }
 
   void _openIncoming(CallSignal signal, {bool autoAccept = false}) {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('calls_enabled') ||
+        remote.callingRestricted || remote.isBanned) return;
     final id = signal.callId;
     if (id == null) return;
     if (!CallNotificationService.openedCallIds.add(id)) return; // already on screen
