@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/app_localizations.dart';
 
 class SettingsProvider extends ChangeNotifier {
   final _prefs = SharedPreferences.getInstance();
+  static const _secureStorage = FlutterSecureStorage();
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
@@ -198,7 +200,16 @@ class SettingsProvider extends ChangeNotifier {
     _twoStepVerification = prefs.getBool('two_step_verification') ?? false;
     _appPasscode = prefs.getBool('app_passcode') ?? false;
     _biometricLock = prefs.getBool('biometric_lock') ?? false;
-    _passcode = prefs.getString('passcode') ?? '';
+    _passcode = await _secureStorage.read(key: 'app_lock_passcode') ?? '';
+    if (_passcode.isEmpty) {
+      // One-time migration from the previous plaintext preference value.
+      final legacyPasscode = prefs.getString('passcode');
+      if (legacyPasscode != null && legacyPasscode.isNotEmpty) {
+        _passcode = legacyPasscode;
+        await _secureStorage.write(key: 'app_lock_passcode', value: legacyPasscode);
+        await prefs.remove('passcode');
+      }
+    }
     _autoLockTimeout = prefs.getInt('auto_lock_timeout') ?? 5;
 
     _isLocked = prefs.getBool('app_is_locked') ?? false;
@@ -420,10 +431,10 @@ class SettingsProvider extends ChangeNotifier {
 
   Future<void> setPasscode(String value) async {
     _passcode = value;
+    await _secureStorage.write(key: 'app_lock_passcode', value: value);
     final prefs = await _prefs;
-    await prefs.setString('passcode', value);
+    await prefs.remove('passcode');
     notifyListeners();
-    _saveToFirebase();
   }
 
   Future<void> setAutoLockTimeout(int value) async {
@@ -649,6 +660,7 @@ class SettingsProvider extends ChangeNotifier {
       debugPrint('Reset Firestore error: $e');
     }
 
+    await _secureStorage.delete(key: 'app_lock_passcode');
     _twoStepVerification = false;
     _appPasscode = false;
     _biometricLock = false;
