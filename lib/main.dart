@@ -948,6 +948,8 @@ class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
     final segments = uri.scheme == 'aurachat' && uri.host.isNotEmpty
         ? [uri.host, ...pathSegments]
         : pathSegments;
+    // The generated Android build manifest also supports luma://invite/...
+    // so the web fallback's "Open in app" action works on release builds.
     final isSupportedPath = segments.length >= 2 &&
         const {'join', 'group', 'channel', 'user'}.contains(segments.first);
     final hasJoinQuery = uri.queryParameters['join']?.trim().isNotEmpty == true;
