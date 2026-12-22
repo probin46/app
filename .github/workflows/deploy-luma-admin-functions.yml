@@ -1,42 +1,35 @@
 name: Deploy Luma Admin Firebase Functions
 on:
   push:
-    branches: [main]
+    branches:
+      - main
     paths:
-      - 'functions/index.js'
-      - 'functions/package.json'
-      - 'functions/package-lock.json'
-      - '.github/workflows/deploy-luma-admin-functions.yml'
+      - functions/index.js
+      - functions/package.json
+      - functions/package-lock.json
+      - .github/workflows/deploy-luma-admin-functions.yml
   workflow_dispatch:
-permissions:
-  contents: read
-  id-token: write
 jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 }}
+      FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Authenticate to existing Firebase project
-        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ env.FIREBASE_SERVICE_ACCOUNT }}
       - name: Install Firebase CLI
-        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
         run: npm install --global firebase-tools
-      - name: Install function dependencies
-        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
+      - name: Install Firebase Functions dependencies
         working-directory: functions
         run: npm install --omit=dev
-      - name: Deploy functions to the existing Luma Firebase project
-        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
+      - name: Deploy functions to existing Luma Firebase project
+        if: ${{ env.FIREBASE_TOKEN != '' }}
         working-directory: functions
-        run: firebase deploy --only functions --project luma-chat-2b103 --non-interactive
-      - name: Report missing deployment credential
-        if: ${{ env.FIREBASE_SERVICE_ACCOUNT == '' }}
-        run: echo "Firebase Functions deployment skipped: add FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 in repository Actions secrets."
+        run: firebase deploy --only functions --project luma-chat-2b103 --non-interactive --token "$FIREBASE_TOKEN"
+      - name: Report missing Firebase deployment token
+        if: ${{ env.FIREBASE_TOKEN == '' }}
+        run: echo "Firebase Functions were not deployed. Add FIREBASE_TOKEN to repository Actions secrets."
