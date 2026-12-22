@@ -27,14 +27,14 @@ jobs:
         with:
           credentials_json: ${{ env.FIREBASE_SERVICE_ACCOUNT }}
       - name: Install Firebase CLI
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 != '' }}
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
         run: npm install --global firebase-tools
       - name: Install function dependencies
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 != '' }}
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
         working-directory: functions
         run: npm install --omit=dev
       - name: Deploy functions to the existing Luma Firebase project
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LUMA_CHAT_2B103 != '' }}
+        if: ${{ env.FIREBASE_SERVICE_ACCOUNT != '' }}
         working-directory: functions
         run: firebase deploy --only functions --project luma-chat-2b103 --non-interactive
       - name: Report missing deployment credential
