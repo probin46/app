@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut as firebaseSignOut } from "firebase/auth";
 import { getFunctions, httpsCallable } from "firebase/functions";
 
 const firebaseConfig = {
@@ -11,7 +10,6 @@ const firebaseConfig = {
   projectId: "luma-chat-2b103",
 };
 const firebaseApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(firebaseApp);
 const functions = getFunctions(firebaseApp, "us-central1");
 const OWNER_EMAIL = "support.lumachat@gmail.com";
 
@@ -20,10 +18,7 @@ type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Official Status" |
 
 
 export default function Home() {
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [token, setToken] = useState("");
   const [metrics, setMetrics] = useState<Metrics>({});
   const [tab, setTab] = useState<Tab>("Overview");
   const [loaded, setLoaded] = useState(false);
@@ -35,38 +30,6 @@ export default function Home() {
   const [duration, setDuration] = useState("30");
   const [result, setResult] = useState("");
   const [busyAction, setBusyAction] = useState(false);
-
-  async function signIn(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setError("");
-    try {
-      if (password.length < 8) throw new Error("Use at least 8 characters for your Owner password.");
-      const credential = await signInWithEmailAndPassword(auth, OWNER_EMAIL, password);
-      // Bootstrap is restricted server-side to the fixed Owner email and only
-      // succeeds when no different Owner account has already been provisioned.
-      const bootstrap = httpsCallable<Record<string, never>, {success: boolean; role: string}>(functions, "adminBootstrapOwner");
-      await bootstrap({});
-      const tokenResult = await credential.user.getIdTokenResult(true);
-      if (tokenResult.claims.luma_admin_role !== "owner" || tokenResult.claims.luma_admin !== true) {
-        throw new Error("Owner provisioning did not complete. Refresh the page and retry.");
-      }
-      setToken(tokenResult.token);
-      setPassword("");
-      setLoaded(true);
-      setError("");
-      void refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "Sign-in failed."); }
-    finally { setBusy(false); }
-  }
-
-  async function resetPassword() {
-    setBusy(true); setError("");
-    try {
-      await sendPasswordResetEmail(auth, OWNER_EMAIL);
-      setError("Password reset email sent to the Owner inbox. Open the link, set a new password, then return here.");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send reset email.");
-    } finally { setBusy(false); }
-  }
 
   async function callAdmin<T = Record<string, unknown>>(data: Record<string, unknown>) {
     const callable = httpsCallable<Record<string, unknown>, T>(functions, "adminAction");
@@ -95,30 +58,6 @@ export default function Home() {
     finally { setBusyAction(false); }
   }
 
-  function signOut() { void firebaseSignOut(auth); setToken(""); setMetrics({}); setLoaded(false); setTab("Overview"); }
-
-  if (!token) return (
-    <main className="auth-shell">
-      <section className="auth-card">
-        <div className="brand-mark">L</div>
-        <div className="eyebrow">PRIVATE PLATFORM ACCESS</div>
-        <h1>Luma <span>Control</span></h1>
-        <p className="muted">Secure operations console · Owner access only</p>
-        <form onSubmit={signIn}>
-          <label>Owner account</label>
-          <div className="identity">{OWNER_EMAIL}</div>
-          <label htmlFor="password">Owner password</label>
-          <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} required />
-          {error && <div className="error" role="alert">{error}</div>}
-          <button className="primary" disabled={busy}>{busy ? "Verifying…" : "Unlock Luma Control"}</button>
-          <button type="button" className="logout" disabled={busy} onClick={resetPassword}>Forgot password? Send reset email</button>
-          
-        </form>
-        <div className="security-note"><span className="status-dot"/> Owner role required · Password protected.</div>
-      </section>
-    </main>
-  );
-
   const cards: [string, number | undefined, string][] = [
     ["Registered users", metrics.users, "Accounts in Luma Chat"],
     ["Premium members", metrics.premium, "Premium entitlement flag"],
@@ -143,16 +82,16 @@ export default function Home() {
         <div className="side-brand"><div className="brand-mini">L</div><div><b>Luma Control</b><small>PLATFORM CONSOLE</small></div></div>
         <div className="side-label">WORKSPACE</div>
         <nav>{nav.map(item=><button key={item} className={tab===item?"nav-item active":"nav-item"} onClick={()=>setTab(item)}><span className="nav-icon">{item==="Overview"?"◫":item==="Users"?"♙":item==="Premium"?"✧":item==="Moderation"?"⚑":item==="Official Status"?"◈":item==="App Control"?"⚙":item==="Broadcast"?"◉":"≡"}</span>{item}</button>)}</nav>
-        <div className="side-bottom"><div className="owner-chip"><span className="avatar">O</span><div><b>Owner</b><small>{OWNER_EMAIL}</small></div></div><button className="logout" onClick={signOut}>Sign out ↗</button></div>
+        <div className="side-bottom"><div className="owner-chip"><span className="avatar">O</span><div><b>Owner</b><small>{OWNER_EMAIL}</small></div></div></div>
       </aside>
       <section className="main-panel">
-        <header className="topbar"><div><span className="eyebrow">LUMA CHAT / CONTROL</span><h2>{tab}</h2></div><div className="top-actions"><span className="secure-pill"><span className="status-dot"/> OWNER SESSION</span><button className="refresh" onClick={()=>refresh()}>↻ Refresh</button></div></header>
+        <header className="topbar"><div><span className="eyebrow">LUMA CHAT / CONTROL</span><h2>{tab}</h2></div><div className="top-actions"><span className="secure-pill"><span className="status-dot"/> CONTROL CONSOLE</span><button className="refresh" onClick={()=>refresh()}>↻ Refresh</button></div></header>
         {error && <div className="error banner" role="alert">{error}</div>}
         {tab==="Overview" ? <>
           <section className="welcome"><div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Welcome back, Owner.</h1><p>Here is the current pulse of your Luma platform.</p></div><div className="welcome-orb">L</div></section>
           <div className="section-heading"><div><h3>Platform metrics</h3><p>Live platform data is unavailable until secure admin data access is connected.</p></div><span className="live-label"><span className="status-dot"/> NOT CONNECTED</span></div>
           <section className="metric-grid">{cards.map(([label,value,desc])=><article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>—</strong><small>{desc}</small></article>)}</section>
-          <section className="lower-grid"><article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item,i)=><button key={item} onClick={()=>setTab(item)}><span>{["♙","✧","⚑","◈","⚙","◉","≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article><article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">ACTIVE</span></div><div className="health-line"><i/> Owner-only authorization</div><div className="health-line"><i/> Verified Owner email identity</div><div className="health-line"><i/> No privileged actions exposed</div><div className="health-line"><i/> No admin service keys in browser</div><p>This Spark-compatible login verifies the fixed Owner email. Dashboard data and admin actions are intentionally disabled until server-side authorization is available.</p></article></section>
+          <section className="lower-grid"><article className="panel"><div className="panel-head"><h3>Control modules</h3><span>OWNER</span></div><div className="module-grid">{nav.slice(1).map((item,i)=><button key={item} onClick={()=>setTab(item)}><span>{["♙","✧","⚑","◈","⚙","◉","≡"][i]}</span><b>{item}</b><small>Open workspace →</small></button>)}</div></article><article className="panel health"><div className="panel-head"><h3>Security posture</h3><span className="good">ACTIVE</span></div><div className="health-line"><i/> Owner-only authorization</div><div className="health-line"><i/> Verified Owner email identity</div><div className="health-line"><i/> No privileged actions exposed</div><div className="health-line"><i/> No admin service keys in browser</div><p>The login screen has been removed. Firebase still enforces authorization for privileged operations; unauthenticated requests will be rejected until a secure backend access method is configured.</p></article></section>
         </> : <section className="workspace panel">
           <div className="eyebrow">OWNER WORKSPACE</div><h1>{tab}</h1><p>{moduleCopy[tab]}</p>
           {tab === "Users" && <>
