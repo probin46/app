@@ -85,71 +85,7 @@ class LumaAdminApp extends StatelessWidget {
 class Gate extends StatelessWidget {
   const Gate({super.key});
   @override
-  Widget build(BuildContext context) => StreamBuilder<User?>(
-    stream: FirebaseAuth.instance.authStateChanges(),
-    builder: (context, snap) {
-      if (snap.connectionState == ConnectionState.waiting) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-      return snap.data == null ? const SignInPage() : const AdminHome();
-    },
-  );
-}
-
-class SignInPage extends StatefulWidget {
-  const SignInPage({super.key});
-  @override State<SignInPage> createState() => _SignInPageState();
-}
-class _SignInPageState extends State<SignInPage> {
-  final email = TextEditingController(text: 'telexince@lumachat.com');
-  final setupCode = TextEditingController();
-  bool busy = false;
-  String? error;
-
-  Future<void> authenticate() async {
-    setState(() { busy = true; error = null; });
-    try {
-      final response = await FirebaseFunctions.instance.httpsCallable('adminOwnerSetup').call({
-        'email': email.text.trim().toLowerCase(),
-        'password': setupCode.text,
-        'setupCode': setupCode.text,
-      });
-      final token = (response.data as Map)['customToken'] as String?;
-      if (token == null || token.isEmpty) throw Exception('The server did not issue an admin session.');
-      await FirebaseAuth.instance.signInWithCustomToken(token);
-      await FirebaseAuth.instance.currentUser!.getIdToken(true);
-    } catch (e) {
-      error = e.toString().replaceFirst('Exception: ', '');
-    }
-    if (mounted) setState(() => busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(body: Center(child: ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 420),
-    child: Padding(padding: const EdgeInsets.all(28), child: Column(
-      mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Icon(Icons.shield_moon, size: 58, color: Color(0xffa995ff)),
-        const SizedBox(height: 18),
-        const Text('LUMA ADMIN', textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: 2)),
-        const SizedBox(height: 7),
-        const Text('Secure first-time Owner setup', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
-        const SizedBox(height: 30),
-        TextField(controller: email, keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(labelText: 'Owner email', border: OutlineInputBorder())),
-        const SizedBox(height: 12),
-        TextField(controller: setupCode, obscureText: true,
-          decoration: const InputDecoration(labelText: 'One-time setup authorization', border: OutlineInputBorder())),
-        if (error != null) Padding(padding: const EdgeInsets.only(top: 12),
-          child: Text(error!, style: const TextStyle(color: Colors.redAccent))),
-        const SizedBox(height: 18),
-        FilledButton(onPressed: busy ? null : authenticate,
-          child: Padding(padding: const EdgeInsets.all(13), child: Text(busy ? 'SECURELY CONNECTING…' : 'CREATE OWNER ACCOUNT'))),
-        const SizedBox(height: 8),
-        const Text('No password is required. Use your one-time Owner authorization.',
-          textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
-      ],
-    )),
-  )));
+  Widget build(BuildContext context) => const AdminHome();
 }
 
 class AdminHome extends StatefulWidget {
