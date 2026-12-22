@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Public read-only feed: only currently published Luma Official posts.
+    // Admin writes go through the authenticated server-side Admin SDK.
+    match /official_statuses/{statusId} {
+      allow get, list: if resource.data.status == 'published'
+        && resource.data.expires_at is timestamp
+        && resource.data.expires_at > request.time;
+      allow create, update, delete: if false;
+    }
+  }
+}
