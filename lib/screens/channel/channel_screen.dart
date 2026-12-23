@@ -5015,17 +5015,26 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples);
+    final bars = _ampSamples.isNotEmpty
+        ? List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples)
+        : List<double>.generate(16, (i) => 0.18 + math.sin(DateTime.now().millisecondsSinceEpoch / 150 + i * 0.72).abs() * 0.62);
     final blink = (_ampSamples.length ~/ 6).isEven;
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 250),
-            opacity: blink ? 1 : 0.25,
-            child: const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: blink ? 10 : 7,
+            height: blink ? 10 : 7,
+            decoration: BoxDecoration(
+              color: Colors.red,
+              shape: BoxShape.circle,
+              boxShadow: blink
+                  ? [BoxShadow(color: Colors.red.withOpacity(0.45), blurRadius: 8, spreadRadius: 1)]
+                  : const [],
+            ),
           ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -5063,8 +5072,10 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.swipe_left, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)),
+              Icon(Icons.keyboard_double_arrow_left_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)),
               const SizedBox(width: 3),
+              Text('Slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))),
+              const SizedBox(width: 8),
               Icon(Icons.swipe_up, size: 15, color: _kAccent), const SizedBox(width: 3), Text('Lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))),
             ]),
           ),
