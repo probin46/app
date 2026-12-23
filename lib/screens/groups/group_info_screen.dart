@@ -9,6 +9,7 @@ import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/invitation_service.dart';
 import '../../utils/verified_badge.dart';
+import '../../utils/luma_toast.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
 class GroupInfoScreen extends StatefulWidget {
@@ -132,7 +133,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         _toast('Failed to regenerate link');
       }
     } catch (e) {
-      _toast('Error: $e');
+      _toast(LumaToast.friendlyError('Something went wrong. $e'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -191,7 +192,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       }
     } catch (e) {
       debugPrint('Photo upload failed: $e');
-      _toast('Upload failed: $e');
+      _toast(LumaToast.friendlyError('Upload failed. $e'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -251,7 +252,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      _toast('Update failed: $e');
+      _toast(LumaToast.friendlyError('Update failed. $e'));
     }
   }
 
