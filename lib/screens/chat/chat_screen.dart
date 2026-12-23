@@ -861,7 +861,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() {
         _chatData = data;
         final sharedWallpaper = data['wallpaper'];
-        _wallpaper = sharedWallpaper is String ? sharedWallpaper : null;
+        // A chat-level wallpaper overrides the account default. If the chat
+        // has no custom wallpaper, keep the default loaded from user_settings.
+        if (sharedWallpaper is String && sharedWallpaper.isNotEmpty) {
+          _wallpaper = sharedWallpaper;
+        }
         _refreshVisible();
       });
       if (_otherId == null) {
