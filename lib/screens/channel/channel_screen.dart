@@ -29,6 +29,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../utils/luma_toast.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
@@ -2564,7 +2565,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
+      ..showSnackBar(SnackBar(content: Text(LumaToast.friendlyError(s))));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -5532,7 +5533,7 @@ class _CommentsScreenState extends State<_CommentsScreen> {
       _ctrl.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not send comment: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not send comment: $e'))));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -5547,7 +5548,7 @@ class _CommentsScreenState extends State<_CommentsScreen> {
       await batch.commit();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not delete: $e'))));
       }
     }
   }
@@ -8515,7 +8516,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not export: $e'))));
     }
     if (mounted) Navigator.pop(context, out);
   }
