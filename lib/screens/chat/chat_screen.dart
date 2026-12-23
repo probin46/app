@@ -383,10 +383,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   Timer? _ampTimer;
   bool _ampSupported = true;
+  double _synthPrev = 0.4;
   final List<double> _ampSamples = [];
 
   // Audio playback
@@ -1559,18 +1561,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
         if (!_isRecording) return;
         final a = await _audioRecorder.amplitude();
+        double v;
         if (a == null) {
           _ampSupported = false;
-          _ampTimer?.cancel();
-          return;
+          _synthPrev = _c01(_synthPrev * 0.45 + math.Random().nextDouble() * 0.75 + 0.05);
+          v = math.max(0.12, _synthPrev);
+        } else {
+          v = math.sqrt(_c01(a / 32767.0));
         }
-        final v = _c01(a / 32767.0);
-        _ampSamples.add(math.sqrt(v));
+        _ampSamples.add(v);
         if (mounted) setState(() {});
       });
     } catch (e) {
@@ -1585,7 +1590,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   List<int>? _buildWaveform() {
-    if (!_ampSupported || _ampSamples.length < 8) return null;
+    if (_ampSamples.length < 8) return null;
     const bars = 40;
     final out = <int>[];
     for (var i = 0; i < bars; i++) {
@@ -1618,6 +1623,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -5192,10 +5198,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       onTap: () => _showSnack('Hold to record, release to send', icon: Icons.mic),
       onLongPressStart: (_) => _startRecording(),
       onLongPressMoveUpdate: (d) {
-        final cancel = d.offsetFromOrigin.dx < -90;
-        if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _recLocked = true;
+            _recCancel = false;
+          });
+          return;
+        }
+        if (!_recLocked) {
+          final cancel = d.offsetFromOrigin.dx < -90;
+          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        }
       },
-      onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+      onLongPressEnd: (_) {
+        if (!_recLocked) _finishRecording(cancel: _recCancel);
+      },
       child: circle,
     );
   }
@@ -5207,14 +5225,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedOpacity(duration: const Duration(milliseconds: 250), opacity: (_ampSamples.length ~/ 6).isEven ? 1 : 0.25, child: const Icon(Icons.circle, size: 10, color: Colors.red)),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
             child: _recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
-                : (_ampSupported && bars.isNotEmpty
+                : (bars.isNotEmpty
                     ? SizedBox(
                         height: 26,
                         child: CustomPaint(
@@ -5224,9 +5242,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       )
                     : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Send voice message',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: _recLocked
+                ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
+                : Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.swipe_left, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)), const SizedBox(width: 3), Text('Cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5)))]),
           ),
         ],
       ),
