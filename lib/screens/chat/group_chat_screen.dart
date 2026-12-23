@@ -32,6 +32,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../utils/luma_toast.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'emoji_effect.dart';
 import 'luma_map.dart';
@@ -1946,7 +1947,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
+      ..showSnackBar(SnackBar(content: Text(LumaToast.friendlyError(s))));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -8257,7 +8258,7 @@ class _StickerPackSheetState extends State<_StickerPackSheet> {
         _myIds.add(id);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Failed: $e'))));
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -9024,7 +9025,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not export: $e'))));
     }
     if (mounted) Navigator.pop(context, out);
   }
