@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/online_status_service.dart';
+import '../utils/luma_toast.dart';
 
 class AuraAuthProvider extends ChangeNotifier {
   final firebase_auth.FirebaseAuth _auth = firebase_auth.FirebaseAuth.instance;
@@ -511,7 +512,7 @@ class AuraAuthProvider extends ChangeNotifier {
       _setLoading(false);
       return cred.user != null;
     } catch (e) {
-      _error = e.toString();
+      _error = LumaToast.friendlyError(e.toString());
       _setLoading(false);
       return false;
     }
@@ -548,7 +549,7 @@ class AuraAuthProvider extends ChangeNotifier {
           await _auth.signInWithCredential(credential);
         },
         verificationFailed: (firebase_auth.FirebaseAuthException e) {
-          _error = e.message;
+          _error = LumaToast.friendlyError(e.message ?? 'Could not verify your phone number.');
         },
         codeSent: (String verificationId, int? resendToken) {
           _phoneNumber = phone;
