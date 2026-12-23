@@ -154,6 +154,8 @@ class _ManageStorageScreen extends StatefulWidget {
 class _ManageStorageScreenState extends State<_ManageStorageScreen> {
   bool _loading = true;
   int _cacheBytes = 0;
+  int _downloadBytes = 0;
+  String? _error;
 
   @override
   void initState() {
@@ -163,22 +165,59 @@ class _ManageStorageScreenState extends State<_ManageStorageScreen> {
 
   Future<void> _measureCache() async {
     try {
-      final dir = await getTemporaryDirectory();
-      var total = 0;
-      if (await dir.exists()) {
-        await for (final entity in dir.list(recursive: true, followLinks: false)) {
-          if (entity is File) {
-            try { total += await entity.length(); } catch (_) {}
-          }
-        }
-      }
-      if (mounted) setState(() { _cacheBytes = total; _loading = false; });
+      final cacheDir = await getTemporaryDirectory();
+      final docsDir = await getApplicationDocumentsDirectory();
+      final downloadsDir = Directory('${docsDir.path}/luma_downloads');
+      final cacheSize = await _directoryBytes(cacheDir);
+      final downloadsSize = await _directoryBytes(downloadsDir);
+      if (mounted) setState(() {
+        _cacheBytes = cacheSize;
+        _downloadBytes = downloadsSize;
+        _error = null;
+        _loading = false;
+      });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() {
+        _error = 'Could not calculate storage usage. Please try again.';
+        _loading = false;
+      });
     }
   }
 
+  Future<int> _directoryBytes(Directory dir) async {
+    if (!await dir.exists()) return 0;
+    var total = 0;
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        try { total += await entity.length(); } catch (_) {}
+      }
+    }
+    return total;
+  }
+
+  String _sizeLabel(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  Future<bool> _confirm(String title, String message) async {
+    return await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue')),
+        ],
+      ),
+    ) ?? false;
+  }
+
   Future<void> _clearCache() async {
+    if (!await _confirm('Clear temporary cache?', 'Temporary files will be removed. Downloaded chat media and your chats will remain.')) return;
     setState(() => _loading = true);
     try {
       final dir = await getTemporaryDirectory();
@@ -187,6 +226,22 @@ class _ManageStorageScreenState extends State<_ManageStorageScreen> {
           try { await entity.delete(recursive: true); } catch (_) {}
         }
       }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Some temporary files could not be removed.');
+    } finally {
+      await _measureCache();
+    }
+  }
+
+  Future<void> _clearDownloads() async {
+    if (!await _confirm('Delete downloaded media?', 'This removes locally downloaded chat photos, videos and documents. Messages in your chats will not be deleted.')) return;
+    setState(() => _loading = true);
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory('${docs.path}/luma_downloads');
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Some downloaded files could not be removed.');
     } finally {
       await _measureCache();
     }
@@ -194,7 +249,7 @@ class _ManageStorageScreenState extends State<_ManageStorageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mb = (_cacheBytes / (1024 * 1024)).toStringAsFixed(1);
+
     return Scaffold(
       appBar: AppBar(title: const Text('Manage Storage')),
       body: ListView(
@@ -202,15 +257,32 @@ class _ManageStorageScreenState extends State<_ManageStorageScreen> {
           ListTile(
             leading: const Icon(Icons.cached_outlined),
             title: const Text('Temporary cache'),
-            subtitle: Text(_loading ? 'Calculating…' : '$mb MB'),
+            subtitle: Text(_loading ? 'Calculating…' : _sizeLabel(_cacheBytes)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.download_for_offline_outlined),
+            title: const Text('Downloaded media'),
+            subtitle: Text(_loading ? 'Calculating…' : _sizeLabel(_downloadBytes)),
           ),
           ListTile(
             leading: const Icon(Icons.delete_outline),
             title: const Text('Clear cache'),
-            subtitle: const Text('Removes temporary files. Your chats and account are kept.'),
-            enabled: !_loading,
-            onTap: _loading ? null : _clearCache,
+            subtitle: const Text('Removes temporary files only.'),
+            enabled: !_loading && _cacheBytes > 0,
+            onTap: _loading || _cacheBytes == 0 ? null : _clearCache,
           ),
+          ListTile(
+            leading: const Icon(Icons.delete_sweep_outlined),
+            title: const Text('Delete downloaded media'),
+            subtitle: const Text('Removes locally downloaded photos, videos and documents. Chats stay safe.'),
+            enabled: !_loading && _downloadBytes > 0,
+            onTap: _loading || _downloadBytes == 0 ? null : _clearDownloads,
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
         ],
       ),
     );
