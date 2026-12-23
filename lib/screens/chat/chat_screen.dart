@@ -146,6 +146,26 @@ String _digitsTail(String raw) {
   return d;
 }
 
+int _stableWaveHash(String value) {
+  var hash = 0x811C9DC5;
+  for (final unit in value.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xFFFFFFFF;
+  }
+  return hash;
+}
+
+List<double> _seedWave(String seed, {int count = 40}) {
+  final random = math.Random(_stableWaveHash(seed));
+  final values = <double>[];
+  var previous = 0.5;
+  for (var i = 0; i < count; i++) {
+    previous = _c01(previous * 0.45 + random.nextDouble() * 0.75 + 0.06);
+    values.add(math.max(0.14, previous));
+  }
+  return values;
+}
+
 double _c01(double v) => v < 0 ? 0.0 : (v > 1 ? 1.0 : v);
 
 Color _colorForUid(String? uid) {
@@ -3712,7 +3732,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 child: SizedBox(
                   width: 150,
                   height: 26,
-                  child: CustomPaint(painter: _WavePainter(bars: wf, progress: prog, active: _kAccent, inactive: inactive)),
+                  child: CustomPaint(painter: _WavePainter(bars: (wf != null && wf.isNotEmpty) ? wf : _seedWave(id), progress: prog, active: _kAccent, inactive: inactive)),
                 ),
               ),
               SizedBox(
