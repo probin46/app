@@ -383,6 +383,7 @@ class SettingsProvider extends ChangeNotifier {
         'in_app_sounds': _inAppSounds,
         'in_app_vibrate': _inAppVibrate,
         'show_preview': _showPreview,
+        'call_ringtone': _callRingtone,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {
@@ -458,7 +459,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('message_tones', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setGroupNotifications(bool value) async {
@@ -466,7 +467,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('group_notifications', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setChannelNotifications(bool value) async {
@@ -474,7 +475,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('channel_notifications', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setVoiceVideoCalls(bool value) async {
@@ -482,7 +483,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('voice_video_calls', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setInAppSounds(bool value) async {
@@ -490,7 +491,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('in_app_sounds', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setInAppVibrate(bool value) async {
@@ -498,7 +499,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('in_app_vibrate', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setShowPreview(bool value) async {
@@ -506,7 +507,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('show_preview', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setCallRingtone(String ringtoneId) async {
@@ -514,6 +515,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setString('call_ringtone', ringtoneId);
     notifyListeners();
+    await _saveToFirebase();
   }
 
   Future<void> setCallRingtoneUri(String? uri) async {
