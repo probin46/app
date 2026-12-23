@@ -17,7 +17,7 @@ class LumaToast {
   static void success(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
       show(c, m, type: LumaToastType.success, actionLabel: actionLabel, onAction: onAction);
   static void error(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
-      show(c, _friendlyError(m), type: LumaToastType.error, actionLabel: actionLabel, onAction: onAction);
+      show(c, friendlyError(m), type: LumaToastType.error, actionLabel: actionLabel, onAction: onAction);
   static void warning(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
       show(c, m, type: LumaToastType.warning, actionLabel: actionLabel, onAction: onAction);
   static void info(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
@@ -25,7 +25,7 @@ class LumaToast {
 
   /// Converts SDK/internal exception text into a short, user-safe message.
   /// Error details belong in diagnostic logs, never in user-facing toasts.
-  static String _friendlyError(String raw) {
+  static String friendlyError(String raw) {
     final value = raw.trim();
     final lower = value.toLowerCase();
     if (lower.contains('permission-denied') || lower.contains('permission_denied')) {
