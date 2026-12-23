@@ -4122,7 +4122,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
-            child: _recCancel
+            child: _recLocked
+                ? const Text('Recording locked', style: TextStyle(color: _kAccent, fontWeight: FontWeight.w600))
+                : (_recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
                 : (bars.isNotEmpty
                     ? SizedBox(
@@ -4132,7 +4134,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           size: Size.infinite,
                         ),
                       )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
+                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))),
           ),
           if (_recLocked) ...[
             IconButton(
@@ -4152,7 +4154,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
             padding: const EdgeInsets.only(right: 14, left: 8),
             child: _recLocked
                 ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
-                : Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.swipe_left, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)), const SizedBox(width: 3), Text('Cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5)))]),
+                : Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.swipe_left, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)), const SizedBox(width: 3), Text('Cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))), const SizedBox(width: 8), Icon(Icons.swipe_up, size: 15, color: _kAccent), const SizedBox(width: 3), Text('Lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5)))]),
           ),
         ],
       ),
