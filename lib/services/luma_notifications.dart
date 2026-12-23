@@ -196,7 +196,26 @@ class LumaNotifications {
     final isGroup = data['isGroup'] == true || data['isGroup']?.toString() == 'true';
     if (isChannel && prefs.getBool('channel_notifications') == false) return;
     if (isGroup && prefs.getBool('group_notifications') == false) return;
-    if (activeChatId == chatId) return; 
+    if (activeChatId == chatId) return;
+
+    // FCM can arrive after the recipient has already opened the conversation.
+    // Re-check the authoritative message document immediately before showing it.
+    final messageId = (data['messageId'] ?? data['message_id'] ?? '').toString();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? prefs.getString(_kUidKey);
+    if (messageId.isNotEmpty && uid != null) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('chats').doc(chatId).collection('messages').doc(messageId).get();
+        if (!snapshot.exists) return;
+        final message = snapshot.data() ?? const <String, dynamic>{};
+        final readBy = message['read_by'];
+        if (message['is_read'] == true ||
+            (readBy is List && readBy.map((e) => e.toString()).contains(uid))) return;
+      } catch (_) {
+        // Do not show a notification if its current read state cannot be verified.
+        return;
+      }
+    }
     await ensurePlugin();
 
     final badge = int.tryParse(data['badge']?.toString() ?? '');
