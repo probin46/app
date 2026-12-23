@@ -16,7 +16,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final data = message.data;
   final type = data['type'] as String?;
 
-  if (type == 'call') {
+  if (type == 'call' || type == 'incoming_call') {
     if (!await PushNotificationService()._notificationsAllowed(data)) return;
     final callService = CallNotificationService();
     await callService.initialize();
@@ -157,7 +157,7 @@ class PushNotificationService {
       final settingsSnapshot = await _firestore.collection('user_settings').doc(uid).get();
       final settings = settingsSnapshot.data() ?? const <String, dynamic>{};
       final type = (data['type'] ?? '').toString().toLowerCase();
-      if (type == 'call' && settings['voice_video_calls'] == false) return false;
+      if ((type == 'call' || type == 'incoming_call') && settings['voice_video_calls'] == false) return false;
 
       final kind = (data['chat_type'] ?? data['chatType'] ?? data['conversation_type'] ?? '').toString().toLowerCase();
       final isChannel = data['is_channel'] == true || data['isChannel']?.toString() == 'true' || kind == 'channel';
