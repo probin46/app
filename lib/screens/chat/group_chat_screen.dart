@@ -4167,7 +4167,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
             padding: const EdgeInsets.only(right: 14, left: 8),
             child: _recLocked
                 ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
-                : Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.swipe_left_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)), const SizedBox(width: 3), Text('Slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))), const SizedBox(width: 8), Icon(Icons.swipe_up, size: 15, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5)))]),
+                : Row(mainAxisSize: MainAxisSize.min, children: [AnimatedSlide(offset: (_ampSamples.length % 8 < 4) ? const Offset(-0.18, 0) : Offset.zero, duration: const Duration(milliseconds: 350), child: Icon(Icons.swipe_left_alt_rounded, size: 16, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 3), Text('Slide to cancel', style: TextStyle(fontSize: 11, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 8), Icon(Icons.swipe_up_rounded, size: 16, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.65)))]),
           ),
         ],
       ),
