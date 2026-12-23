@@ -847,6 +847,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   bool _ampSupported = true;
@@ -2029,6 +2030,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
@@ -2087,6 +2089,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -4990,10 +4993,22 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         onTap: () => _showSnack('Hold to record, release to send'),
         onLongPressStart: (_) => _startRecording(),
         onLongPressMoveUpdate: (d) {
-          final cancel = d.offsetFromOrigin.dx < -90;
-          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+          if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+            HapticFeedback.selectionClick();
+            setState(() {
+              _recLocked = true;
+              _recCancel = false;
+            });
+            return;
+          }
+          if (!_recLocked) {
+            final cancel = d.offsetFromOrigin.dx < -90;
+            if (cancel != _recCancel) setState(() => _recCancel = cancel);
+          }
         },
-        onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+        onLongPressEnd: (_) {
+          if (!_recLocked) _finishRecording(cancel: _recCancel);
+        },
         child: circle,
       ),
     );
@@ -5029,9 +5044,27 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       )
                     : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Publish voice post',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.swipe_left, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)),
+              const SizedBox(width: 3),
+              Icon(Icons.swipe_up, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)),
+            ]),
           ),
         ],
       ),
