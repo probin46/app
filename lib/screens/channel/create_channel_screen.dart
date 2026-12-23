@@ -10,6 +10,7 @@ import '../../services/cloudinary_service.dart';
 import '../../services/app_remote_config_service.dart';
 import '../../services/invitation_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
+import '../../utils/luma_toast.dart';
 
 class CreateChannelScreen extends StatefulWidget {
   const CreateChannelScreen({super.key});
@@ -73,7 +74,7 @@ class _CreateChannelScreenState extends State<CreateChannelScreen> {
       debugPrint('Photo upload failed: $e');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Photo upload failed: $e')),
+        SnackBar(content: Text(LumaToast.friendlyError('Photo upload failed: $e'))),
       );
     } finally {
       if (mounted) setState(() => _isLoading = false);
