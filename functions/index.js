@@ -545,3 +545,53 @@ exports.adminAction = onAdminCall(async request => {
   }
   throw new AdminHttpsError('failed-precondition', 'This operation is not enabled yet.');
 });
+
+
+// Server-authoritative call invitation: check recipient privacy and account restrictions
+// before writing either supported incoming-call signal.
+exports.sendCallInvitation = onCall(async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Login required.');
+  const callerId = request.auth.uid;
+  const data = request.data || {};
+  const targetUserId = String(data.targetUserId || '');
+  const callId = String(data.callId || '');
+  const channelName = String(data.channelName || '');
+  const callerName = String(data.callerName || 'Luma user').slice(0, 80);
+  const callerAvatar = typeof data.callerAvatar === 'string' ? data.callerAvatar.slice(0, 500) : null;
+  const isVideoCall = data.isVideoCall === true;
+  if (!targetUserId || targetUserId === callerId || !callId || !channelName ||
+      targetUserId.length > 160 || callId.length > 160 || channelName.length > 160) {
+    throw new HttpsError('invalid-argument', 'Invalid call invitation.');
+  }
+  const [callerSnap, targetSnap, privacySnap, flagSnap] = await Promise.all([
+    db.collection('users').doc(callerId).get(),
+    db.collection('users').doc(targetUserId).get(),
+    db.collection('user_settings').doc(targetUserId).get(),
+    db.collection('app_remote_config').doc('calls_enabled').get(),
+  ]);
+  if (!callerSnap.exists || !targetSnap.exists) throw new HttpsError('not-found', 'User not found.');
+  const caller = callerSnap.data() || {};
+  const target = targetSnap.data() || {};
+  const privacy = privacySnap.data() || {};
+  if (flagSnap.exists && flagSnap.data().enabled !== true) throw new HttpsError('failed-precondition', 'Calling is currently disabled.');
+  if (caller.account_status === 'banned' || caller.calling_restricted === true) throw new HttpsError('permission-denied', 'Your account cannot make calls.');
+  if (target.account_status === 'banned' || target.calling_restricted === true || privacy.voice_video_calls_visible === false) {
+    throw new HttpsError('permission-denied', 'This user is not accepting calls.');
+  }
+  const signal = {
+    type: 'incoming_call', call_id: callId, caller_id: callerId,
+    caller_name: callerName, caller_avatar: callerAvatar, channel_name: channelName,
+    is_video_call: isVideoCall, timestamp: new Date().toISOString(),
+  };
+  await Promise.all([
+    admin.database().ref('call_signals/' + targetUserId).push().set(signal),
+    db.collection('users').doc(targetUserId).set({
+      incoming_call: {
+        call_id: callId, caller_id: callerId, caller_name: callerName,
+        caller_avatar: callerAvatar, channel_name: channelName, is_video_call: isVideoCall,
+        at: admin.firestore.FieldValue.serverTimestamp(),
+      },
+    }, { merge: true }),
+  ]);
+  return { success: true };
+});
