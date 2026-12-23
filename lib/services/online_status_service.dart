@@ -23,11 +23,11 @@ class OnlineStatusService {
     if (userId == null) return;
 
     try {
-      // Set online now
-      await _firestore.collection('users').doc(userId).set({
-        'is_online': true,
-        'last_seen': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final settings = await _firestore.collection('user_settings').doc(userId).get();
+      final shareLastSeen = settings.data()?['last_seen_visible'] != false;
+      final presence = <String, dynamic>{'is_online': true};
+      if (shareLastSeen) presence['last_seen'] = FieldValue.serverTimestamp();
+      await _firestore.collection('users').doc(userId).set(presence, SetOptions(merge: true));
 
       // Start heartbeat — update last_seen every 30 seconds
       _startHeartbeat(userId);
@@ -41,9 +41,9 @@ class OnlineStatusService {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 30), (_) async {
       try {
-        await _firestore.collection('users').doc(userId).update({
-          'last_seen': FieldValue.serverTimestamp(),
-        });
+        final settings = await _firestore.collection('user_settings').doc(userId).get();
+        if (settings.data()?['last_seen_visible'] == false) return;
+        await _firestore.collection('users').doc(userId).update({'last_seen': FieldValue.serverTimestamp()});
       } catch (e) {
         print('heartbeat error: $e');
       }
@@ -59,10 +59,10 @@ class OnlineStatusService {
     if (userId == null) return;
 
     try {
-      await _firestore.collection('users').doc(userId).set({
-        'is_online': false,
-        'last_seen': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final settings = await _firestore.collection('user_settings').doc(userId).get();
+      final presence = <String, dynamic>{'is_online': false};
+      if (settings.data()?['last_seen_visible'] != false) presence['last_seen'] = FieldValue.serverTimestamp();
+      await _firestore.collection('users').doc(userId).set(presence, SetOptions(merge: true));
     } catch (e) {
       print('setOffline error: $e');
     }
