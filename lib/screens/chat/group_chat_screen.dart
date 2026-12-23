@@ -710,14 +710,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _loadWallpaper() async {
     try {
-      final doc = await FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId).get();
-      if (doc.exists && mounted) {
-        final walls = doc.data()?['chat_wallpapers'];
-        if (walls is Map) {
-          final v = walls[widget.chatId];
-          if (v is String && v.isNotEmpty) setState(() => _wallpaper = v);
-        }
-      }
+      final results = await Future.wait([
+        FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId).get(),
+        FirebaseFirestore.instance.collection('chats').doc(widget.chatId).get(),
+      ]);
+      if (!mounted) return;
+      final settings = results[0].data() as Map<String, dynamic>?;
+      final chat = results[1].data() as Map<String, dynamic>?;
+      final walls = settings?['chat_wallpapers'];
+      final personalChatWallpaper = walls is Map ? walls[widget.chatId] : null;
+      final sharedChatWallpaper = chat?['wallpaper'];
+      // Explicit wallpaper on this chat wins; otherwise use this user's
+      // per-chat choice, then their global default for every other chat.
+      final selected = sharedChatWallpaper is String && sharedChatWallpaper.isNotEmpty
+          ? sharedChatWallpaper
+          : personalChatWallpaper is String && personalChatWallpaper.isNotEmpty
+              ? personalChatWallpaper
+              : settings?['default_wallpaper'];
+      setState(() {
+        _wallpaper = selected is String && selected.isNotEmpty ? selected : null;
+      });
     } catch (_) {}
   }
 
@@ -1981,7 +1993,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Widget _wallpaperLayer(bool isDark) {
-    final w = _wallpaper ?? _groupWallpaper;
+    final w = _groupWallpaper ?? _wallpaper;
     if (w == null || w.isEmpty) return const SizedBox.shrink();
     try {
       if (w.startsWith('color:')) {
