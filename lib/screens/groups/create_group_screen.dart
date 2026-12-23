@@ -153,6 +153,15 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
 
       if (userId == null) throw Exception('Not authenticated');
 
+      // Respect each invitee's Add to Groups privacy preference before creating the group.
+      for (final member in _selectedMembers) {
+        final memberId = member['id'] as String;
+        final privacy = await FirebaseFirestore.instance.collection('user_settings').doc(memberId).get();
+        if (privacy.data()?['add_to_groups'] == false) {
+          throw Exception('${member['username'] ?? 'A selected member'} does not allow direct group additions. Remove them or send an invitation link.');
+        }
+      }
+
       final participants = [
         userId,
         ..._selectedMembers.map((m) => m['id'] as String),
