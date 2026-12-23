@@ -35,21 +35,28 @@ async function sendMessagePush(chatId, messageId, message) {
   if (!senderId || !participants.includes(senderId)) return { sent: 0 };
 
   const messageRef = chatRef.collection('messages').doc(messageId);
-  const claimed = await db.runTransaction(async tx => {
+  const claim = await db.runTransaction(async tx => {
     const current = await tx.get(messageRef);
-    if (!current.exists) return false;
+    if (!current.exists) return null;
     const data = current.data() || {};
-    if (data.sent_to_fcm === true) return false;
+    if (data.sent_to_fcm === true) return null;
     const claimedAt = data.notification_claimed_at && data.notification_claimed_at.toMillis
       ? data.notification_claimed_at.toMillis() : 0;
-    if (data.notification_status === 'sending' && Date.now() - claimedAt < 120000) return false;
+    if (data.notification_status === 'sending' && Date.now() - claimedAt < 120000) return null;
     tx.update(messageRef, {
       notification_status: 'sending',
       notification_claimed_at: admin.firestore.Timestamp.now(),
     });
-    return true;
+    return {
+      message: data,
+      readBy: Array.isArray(data.read_by) ? data.read_by.map(String) : [],
+      isRead: data.is_read === true,
+    };
   });
-  if (!claimed) return { sent: 0, skipped: true };
+  if (!claim) return { sent: 0, skipped: true };
+  // Use the committed message snapshot, not a possibly stale trigger payload.
+  message = claim.message;
+  const alreadyReadBy = new Set(claim.readBy);
 
   const senderSnap = await db.collection('users').doc(senderId).get();
   const sender = senderSnap.data() || {};
@@ -64,7 +71,7 @@ async function sendMessagePush(chatId, messageId, message) {
 
   const tokenOwners = [];
   for (const recipientId of participants) {
-    if (recipientId === senderId) continue;
+    if (recipientId === senderId || alreadyReadBy.has(recipientId) || claim.isRead) continue;
     const [userSnap, devicesSnap, settingsSnap] = await Promise.all([
       db.collection('users').doc(recipientId).get(),
       db.collection('users').doc(recipientId).collection('devices').get(),
@@ -98,7 +105,10 @@ async function sendMessagePush(chatId, messageId, message) {
   const unique = [...new Map(tokenOwners.map(x => [x.token, x])).values()];
   if (!unique.length) {
     await db.collection('chats').doc(chatId).collection('messages').doc(messageId)
-      .update({ notification_status: 'no_devices' }).catch(() => {});
+      .update({
+        sent_to_fcm: true,
+        notification_status: alreadyReadBy.size || claim.isRead ? 'read_before_notification' : 'no_devices',
+      }).catch(() => {});
     return { sent: 0 };
   }
 
