@@ -69,7 +69,7 @@ class LumaToast {
     late OverlayEntry entry;
     entry = OverlayEntry(
       builder: (_) => _ToastView(
-        message: message,
+        message: type == LumaToastType.error ? friendlyError(message) : message,
         type: type,
         duration: duration,
         actionLabel: actionLabel,
