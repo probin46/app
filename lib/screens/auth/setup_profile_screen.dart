@@ -9,6 +9,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/cloudinary_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
+import '../../utils/luma_toast.dart';
 
 class SetupProfileScreen extends StatefulWidget {
   const SetupProfileScreen({super.key});
@@ -119,7 +120,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e')),
+        SnackBar(content: Text(LumaToast.friendlyError('Could not update your profile photo. $e'))),
       );
     }
   }
@@ -222,7 +223,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
       debugPrint('Error uploading profile image: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to upload: $e')),
+          SnackBar(content: Text(LumaToast.friendlyError('Photo upload failed. $e'))),
         );
       }
       return null;
