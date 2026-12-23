@@ -2457,7 +2457,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// Telegram-style toast (replaces SnackBars).
   void _showSnack(String s, {IconData? icon, Color? iconColor, String? action, VoidCallback? onAction, bool loading = false}) {
     if (!mounted) return;
-    LumaToast.show(context, s, icon: icon, iconColor: iconColor, actionLabel: action, onAction: onAction, loading: loading);
+    LumaToast.show(context, AppToast.LumaToast.friendlyError(s), icon: icon, iconColor: iconColor, actionLabel: action, onAction: onAction, loading: loading);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
