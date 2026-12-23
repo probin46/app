@@ -222,7 +222,12 @@ class LumaNotifications {
     if (badge != null) setBadge(badge);
 
     final hist = _readHist(prefs, chatId);
+    final messageId = (data['messageId'] ?? data['message_id'] ?? data['msgId'] ?? '').toString();
+    // FCM can deliver the same event more than once. Never re-alert for an ID
+    // that is already in this device's notification history.
+    if (messageId.isNotEmpty && hist.any((item) => item['messageId']?.toString() == messageId)) return;
     hist.add({
+      'messageId': messageId,
       't': (data['body'] ?? 'New message').toString(),
       'name': (data['senderName'] ?? 'Someone').toString(),
       'uid': (data['senderId'] ?? '').toString(),
@@ -563,6 +568,8 @@ class LumaNotifications {
           .collection('chats')
           .doc(chatId)
           .update(<String, dynamic>{'unread_counts.$uid': 0});
+      // Opening a conversation means its pending notification is no longer relevant.
+      await clearChat(chatId);
     } catch (_) {}
   }
 
