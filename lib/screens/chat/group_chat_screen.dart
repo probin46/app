@@ -4028,16 +4028,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: 44,
-                        height: 48,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          icon: Icon(Icons.poll_outlined, color: iconColor),
-                          tooltip: 'Create poll',
-                          onPressed: _createPoll,
-                        ),
-                      ),
                       SizedBox(width: 44, height: 48, child: IconButton(
                           padding: EdgeInsets.zero,
                           icon: Icon(Icons.attach_file, color: iconColor),
@@ -5928,6 +5918,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           _buildTabIcon(Icons.location_on_outlined, 'Location', 2, setModalState),
           _buildTabIcon(Icons.account_circle_outlined, 'Contact', 3, setModalState),
           _buildTabIcon(Icons.play_circle_outline, 'Music', 4, setModalState),
+          _buildTabIcon(Icons.poll_outlined, 'Poll', 5, setModalState),
         ],
       ),
     );
@@ -5938,7 +5929,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final base = isDark ? Colors.white70 : Colors.black87;
     final isSelected = _selectedBottomTab == index;
     return GestureDetector(
-      onTap: () => setModalState(() => _selectedBottomTab = index),
+      onTap: () {
+        if (index == 5) {
+          Navigator.pop(context);
+          _createPoll();
+          return;
+        }
+        setModalState(() => _selectedBottomTab = index);
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
