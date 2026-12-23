@@ -622,7 +622,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('auto_download_media', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setAutoDownloadDocuments(bool value) async {
@@ -630,7 +630,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('auto_download_documents', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setSaveToGallery(bool value) async {
@@ -638,7 +638,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('save_to_gallery', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   // ─── Reset ───
