@@ -1201,7 +1201,7 @@ class _CallScreenState extends State<CallScreen>
       if (_phase == _Phase.connecting && !_isGroup) _startConnectTimeout();
     } catch (e) {
       debugPrint('Agora init failed: $e');
-      _endWith("Couldn't connect", detail: e.toString());
+      _endWith("Couldn't connect", detail: 'Please check your connection and try again.');
     }
   }
 
