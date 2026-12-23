@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -2305,21 +2306,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _forwardMessages(List<Map<String, dynamic>> msgs) async {
     final me = _currentUserId;
     if (me == null) return;
-    final list = msgs.where((m) => m['type'] != 'system' && m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
-    for (final message in list) {
-      final originalSender = message['sender_id']?.toString();
-      if (originalSender != null && originalSender.isNotEmpty) {
-        final privacy = await FirebaseFirestore.instance.collection('user_settings').doc(originalSender).get();
-        if (privacy.data()?['forwarded_messages'] == false) {
-          _showSnack('The sender does not allow this message to be forwarded', icon: Icons.block);
-          return;
-        }
-      }
-    }
+    final list = msgs.where((m) => m['type'] != 'system' &&
+      m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
     if (list.isEmpty) {
       _showSnack('These messages can\'t be forwarded', icon: Icons.block);
       return;
     }
+    
     list.sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
     final targets = await showModalBottomSheet<List<_ChatChoice>>(
       context: context,
@@ -2329,34 +2322,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
     if (targets == null || targets.isEmpty || !mounted) return;
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      final notificationRequests = <Map<String, String>>[];
-      for (final t in targets) {
-        final chatRef = FirebaseFirestore.instance.collection('chats').doc(t.id);
-        for (final m in list) {
-          final newId = const Uuid().v4();
-          final payload = _forwardPayload(m);
-          batch.set(chatRef.collection('messages').doc(newId), {
-            'id': newId,
-            'sender_id': me,
-            'created_at': FieldValue.serverTimestamp(),
-            'is_read': false,
-            'read_by': [me],
-            'delivered_to': [me],
-            'sent_to_fcm': false,
-            ...payload,
-          });
-          notificationRequests.add({'chatId': t.id, 'messageId': newId});
-        }
-        batch.update(chatRef, {
-          'last_message': _stripFormatting(_previewOf(_forwardPayload(list.last))),
-          'last_message_at': FieldValue.serverTimestamp(),
-          'last_message_sender_id': me,
-        });
-      }
-      await batch.commit();
-      for (final request in notificationRequests) {
-        unawaited(NotificationApiService.notifyMessage(chatId: request['chatId']!, messageId: request['messageId']!));
+      final result = await FirebaseFunctions.instance.httpsCallable('forwardMessages').call({
+        'sourceChatId': widget.chatId,
+        'messageIds': list.map((m) => m['id']?.toString()).whereType<String>().toList(),
+        'targetChatIds': targets.map((t) => t.id).toList(),
+      }).timeout(const Duration(seconds: 25));
+      final data = Map<String, dynamic>.from(result.data as Map);
+      final forwarded = (data['forwarded'] as List? ?? const [])
+        .whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList();
+      for (final item in forwarded) {
+        unawaited(NotificationApiService.notifyMessage(
+          chatId: item['chatId'].toString(),
+          messageId: item['messageId'].toString(),
+        ));
       }
       _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}', icon: Icons.check_circle_outline);
       if (mounted && _multiSelectMode) {
@@ -2365,8 +2343,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _selectedIds.clear();
         });
       }
-    } catch (e) {
-      _showSnack('Forward failed: $e', icon: Icons.error_outline);
+    } on FirebaseFunctionsException catch (e) {
+      _showSnack(e.message ?? 'Forwarding was blocked by privacy settings', icon: Icons.block);
+    } catch (_) {
+      _showSnack('Forward failed. Please try again.', icon: Icons.error_outline);
     }
   }
 
