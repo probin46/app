@@ -276,6 +276,10 @@ class SettingsProvider extends ChangeNotifier {
       if (!doc.exists) return;
       final data = doc.data()!;
       _twoStepVerification = data['two_step_verification'] ?? _twoStepVerification;
+      _appPasscode = data['app_passcode'] ?? _appPasscode;
+      _biometricLock = data['biometric_lock'] ?? _biometricLock;
+      final remoteTimeout = data['auto_lock_timeout'];
+      if (remoteTimeout is num) _autoLockTimeout = remoteTimeout.toInt();
 
       _messageTones = data['message_tones'] ?? _messageTones;
       _groupNotifications = data['group_notifications'] ?? _groupNotifications;
@@ -314,7 +318,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> _cacheRemoteSettings(Map<String, dynamic> data) async {
     final prefs = await _prefs;
     const boolKeys = <String>[
-      'two_step_verification',
+      'two_step_verification', 'app_passcode', 'biometric_lock',
       'message_tones', 'group_notifications', 'channel_notifications',
       'voice_video_calls', 'in_app_sounds', 'in_app_vibrate', 'show_preview',
       'phone_number_visible', 'last_seen_visible', 'profile_photo_visible',
@@ -352,6 +356,9 @@ class SettingsProvider extends ChangeNotifier {
       await _firestore.collection('user_settings').doc(userId).set({
         'user_id': userId,
         'two_step_verification': _twoStepVerification,
+        'app_passcode': _appPasscode,
+        'biometric_lock': _biometricLock,
+        'auto_lock_timeout': _autoLockTimeout,
         'phone_number_visible': _phoneNumberVisible,
         'last_seen_visible': _lastSeenVisible,
         'profile_photo_visible': _profilePhotoVisible,
@@ -442,7 +449,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setInt('auto_lock_timeout', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   // ─── Notification setters ───
