@@ -324,6 +324,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   Timer? _ampTimer;
@@ -1301,6 +1302,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
@@ -1363,6 +1365,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -4087,10 +4090,22 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       onTap: () => _showSnack('Hold to record, release to send'),
       onLongPressStart: (_) => _startRecording(),
       onLongPressMoveUpdate: (d) {
-        final cancel = d.offsetFromOrigin.dx < -90;
-        if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _recLocked = true;
+            _recCancel = false;
+          });
+          return;
+        }
+        if (!_recLocked) {
+          final cancel = d.offsetFromOrigin.dx < -90;
+          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        }
       },
-      onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+      onLongPressEnd: (_) {
+        if (!_recLocked) _finishRecording(cancel: _recCancel);
+      },
       child: circle,
     );
   }
@@ -4102,7 +4117,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedOpacity(duration: const Duration(milliseconds: 250), opacity: (_ampSamples.length ~/ 6).isEven ? 1 : 0.25, child: const Icon(Icons.circle, size: 10, color: Colors.red)),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
@@ -4119,9 +4134,25 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       )
                     : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Send voice message',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: _recLocked
+                ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
+                : Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.swipe_left, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)), const SizedBox(width: 3), Text('Cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5)))]),
           ),
         ],
       ),
