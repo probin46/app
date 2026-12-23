@@ -222,12 +222,12 @@ class LumaNotifications {
     if (badge != null) setBadge(badge);
 
     final hist = _readHist(prefs, chatId);
-    final messageId = (data['messageId'] ?? data['message_id'] ?? data['msgId'] ?? '').toString();
+    final notificationMessageId = (data['messageId'] ?? data['message_id'] ?? data['msgId'] ?? '').toString();
     // FCM can deliver the same event more than once. Never re-alert for an ID
     // that is already in this device's notification history.
-    if (messageId.isNotEmpty && hist.any((item) => item['messageId']?.toString() == messageId)) return;
+    if (notificationMessageId.isNotEmpty && hist.any((item) => item['messageId']?.toString() == notificationMessageId)) return;
     hist.add({
-      'messageId': messageId,
+      'messageId': notificationMessageId,
       't': (data['body'] ?? 'New message').toString(),
       'name': (data['senderName'] ?? 'Someone').toString(),
       'uid': (data['senderId'] ?? '').toString(),
