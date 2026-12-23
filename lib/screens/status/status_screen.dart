@@ -51,8 +51,6 @@ class _StatusScreenState extends State<StatusScreen> {
   String _query = '';
   final _searchCtrl = TextEditingController();
   StreamSubscription? _liveSub;
-  StreamSubscription? _officialSub;
-  List<Map<String, dynamic>> _officialStatuses = [];
   Timer? _liveDebounce;
   Audience _defaultAudience = const Audience(AudienceMode.contacts);
 
@@ -75,7 +73,6 @@ class _StatusScreenState extends State<StatusScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadPrefs();
       _loadAll();
-      _listenToOfficialStatuses();
       // Reload automatically when anyone posts / deletes a status.
       var first = true;
       _liveSub = StatusService.watchRecent().listen((_) {
@@ -94,39 +91,9 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   void dispose() {
     _liveSub?.cancel();
-    _officialSub?.cancel();
     _liveDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  void _listenToOfficialStatuses() {
-    _officialSub?.cancel();
-    _officialSub = FirebaseFirestore.instance
-        .collection('official_statuses')
-        .where('status', isEqualTo: 'published')
-        .where('expires_at', isGreaterThan: Timestamp.now())
-        .snapshots()
-        .listen((snapshot) {
-      final now = DateTime.now();
-      final items = snapshot.docs.map((doc) {
-        final data = doc.data();
-        return <String, dynamic>{'id': doc.id, ...data};
-      }).where((item) {
-        final expiry = item['expires_at'];
-        return expiry is! Timestamp || expiry.toDate().isAfter(now);
-      }).toList();
-      items.sort((a, b) {
-        final at = a['published_at'] is Timestamp
-            ? (a['published_at'] as Timestamp).millisecondsSinceEpoch : 0;
-        final bt = b['published_at'] is Timestamp
-            ? (b['published_at'] as Timestamp).millisecondsSinceEpoch : 0;
-        return bt.compareTo(at);
-      });
-      if (mounted) setState(() => _officialStatuses = items);
-    }, onError: (error) {
-      debugPrint('[STATUS] official feed listener failed: $error');
-    });
   }
 
   Widget _officialStatusTile(ThemeData theme, Map<String, dynamic> item) {
@@ -492,6 +459,7 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final officialStatuses = context.watch<AppRemoteConfigService>().officialStatuses;
     final searching = _searching && _query.isNotEmpty;
     final shown = _shownAll;
     final empty = _mine == null && _allGroups.isEmpty;
@@ -510,11 +478,11 @@ class _StatusScreenState extends State<StatusScreen> {
                   SliverToBoxAdapter(child: _header(theme)),
                   if (!_searching)
                     SliverToBoxAdapter(child: _myRow(theme)),
-                  if (!_searching && _officialStatuses.isNotEmpty) ...[
+                  if (!_searching && officialStatuses.isNotEmpty) ...[
                     _sliverLabel(theme, 'Luma Official'),
                     SliverList.builder(
-                      itemCount: _officialStatuses.length,
-                      itemBuilder: (_, i) => _officialStatusTile(theme, _officialStatuses[i]),
+                      itemCount: officialStatuses.length,
+                      itemBuilder: (_, i) => _officialStatusTile(theme, officialStatuses[i]),
                     ),
                   ],
                   if (searching) ...[
