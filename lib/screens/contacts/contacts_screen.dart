@@ -97,6 +97,9 @@ class _ContactsScreenState extends State<ContactsScreen> {
       final matched = <Map<String, dynamic>>[];
       final invites = <Map<String, dynamic>>[];
       final Set<String> processedNumbers = {};
+      final usersById = <String, Map<String, dynamic>>{
+        for (final doc in lumaUsersSnap.docs) doc.id: doc.data(),
+      };
 
       for (final c in contacts) {
         if (c.phones.isEmpty) continue;
@@ -124,6 +127,49 @@ class _ContactsScreenState extends State<ContactsScreen> {
             'phone': rawPhone,
             'is_on_luma': false,
           });
+        }
+      }
+
+      // Include contacts added through QR or the in-app contact form,
+      // even when their number is not present in the phone address book.
+      final savedContacts = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .collection('contacts')
+          .get();
+      for (final saved in savedContacts.docs) {
+        final savedData = saved.data();
+        final contactUid = savedData['contact_user_id']?.toString();
+        if (contactUid != null &&
+            contactUid.isNotEmpty &&
+            !matched.any((contact) => contact['id'] == contactUid)) {
+          final userData = usersById[contactUid] ?? savedData;
+          matched.add({
+            'id': contactUid,
+            'name': (savedData['display_name'] ??
+                    userData['display_name'] ??
+                    userData['username'] ??
+                    'Luma user')
+                .toString(),
+            'phone': (savedData['phone_number'] ??
+                    userData['phone'] ??
+                    userData['phone_number'] ??
+                    '')
+                .toString(),
+            'avatar_url': savedData['avatar_url'] ?? userData['avatar_url'],
+            'is_on_luma': true,
+          });
+        } else if ((contactUid == null || contactUid.isEmpty) &&
+            (savedData['phone_number']?.toString().isNotEmpty ?? false)) {
+          final phone = savedData['phone_number'].toString();
+          if (!invites.any((contact) => contact['phone'] == phone)) {
+            invites.add({
+              'id': phone,
+              'name': (savedData['display_name'] ?? phone).toString(),
+              'phone': phone,
+              'is_on_luma': false,
+            });
+          }
         }
       }
 
