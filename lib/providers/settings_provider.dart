@@ -52,6 +52,7 @@ class SettingsProvider extends ChangeNotifier {
   bool _autoDownloadMedia = true;
   bool _autoDownloadDocuments = false;
   bool _saveToGallery = true;
+  String? _defaultWallpaper;
 
   // =========================================================================
   // APP LOCK TRACKING
@@ -189,6 +190,7 @@ class SettingsProvider extends ChangeNotifier {
   bool get autoDownloadMedia => _autoDownloadMedia;
   bool get autoDownloadDocuments => _autoDownloadDocuments;
   bool get saveToGallery => _saveToGallery;
+  String? get defaultWallpaper => _defaultWallpaper;
 
   SettingsProvider() {
     _loadSettings();
@@ -249,6 +251,7 @@ class SettingsProvider extends ChangeNotifier {
     _autoDownloadDocuments =
         prefs.getBool('auto_download_documents') ?? false;
     _saveToGallery = prefs.getBool('save_to_gallery') ?? true;
+    _defaultWallpaper = prefs.getString('default_wallpaper');
 
     notifyListeners();
     _syncFromFirebase();
@@ -308,6 +311,7 @@ class SettingsProvider extends ChangeNotifier {
       _autoDownloadMedia = data['auto_download_media'] ?? _autoDownloadMedia;
       _autoDownloadDocuments = data['auto_download_documents'] ?? _autoDownloadDocuments;
       _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
+      _defaultWallpaper = data['default_wallpaper'] as String? ?? _defaultWallpaper;
       _cacheRemoteSettings(data);
       notifyListeners();
     }, onError: (Object error) {
@@ -332,6 +336,8 @@ class SettingsProvider extends ChangeNotifier {
     }
     final timeout = data['auto_lock_timeout'];
     if (timeout is num) await prefs.setInt('auto_lock_timeout', timeout.toInt());
+    final defaultWallpaper = data['default_wallpaper'];
+    if (defaultWallpaper is String) await prefs.setString('default_wallpaper', defaultWallpaper);
     for (final key in const ['language']) {
       final value = data[key];
       if (value is String) await prefs.setString(key, value);
@@ -370,6 +376,7 @@ class SettingsProvider extends ChangeNotifier {
         'auto_download_media': _autoDownloadMedia,
         'auto_download_documents': _autoDownloadDocuments,
         'save_to_gallery': _saveToGallery,
+        'default_wallpaper': _defaultWallpaper,
         'theme_mode': _themeMode == ThemeMode.light
             ? 'light'
             : _themeMode == ThemeMode.system
@@ -629,6 +636,18 @@ class SettingsProvider extends ChangeNotifier {
     _autoDownloadDocuments = value;
     final prefs = await _prefs;
     await prefs.setBool('auto_download_documents', value);
+    notifyListeners();
+    await _saveToFirebase();
+  }
+
+  Future<void> setDefaultWallpaper(String? value) async {
+    _defaultWallpaper = value;
+    final prefs = await _prefs;
+    if (value == null || value.isEmpty) {
+      await prefs.remove('default_wallpaper');
+    } else {
+      await prefs.setString('default_wallpaper', value);
+    }
     notifyListeners();
     await _saveToFirebase();
   }
