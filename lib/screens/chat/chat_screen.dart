@@ -343,7 +343,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _muted = false;
 
   // UI state
-  String? _activePanel; // 'emoji' | 'gif' | 'sticker'
+  String? _activePanel; // 'emoji' | 'gif' | 'sticker' | 'custom'
+  bool _panelExpanded = false;
   bool _hasText = false;
   bool _hasSelection = false;
   bool _atBottom = true;
@@ -5295,7 +5296,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget _buildPanel(ThemeData theme, bool isDark) {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
-    if (_activePanel == 'sticker') {
+    if (_activePanel == 'sticker' || _activePanel == 'custom') {
       content = StickerPanel(
         key: const ValueKey('sticker_panel'),
         uid: _currentUserId ?? '',
@@ -5332,14 +5333,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
+    final screenHeight = MediaQuery.of(context).size.height;
+    final panelHeight = _panelExpanded ? screenHeight * 0.76 : 300.0;
     return Container(
       color: bg,
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 300,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          height: panelHeight,
           child: Column(
             children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _panelExpanded = !_panelExpanded),
+                onVerticalDragUpdate: (details) {
+                  if (details.delta.dy < -3 && !_panelExpanded) setState(() => _panelExpanded = true);
+                  if (details.delta.dy > 3 && _panelExpanded) setState(() => _panelExpanded = false);
+                },
+                child: SizedBox(
+                  height: 20,
+                  child: Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(color: theme.colorScheme.onSurface.withOpacity(0.28), borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ),
+              ),
               _buildPanelTabs(theme, isDark),
               Divider(height: 1, thickness: 0.6, color: theme.colorScheme.onSurface.withOpacity(0.08)),
               Expanded(child: content),
@@ -5378,6 +5401,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       tab(Icons.emoji_emotions_outlined, 'Emoji', 'emoji'),
       tab(Icons.gif, 'GIFs', 'gif'),
       tab(Icons.sticky_note_2_outlined, 'Stickers', 'sticker'),
+      tab(Icons.auto_awesome, 'Custom', 'custom'),
     ]);
   }
 
