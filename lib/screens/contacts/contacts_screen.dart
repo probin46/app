@@ -11,6 +11,8 @@ import 'package:country_picker/country_picker.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../utils/luma_toast.dart';
+import '../settings/user_qr_screen.dart';
+// QR contact sharing/scanning
 // ✅ CORRECT
 import '../chat/chat_screen.dart';
 
@@ -436,16 +438,19 @@ class _ContactsScreenState extends State<ContactsScreen> {
                                         ? fullPhone
                                         : nameCtrl.text.trim();
 
-                                    // Save to phone's native contacts
-                                    try {
-                                      final newContact = Contact()
-                                        ..name.first = name
-                                        ..phones = [Phone(fullPhone)];
-                                      await newContact.insert();
-                                    } catch (e) {
-                                      debugPrint(
-                                          'Native contact save error: $e');
+                                    // Save to the Android address book. Do not silently
+                                    // report success when the OS permission or insert fails.
+                                    final contactPermission =
+                                        await Permission.contacts.request();
+                                    if (!contactPermission.isGranted) {
+                                      throw Exception(
+                                        'Allow Contacts permission in Android settings to save this contact to your phone.',
+                                      );
                                     }
+                                    final newContact = Contact()
+                                      ..name.first = name
+                                      ..phones = [Phone(fullPhone)];
+                                    await newContact.insert();
 
                                     // Save to Firestore
                                     final matchedUid = await _findLumaUserIdByPhone(
@@ -474,7 +479,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                                   } catch (e) {
                                     debugPrint('Save contact error: $e');
                                     if (mounted) {
-                                      LumaToast.error(this.context, 'Failed to save contact: $e');
+                                      LumaToast.error(this.context, e.toString().replaceFirst('Exception: ', ''));
                                     }
                                   } finally {
                                     if (mounted) {
@@ -634,6 +639,15 @@ class _ContactsScreenState extends State<ContactsScreen> {
         backgroundColor: theme.scaffoldBackgroundColor,
         actions: [
           IconButton(
+            tooltip: 'My QR code / Scan QR',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const UserQrScreen()),
+            ).then((_) => _loadContacts()),
+          ),
+          IconButton(
+            tooltip: 'Add contact',
             icon: const Icon(Icons.person_add_alt_1),
             onPressed: _showNewContactSheet,
           ),
