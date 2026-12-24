@@ -1814,13 +1814,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _tile(
                     theme,
-                    icon: Icons.language_outlined,
-                    title: AppLocalizations.get('app_language'),
-                    subtitle: currentLang['name']!,
-                    onTap: _showLanguagePicker,
-                  ),
-                  _tile(
-                    theme,
                     icon: Icons.workspace_premium_outlined,
                     title: AppLocalizations.get('luma_premium'),
                     subtitle: 'Get exclusive features • $premiumPriceText',
@@ -2175,7 +2168,6 @@ class _SettingsSearchDelegate extends SearchDelegate<String> {
     {'title': 'Appearance', 'route': '/appearance'},
     {'title': 'Notifications', 'route': '/notifications_settings'},
     {'title': 'Storage and Data', 'route': '/data_storage'},
-    {'title': 'Language', 'route': '/language'},
     {'title': 'Restore Chats', 'route': '/restore_chats'},
   ];
 
