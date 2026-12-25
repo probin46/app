@@ -1,17 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
-/// Live server-controlled settings, account moderation and announcements.
+/// Pulls the signed-in user's live app controls from the Luma Control website API.
+/// The website API verifies Firebase ID tokens and reads the existing Firebase data.
 class AppRemoteConfigService extends ChangeNotifier {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  static const String _endpoint =
+      'https://luma-control-psi.vercel.app/api/mobile/config';
+  static const Duration _refreshInterval = Duration(seconds: 20);
+
   final FirebaseAuth _auth = FirebaseAuth.instance;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _flagsSub;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _broadcastsSub;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _officialStatusesSub;
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
+  Timer? _pollTimer;
   StreamSubscription<User?>? _authSub;
 
   final Map<String, bool> _flags = <String, bool>{};
@@ -20,18 +22,20 @@ class AppRemoteConfigService extends ChangeNotifier {
   Map<String, dynamic> _userControls = <String, dynamic>{};
   String? _watchedUid;
   bool _started = false;
+  bool _loading = false;
+  DateTime? _lastSuccessfulFetch;
 
   Map<String, bool> get flags => Map.unmodifiable(_flags);
   Map<String, dynamic>? get latestBroadcast =>
       _latestBroadcast == null ? null : Map.unmodifiable(_latestBroadcast!);
   List<Map<String, dynamic>> get officialStatuses =>
       List.unmodifiable(_officialStatuses.map((item) => Map.unmodifiable(item)));
+
   bool get hasAdminPremium {
-    final expiry = _userControls['admin_premium_expires_at'];
-    if (expiry is Timestamp) return expiry.toDate().isAfter(DateTime.now());
-    if (expiry is DateTime) return expiry.isAfter(DateTime.now());
-    return false;
+    final expiry = _date(_userControls['admin_premium_expires_at']);
+    return expiry != null && expiry.isAfter(DateTime.now());
   }
+
   bool get isBanned => _userControls['account_status'] == 'banned';
   bool get messagingRestricted => _userControls['messaging_restricted'] == true;
   bool get callingRestricted => _userControls['calling_restricted'] == true;
@@ -41,108 +45,102 @@ class AppRemoteConfigService extends ChangeNotifier {
   bool isEnabled(String key, {bool defaultValue = false}) =>
       _flags[key] ?? defaultValue;
 
-  /// Feature controls default to enabled until an Owner explicitly changes them.
   bool featureAllowed(String key) => isEnabled(key, defaultValue: true);
+
+  DateTime? _date(dynamic value) {
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  void _clearForSignedOut() {
+    _flags.clear();
+    _latestBroadcast = null;
+    _officialStatuses = <Map<String, dynamic>>[];
+    _userControls = <String, dynamic>{};
+    notifyListeners();
+  }
 
   void watchUser(String? uid) {
     if (_watchedUid == uid) return;
     _watchedUid = uid;
-    _userSub?.cancel();
-    _userControls = <String, dynamic>{};
-    if (uid == null || uid.isEmpty) return;
-    _userSub = _firestore.collection('users').doc(uid).snapshots().listen(
-      (snapshot) {
-        _userControls = snapshot.data() ?? <String, dynamic>{};
-        notifyListeners();
-      },
-      onError: (Object error) =>
-          debugPrint('[ACCOUNT CONTROL] listener failed: $error'),
-    );
+    if (uid == null || uid.isEmpty) {
+      _pollTimer?.cancel();
+      _clearForSignedOut();
+      return;
+    }
+    _refresh();
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(_refreshInterval, (_) => _refresh());
+  }
+
+  Future<void> _refresh() async {
+    if (_loading) return;
+    final user = _auth.currentUser;
+    if (user == null || user.uid != _watchedUid) return;
+    _loading = true;
+    try {
+      final token = await user.getIdToken();
+      if (token == null || token.isEmpty) return;
+      final response = await http.get(
+        Uri.parse(_endpoint),
+        headers: <String, String>{
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        debugPrint('[REMOTE CONFIG API] HTTP ${response.statusCode}');
+        return;
+      }
+      final payload = jsonDecode(response.body) as Map<String, dynamic>;
+      if (payload['ok'] != true || payload['uid'] != user.uid) return;
+
+      final flags = payload['flags'];
+      _flags
+        ..clear()
+        ..addEntries(flags is Map
+            ? flags.entries.map((entry) =>
+                MapEntry(entry.key.toString(), entry.value == true))
+            : const <MapEntry<String, bool>>[]);
+
+      final controls = payload['user'];
+      _userControls = controls is Map
+          ? Map<String, dynamic>.from(controls)
+          : <String, dynamic>{};
+      final expiry = _userControls['admin_premium_expires_at'];
+      if (expiry is String) _userControls['admin_premium_expires_at'] = expiry;
+
+      final broadcast = payload['latest_broadcast'];
+      _latestBroadcast = broadcast is Map
+          ? Map<String, dynamic>.from(broadcast)
+          : null;
+
+      final statuses = payload['official_statuses'];
+      _officialStatuses = statuses is List
+          ? statuses.whereType<Map>().map((item) =>
+              Map<String, dynamic>.from(item)).toList()
+          : <Map<String, dynamic>>[];
+
+      _lastSuccessfulFetch = DateTime.now();
+      notifyListeners();
+    } catch (error) {
+      debugPrint('[REMOTE CONFIG API] refresh failed: $error');
+    } finally {
+      _loading = false;
+    }
   }
 
   void start() {
     if (_started) return;
     _started = true;
-
-    _flagsSub = _firestore.collection('app_remote_config').snapshots().listen(
-      (snapshot) {
-        _flags
-          ..clear()
-          ..addEntries(snapshot.docs.map((doc) =>
-              MapEntry(doc.id, doc.data()['enabled'] == true)));
-        notifyListeners();
-      },
-      onError: (Object error) =>
-          debugPrint('[REMOTE CONFIG] listener failed: $error'),
-    );
-
-    _broadcastsSub =
-        _firestore.collection('admin_broadcasts').snapshots().listen(
-      (snapshot) {
-        final published = snapshot.docs
-            .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
-            .where((item) {
-              if (item['status'] != 'published' ||
-                  (item['audience'] != null && item['audience'] != 'all')) {
-                return false;
-              }
-              final expiry = item['expires_at'];
-              return expiry is! Timestamp ||
-                  expiry.millisecondsSinceEpoch > DateTime.now().millisecondsSinceEpoch;
-            })
-            .toList();
-        published.sort((a, b) {
-          int time(Map<String, dynamic> item) {
-            final value = item['published_at'] ?? item['created_at'];
-            return value is Timestamp ? value.millisecondsSinceEpoch : 0;
-          }
-          return time(b).compareTo(time(a));
-        });
-        _latestBroadcast = published.isEmpty ? null : published.first;
-        notifyListeners();
-      },
-      onError: (Object error) =>
-          debugPrint('[BROADCAST] listener failed: $error'),
-    );
-
-    _officialStatusesSub = _firestore
-        .collection('official_statuses')
-        .where('status', isEqualTo: 'published')
-        .snapshots()
-        .listen(
-      (snapshot) {
-        final now = DateTime.now();
-        final items = snapshot.docs
-            .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
-            .where((item) {
-              final expiry = item['expires_at'];
-              return expiry is! Timestamp || expiry.toDate().isAfter(now);
-            })
-            .toList();
-        items.sort((a, b) {
-          int time(Map<String, dynamic> item) {
-            final value = item['published_at'] ?? item['created_at'];
-            return value is Timestamp ? value.millisecondsSinceEpoch : 0;
-          }
-          return time(b).compareTo(time(a));
-        });
-        _officialStatuses = items;
-        notifyListeners();
-      },
-      onError: (Object error) =>
-          debugPrint('[OFFICIAL STATUS] listener failed: $error'),
-    );
-
     _authSub = _auth.authStateChanges().listen((user) => watchUser(user?.uid));
     watchUser(_auth.currentUser?.uid);
   }
 
   @override
   void dispose() {
-    _flagsSub?.cancel();
-    _broadcastsSub?.cancel();
-    _officialStatusesSub?.cancel();
-    _userSub?.cancel();
+    _pollTimer?.cancel();
     _authSub?.cancel();
     super.dispose();
   }
