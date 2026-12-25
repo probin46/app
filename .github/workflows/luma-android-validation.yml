@@ -49,6 +49,17 @@ jobs:
           rm -rf android
           flutter create . --platforms=android --org com.lumachat --project-name app
 
+      - name: Configure Android SDK levels for Firebase plugins
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          s = p.read_text()
+          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
+          s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
+          p.write_text(s)
+          PY
+
       - name: Build Android debug APK
         run: flutter build apk --debug
 
