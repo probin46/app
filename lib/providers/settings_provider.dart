@@ -292,6 +292,7 @@ class SettingsProvider extends ChangeNotifier {
       _inAppVibrate = data['in_app_vibrate'] ?? _inAppVibrate;
       _showPreview = data['show_preview'] ?? _showPreview;
       _callRingtone = data['call_ringtone'] ?? _callRingtone;
+      _callRingtoneUri = data['call_ringtone_uri'] as String? ?? _callRingtoneUri;
 
       _phoneNumberVisible = data['phone_number_visible'] ?? _phoneNumberVisible;
       _lastSeenVisible = data['last_seen_visible'] ?? _lastSeenVisible;
@@ -342,6 +343,12 @@ class SettingsProvider extends ChangeNotifier {
       final value = data[key];
       if (value is String) await prefs.setString(key, value);
     }
+    final ringtone = data['call_ringtone'];
+    if (ringtone is String) await prefs.setString('call_ringtone', ringtone);
+    final ringtoneUri = data['call_ringtone_uri'];
+    if (ringtoneUri is String) {
+      await prefs.setString('call_ringtone_uri', ringtoneUri);
+    }
     final theme = data['theme_mode'];
     if (theme is String) await prefs.setString('theme_mode', theme);
   }
@@ -391,6 +398,7 @@ class SettingsProvider extends ChangeNotifier {
         'in_app_vibrate': _inAppVibrate,
         'show_preview': _showPreview,
         'call_ringtone': _callRingtone,
+        'call_ringtone_uri': _callRingtoneUri,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {
@@ -534,6 +542,7 @@ class SettingsProvider extends ChangeNotifier {
       await prefs.setString('call_ringtone_uri', uri);
     }
     notifyListeners();
+    await _saveToFirebase();
   }
 
   // ─── Privacy setters ───
