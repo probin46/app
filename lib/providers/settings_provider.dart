@@ -542,7 +542,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('phone_number_visible', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setLastSeenVisible(bool value) async {
@@ -550,7 +550,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('last_seen_visible', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setProfilePhotoVisible(bool value) async {
@@ -558,7 +558,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('profile_photo_visible', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setForwardedMessages(bool value) async {
@@ -566,7 +566,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('forwarded_messages', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setAddToGroups(bool value) async {
@@ -574,7 +574,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('add_to_groups', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setVoiceVideoCallsVisible(bool value) async {
@@ -582,7 +582,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('voice_video_calls_visible', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setFindByPhone(bool value) async {
@@ -590,7 +590,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('find_by_phone', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setFindByUsername(bool value) async {
@@ -598,7 +598,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('find_by_username', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   // ─── Theme ───
