@@ -39,6 +39,7 @@ import 'emoji_effect.dart';
 import 'luma_map.dart';
 import 'rich_composer.dart';
 import 'sticker_kit.dart';
+import 'custom_emoji_kit.dart';
 import 'chat_screen.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
@@ -1135,6 +1136,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       'text': text,
       'type': 'text',
       'media_type': 'text',
+      if (customEmojiAssetsForText(text).isNotEmpty) 'custom_emoji_assets': customEmojiAssetsForText(text),
       if (replyId != null) 'reply_to': replyId,
       if (reply != null) 'reply_to_content': _stripFormatting(_previewOf(reply)),
       if (reply != null) 'reply_to_sender': _nameOf(reply['sender_id']?.toString()),
@@ -4191,7 +4193,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Widget _buildPanel(ThemeData theme, bool isDark) {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
-    if (_activePanel == 'sticker') {
+    if (_activePanel == 'custom') {
+      content = CustomEmojiPanel(uid: _currentUserId ?? '', ownerName: _nameOf(_currentUserId), onSelected: (token, url) {
+        FormattedInputController.registerCustomEmoji(token, url);
+        final value = _messageController.value;
+        final start = value.selection.isValid ? value.selection.start : value.text.length;
+        final end = value.selection.isValid ? value.selection.end : value.text.length;
+        final next = value.text.replaceRange(start, end, token);
+        _messageController.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: start + token.length));
+        _messageFocus.requestFocus();
+      });
+    } else if (_activePanel == 'sticker') {
       content = StickerPanel(
         key: const ValueKey('sticker_panel'),
         uid: _currentUserId ?? '',
@@ -4273,7 +4285,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               borderRadius: BorderRadius.circular(26),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker')]),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker'), tab('Custom', 'custom')]),
           ),
         ),
       ),
@@ -4591,14 +4603,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       ));
     } else if (!hideText && text.isNotEmpty && type != 'poll') {
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
-      final rich = _RichMessageText(
-        text: text,
-        style: TextStyle(color: textColor, fontSize: 15.5, height: 1.25),
-        mentionNames: names,
-        mentionColor: _kAccent,
-        linkColor: _kAccent,
-        trailingSpace: inlineMeta != null ? metaW : 0,
-      );
+      final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
+      final textStyle = TextStyle(color: textColor, fontSize: 15.5, height: 1.25);
+      final rich = emojiAssets.isEmpty
+          ? _RichMessageText(text: text, style: textStyle, mentionNames: names, mentionColor: _kAccent, linkColor: _kAccent, trailingSpace: inlineMeta != null ? metaW : 0)
+          : CustomEmojiMessageText(text: text, assets: emojiAssets, style: textStyle);
       out.add(Padding(
         padding: EdgeInsets.fromLTRB(10, out.isEmpty ? textTop : 5, 10, inlineMeta != null ? 5 : 0),
         child: inlineMeta != null ? Stack(children: [rich, Positioned(right: 0, bottom: 0, child: inlineMeta)]) : rich,
