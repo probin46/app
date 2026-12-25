@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/settings_provider.dart';
 import '../../utils/luma_toast.dart';
-import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({super.key});
@@ -13,37 +11,14 @@ class PrivacySettingsScreen extends StatefulWidget {
 }
 
 class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
-  bool _loadedFromFirestore = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadFromFirestore());
   }
 
   /// Load privacy settings from Firestore on open, so changes made on
   /// other devices show up here.
-  Future<void> _loadFromFirestore() async {
-    if (_loadedFromFirestore) return;
-    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-    final settings = Provider.of<SettingsProvider>(context, listen: false);
-    final userId = auth.user?.uid ?? auth.mockUserId;
-    if (userId == null) return;
-
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('user_settings')
-          .doc(userId)
-          .get();
-      if (!doc.exists || !mounted) return;
-      final d = doc.data()!;
-      settings.applyPrivacySettings(d);
-      _loadedFromFirestore = true;
-    } catch (e) {
-      debugPrint('Load privacy settings failed: $e');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -70,7 +45,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.phoneNumberVisible,
                 onChanged: (v) {
                   settings.setPhoneNumberVisible(v);
-                  _syncToFirestore(settings);
                 },
               ),
               _toggleTile(
@@ -81,7 +55,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.lastSeenVisible,
                 onChanged: (v) {
                   settings.setLastSeenVisible(v);
-                  _syncToFirestore(settings);
                 },
               ),
               _toggleTile(
@@ -92,7 +65,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.profilePhotoVisible,
                 onChanged: (v) {
                   settings.setProfilePhotoVisible(v);
-                  _syncToFirestore(settings);
                 },
               ),
 
@@ -108,7 +80,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.forwardedMessages,
                 onChanged: (v) {
                   settings.setForwardedMessages(v);
-                  _syncToFirestore(settings);
                 },
               ),
               _toggleTile(
@@ -119,7 +90,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.addToGroups,
                 onChanged: (v) {
                   settings.setAddToGroups(v);
-                  _syncToFirestore(settings);
                 },
               ),
               _toggleTile(
@@ -130,7 +100,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.voiceVideoCallsVisible,
                 onChanged: (v) {
                   settings.setVoiceVideoCallsVisible(v);
-                  _syncToFirestore(settings);
                 },
               ),
 
@@ -146,7 +115,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.findByPhone,
                 onChanged: (v) {
                   settings.setFindByPhone(v);
-                  _syncToFirestore(settings);
                 },
               ),
               _toggleTile(
@@ -157,7 +125,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.findByUsername,
                 onChanged: (v) {
                   settings.setFindByUsername(v);
-                  _syncToFirestore(settings);
                 },
               ),
 
@@ -173,7 +140,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 value: settings.biometricLock,
                 onChanged: (v) {
                   settings.setBiometricLock(v);
-                  _syncToFirestore(settings);
                 },
               ),
               _toggleTile(
@@ -193,7 +159,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   } else {
                     settings.setAppPasscode(false);
                   }
-                  _syncToFirestore(settings);
                 },
               ),
 
@@ -230,6 +195,17 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                     LumaToast.success(context, 'App locked');
                   },
                 ),
+
+              Divider(height: 0.5, color: theme.dividerColor),
+
+              _sectionTitle(theme, 'BLOCKING'),
+              _actionTile(
+                theme,
+                icon: Icons.block_outlined,
+                title: 'Blocked Users',
+                subtitle: 'View and unblock people you have blocked',
+                onTap: () => Navigator.pushNamed(context, '/blocked_users'),
+              ),
 
               Divider(height: 0.5, color: theme.dividerColor),
 
@@ -277,37 +253,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   // ═══════════════════════════════════════════════════════════════════════
   // FIRESTORE SYNC
   // ═══════════════════════════════════════════════════════════════════════
-  Future<void> _syncToFirestore(SettingsProvider settings) async {
-    final auth =
-        Provider.of<LumaAuthProvider>(context, listen: false);
-    final userId = auth.user?.uid ?? auth.mockUserId;
-    if (userId == null) return;
-
-    try {
-      await FirebaseFirestore.instance
-          .collection('user_settings')
-          .doc(userId)
-          .set({
-        'phone_number_visible': settings.phoneNumberVisible,
-        'last_seen_visible': settings.lastSeenVisible,
-        'profile_photo_visible': settings.profilePhotoVisible,
-        'forwarded_messages': settings.forwardedMessages,
-        'add_to_groups': settings.addToGroups,
-        'voice_video_calls_visible': settings.voiceVideoCallsVisible,
-        'find_by_phone': settings.findByPhone,
-        'find_by_username': settings.findByUsername,
-        'biometric_lock': settings.biometricLock,
-        'app_passcode': settings.appPasscode,
-        'auto_lock_timeout': settings.autoLockTimeout,
-        'updated_at': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Sync privacy settings failed: $e');
-      if (!mounted) return;
-      LumaToast.error(context, 'Failed to sync. Will retry when online.');
-    }
-  }
-
   // ═══════════════════════════════════════════════════════════════════════
   // AUTO-LOCK TIMEOUT PICKER
   // ═══════════════════════════════════════════════════════════════════════
@@ -377,7 +322,6 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                       : null,
                   onTap: () {
                     settings.setAutoLockTimeout(minutes);
-                    _syncToFirestore(settings);
                     Navigator.pop(ctx);
                   },
                 );
