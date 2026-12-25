@@ -15,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
 import 'package:photo_manager/photo_manager.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
@@ -450,23 +452,44 @@ Future<void> createSticker(BuildContext context, {required String uid, required 
       url = await CloudinaryService.uploadImage(res.file, 'luma/stickers');
     }
     if (url == null) throw 'upload failed';
-    final packId = 'my_$uid';
     final fs = FirebaseFirestore.instance;
+    final nameController = TextEditingController(text: 'My Pack');
+    final packName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Name your pack'),
+        content: TextField(controller: nameController, autofocus: true, maxLength: 40,
+          decoration: const InputDecoration(hintText: 'e.g. Viral Reactions')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, nameController.text.trim()),
+            child: const Text('Create pack')),
+        ],
+      ),
+    );
+    final title = packName?.trim() ?? '';
+    nameController.dispose();
+    if (title.isEmpty) {
+      messenger.hideCurrentSnackBar();
+      return;
+    }
+    final packId = const Uuid().v4();
     await fs.collection('sticker_packs').doc(packId).set({
-      'title': 'My Stickers',
+      'title': title,
       'owner_id': uid,
       'owner_name': ownerName,
+      'created_at': FieldValue.serverTimestamp(),
       'updated_at': FieldValue.serverTimestamp(),
-      'stickers': FieldValue.arrayUnion([
+      'stickers': [
         {'url': url, 'emoji': res.emoji, 'animated': res.isVideo},
-      ]),
-    }, SetOptions(merge: true));
+      ],
+    });
     await fs.collection('user_settings').doc(uid).set({
       'sticker_pack_ids': FieldValue.arrayUnion([packId]),
     }, SetOptions(merge: true));
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Sticker added to My Stickers')));
+      ..showSnackBar(const SnackBar(content: Text('Sticker added to $title')));
   } catch (e) {
     messenger
       ..hideCurrentSnackBar()
