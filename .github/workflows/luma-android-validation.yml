@@ -2,7 +2,7 @@ name: Validate Luma Chat Android
 
 on:
   push:
-    branches: [luma-control-web]
+    branches: [main, luma-control-web]
     paths:
       - "lib/**"
       - "pubspec.yaml"
