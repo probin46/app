@@ -86,18 +86,22 @@ async function sendMessagePush(chatId, messageId, message) {
         (isGroup && settings.group_notifications === false) ||
         (isChannel && settings.channel_notifications === false)) continue;
 
+    const safeBody = settings.show_preview === false
+      ? (isGroup || isChannel ? 'New activity' : 'New message')
+      : body;
+    const soundEnabled = settings.message_tones !== false;
     const found = new Set();
     devicesSnap.forEach(device => {
       const token = device.data().token;
       if (typeof token === 'string' && token.length > 20) {
         found.add(token);
-        tokenOwners.push({ token, uid: recipientId, deviceId: device.id });
+        tokenOwners.push({ token, uid: recipientId, deviceId: device.id, safeBody, soundEnabled });
       }
     });
     for (const legacy of [user.fcm_token, user.fcmToken]) {
       if (typeof legacy === 'string' && legacy.length > 20 && !found.has(legacy)) {
         found.add(legacy);
-        tokenOwners.push({ token: legacy, uid: recipientId, legacy: true });
+        tokenOwners.push({ token: legacy, uid: recipientId, legacy: true, safeBody, soundEnabled });
       }
     }
   }
@@ -132,19 +136,30 @@ async function sendMessagePush(chatId, messageId, message) {
       silent: String(message.is_silent === true),
       ts: String(Date.now()),
     };
-    const result = await messaging.sendEachForMulticast({
-      tokens: owners.map(x => x.token),
-      // Include a notification for iOS and data for the app's grouped notification handler.
-      notification: { title: isGroup || isChannel ? chatTitle : senderName, body },
-      data: payload,
-      android: { priority: 'high', notification: { channelId: 'luma_messages', sound: 'default' } },
-      apns: { payload: { aps: { alert: { title: isGroup || isChannel ? chatTitle : senderName, body }, sound: 'default' } } },
-    });
-    sent += result.successCount;
+    // Group only recipients with identical privacy and sound preferences.
+    const groups = new Map();
+    for (const owner of owners) {
+      const key = JSON.stringify([owner.safeBody || body, owner.soundEnabled !== false]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(owner);
+    }
+    let resultResponses = [];
+    for (const [key, groupOwners] of groups) {
+      const [recipientBody, soundEnabled] = JSON.parse(key);
+      const result = await messaging.sendEachForMulticast({
+        tokens: groupOwners.map(x => x.token),
+        notification: { title: isGroup || isChannel ? chatTitle : senderName, body: recipientBody },
+        data: { ...payload, body: recipientBody },
+        android: { priority: 'high', notification: { channelId: 'luma_messages', ...(soundEnabled ? { sound: 'default' } : {}) } },
+        apns: { payload: { aps: { alert: { title: isGroup || isChannel ? chatTitle : senderName, body: recipientBody }, ...(soundEnabled ? { sound: 'default' } : {}) } } },
+      });
+      sent += result.successCount;
+      result.responses.forEach((response, index) => resultResponses.push({response, owner: groupOwners[index]}));
+    }
+    const result = { responses: resultResponses.map(x => x.response) };
     const cleanup = [];
-    result.responses.forEach((response, index) => {
+    resultResponses.forEach(({response, owner}) => {
       if (!response.success && response.error && BAD_TOKEN.has(response.error.code)) {
-        const owner = owners[index];
         if (owner.legacy) {
           cleanup.push(db.collection('users').doc(owner.uid).set({
             ...(owner.token === 'never-match' ? {} : { fcm_token: admin.firestore.FieldValue.delete(), fcmToken: admin.firestore.FieldValue.delete() }),
