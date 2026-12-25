@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../../services/cloudinary_service.dart';
+import 'rich_composer.dart';
 
 class CustomEmojiPanel extends StatefulWidget {
   final String uid, ownerName;
@@ -110,4 +111,50 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
         ]);
       });
   }
+}
+
+/// Builds the inline text shown in message bubbles, resolving each token from
+/// the message's persisted asset map (works on every recipient device).
+class CustomEmojiMessageText extends StatelessWidget {
+  final String text;
+  final Map<String, dynamic> assets;
+  final TextStyle style;
+  const CustomEmojiMessageText({super.key, required this.text, required this.assets, required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = <InlineSpan>[];
+    final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+    var cursor = 0;
+    for (final match in re.allMatches(text)) {
+      if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
+      final token = match.group(0)!;
+      final url = (assets[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
+      if (url != null && url.isNotEmpty) {
+        spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
+          url, width: style.fontSize == null ? 24 : style.fontSize! * 1.55,
+          height: style.fontSize == null ? 24 : style.fontSize! * 1.55, fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+        )));
+      } else {
+        spans.add(TextSpan(text: token, style: style));
+      }
+      cursor = match.end;
+    }
+    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+    return RichText(text: TextSpan(style: style, children: spans));
+  }
+}
+
+/// Captures the image URLs associated with custom emoji tokens for durable
+/// cross-device rendering after the message is sent.
+Map<String, String> customEmojiAssetsForText(String text) {
+  final assets = <String, String>{};
+  final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    final url = FormattedInputController.customEmojiUrls[token];
+    if (url != null && url.isNotEmpty) assets[token] = url;
+  }
+  return assets;
 }
