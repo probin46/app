@@ -124,7 +124,7 @@ class CustomEmojiMessageText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spans = <InlineSpan>[];
-    final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+    final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
     var cursor = 0;
     for (final match in re.allMatches(text)) {
       if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
@@ -150,7 +150,7 @@ class CustomEmojiMessageText extends StatelessWidget {
 /// cross-device rendering after the message is sent.
 Map<String, String> customEmojiAssetsForText(String text) {
   final assets = <String, String>{};
-  final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
   for (final match in re.allMatches(text)) {
     final token = match.group(0)!;
     final url = FormattedInputController.customEmojiUrls[token];
@@ -161,7 +161,7 @@ Map<String, String> customEmojiAssetsForText(String text) {
 
 List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
   final spans = <InlineSpan>[];
-  final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
   var cursor = 0;
   for (final match in re.allMatches(text)) {
     if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
