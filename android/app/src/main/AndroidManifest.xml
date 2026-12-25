@@ -83,6 +83,14 @@
                       android:host="luma-chat-web-telex5.vercel.app"
                       android:pathPrefix="/user" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                      android:host="luma-chat-web-telex5.vercel.app"
+                      android:pathPrefix="/sticker-pack" />
+            </intent-filter>
 
             <!-- DEEP LINK: Open app when aurachat://... is tapped -->
             <intent-filter>
