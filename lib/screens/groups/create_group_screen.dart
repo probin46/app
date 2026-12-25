@@ -2,13 +2,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/invitation_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
+import '../../utils/luma_toast.dart';
 
 class CreateGroupScreen extends StatefulWidget {
   const CreateGroupScreen({super.key});
@@ -40,9 +42,23 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   }
 
   Future<void> _pickGroupPhoto() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-    if (pickedFile == null) return;
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Media uploads are temporarily disabled by Luma.')));
+      return;
+    }
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Choose group photo',
+    );
+    if (asset == null || !mounted) return;
+    final pickedFile = await asset.originFile;
+    if (pickedFile == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open selected photo')),
+      );
+      return;
+    }
 
     setState(() => _isLoading = true);
 
@@ -64,7 +80,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       debugPrint('Photo upload failed: $e');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Photo upload failed: $e')),
+        SnackBar(content: Text(LumaToast.friendlyError('Photo upload failed. $e'))),
       );
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -90,10 +106,16 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
           .limit(20)
           .get();
 
-      final filtered = snapshot.docs
-          .map((doc) => {'id': doc.id, ...doc.data()})
-          .where((u) => u['id'] != currentUserId)
-          .toList();
+      final filtered = <Map<String, dynamic>>[];
+      for (final doc in snapshot.docs) {
+        if (doc.id == currentUserId) continue;
+        final privacy = await FirebaseFirestore.instance
+            .collection('user_settings')
+            .doc(doc.id)
+            .get();
+        if (privacy.data()?['find_by_username'] == false) continue;
+        filtered.add({'id': doc.id, ...doc.data()});
+      }
 
       if (!mounted) return;
       setState(() => _searchResults = filtered);
@@ -115,6 +137,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   }
 
   Future<void> _createGroup() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('groups_enabled') || remote.groupCreationRestricted || remote.isBanned) {
+      _showError('Group and channel creation is currently unavailable for this account.');
+      return;
+    }
     if (_nameController.text.trim().isEmpty) {
       _showError('Please enter a group name');
       return;
@@ -131,6 +158,15 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       final email = authProvider.email ?? '';
 
       if (userId == null) throw Exception('Not authenticated');
+
+      // Respect each invitee's Add to Groups privacy preference before creating the group.
+      for (final member in _selectedMembers) {
+        final memberId = member['id'] as String;
+        final privacy = await FirebaseFirestore.instance.collection('user_settings').doc(memberId).get();
+        if (privacy.data()?['add_to_groups'] == false) {
+          throw Exception('${member['username'] ?? 'A selected member'} does not allow direct group additions. Remove them or send an invitation link.');
+        }
+      }
 
       final participants = [
         userId,
