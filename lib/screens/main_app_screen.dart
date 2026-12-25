@@ -1657,7 +1657,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     final lastMessage = chat['last_message'] ?? '';
     final unread = _unreadFor(chat);
     final mentionCounts = chat['unread_mentions'];
-    final mentionUnread = isGroup && mentionCounts is Map ? ((mentionCounts[_me] as num?)?.toInt() ?? 0) : 0;
+    final mentionUnread = isGroup && mentionCounts is Map ? ((mentionCounts[_myUid] as num?)?.toInt() ?? 0) : 0;
     final isPinned = chat['is_pinned'] == true;
     final isArchived = _isArchived(chat);
     final isMuted = _isMutedFor(chat);
