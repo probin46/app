@@ -3826,14 +3826,20 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
 
     final text = (m['text'] ?? '').toString();
     if (text.isNotEmpty && type != 'poll') {
+      final emojiAssets = m['custom_emoji_assets'] is Map
+          ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map)
+          : <String, dynamic>{};
+      final textStyle = TextStyle(color: theme.colorScheme.onSurface, fontSize: 15.5, height: 1.3);
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 6),
-        child: _CollapsibleText(
-          text: text,
-          entities: m['entities'] is List ? _spansFromEntities(m['entities'], text.length) : null,
-          style: TextStyle(color: theme.colorScheme.onSurface, fontSize: 15.5, height: 1.3),
-          accent: _kAccent,
-        ),
+        child: emojiAssets.isEmpty
+            ? _CollapsibleText(
+                text: text,
+                entities: m['entities'] is List ? _spansFromEntities(m['entities'], text.length) : null,
+                style: textStyle,
+                accent: _kAccent,
+              )
+            : CustomEmojiMessageText(text: text, assets: emojiAssets, style: textStyle),
       ));
       final link = type == 'text' ? _firstUrl(text) : null;
       if (link != null) {
