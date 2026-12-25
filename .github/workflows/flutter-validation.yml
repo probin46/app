@@ -2,7 +2,7 @@ name: Luma Android validation
 
 on:
   push:
-    branches: [luma-control-web]
+    branches: [main, luma-control-web]
     paths:
       - "lib/**"
       - "android/**"
