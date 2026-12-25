@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:app_links/app_links.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -16,18 +17,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'themes/app_theme.dart';
 import 'providers/auth_provider.dart' show LumaAuthProvider;
 import 'providers/chat_provider.dart';
-import 'providers/theme_provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/bot_provider.dart';
 import 'providers/moderation_provider.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding/terms_screen.dart';
 import 'screens/auth/phone_entry_screen.dart';
-import 'screens/auth/login_method_screen.dart';
 import 'screens/auth/email_entry_screen.dart';
 import 'screens/auth/passcode_setup_screen.dart';
 import 'screens/auth/signin_passcode_screen.dart';
-import 'screens/auth/existing_account_sign_in_screen.dart';
 import 'screens/auth/setup_profile_screen.dart';
 import 'screens/main_app_screen.dart';
 import 'screens/chat/chat_screen.dart';
@@ -63,6 +61,8 @@ import 'screens/calls/incoming_call_screen.dart';
 import 'screens/search/global_search_screen.dart';
 import 'screens/contacts/contacts_screen.dart';
 import 'screens/invite/invite_friends_screen.dart';
+import 'screens/invite/invitation_screen.dart';
+import 'screens/chat/sticker_pack_viewer.dart';
 import 'screens/saved/saved_messages_screen.dart';
 import 'screens/archive/archived_chats_screen.dart';
 import 'services/notification_service.dart';
@@ -73,6 +73,7 @@ import 'services/call_server.dart';
 import 'services/call_service.dart';
 import 'services/call_signaling_service.dart';
 import 'services/luma_notifications.dart'; // NEW: grouped notifications + quick reply
+import 'services/app_remote_config_service.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -151,35 +152,41 @@ void main() async {
     WidgetsFlutterBinding.ensureInitialized();
 
     try {
-      if (kIsWeb) {
-        // Reuse the existing Luma Firebase project for the browser build.
-        // The Android app remains on its native google-services.json config.
-        await Firebase.initializeApp(
-          options: const FirebaseOptions(
-            apiKey: 'AIzaSyAZFbGCXrbF0mP3-sHQiKf23lLfd-va5u0',
-            appId: '1:162763403110:android:4a6cc9d38b387b663ea2a7',
-            messagingSenderId: '162763403110',
-            projectId: 'luma-chat-2b103',
-            storageBucket: 'luma-chat-2b103.firebasestorage.app',
-            authDomain: 'luma-chat-2b103.firebaseapp.com',
-          ),
-        );
-      } else {
-        await Firebase.initializeApp();
-      }
+      await Firebase.initializeApp();
     } catch (e) {
       debugPrint('⚠️ Firebase init failed: $e');
     }
 
-    // Render the Flutter UI immediately after Firebase is ready. Optional
-    // mobile services are initialised after the first frame so a slow plugin
-    // cannot leave the browser showing an empty page.
+    // 🟢 OFFLINE: keep every chat/message you have opened on the phone,
+    // so the app opens and reads without internet (like WhatsApp/Telegram).
+    try {
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+      );
+    } catch (e) {
+      debugPrint('⚠️ Firestore offline cache setup failed (non-fatal): $e');
+    }
+
+    // Register the background FCM entry point before the first frame.
+    try {
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    } catch (e) {
+      debugPrint('⚠️ FCM background handler failed: $e');
+    }
+
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+
     runApp(const LumaChatApp());
+    // Notifications, permissions and call keep-alives must not hold the
+    // native splash screen open. Start them after Flutter has rendered.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_initializeBackgroundServices());
     });
     return;
-
   } catch (e, stack) {
     startupError = e.toString();
     startupStack = stack.toString();
@@ -189,54 +196,41 @@ void main() async {
 }
 
 Future<void> _initializeBackgroundServices() async {
-  // Browser builds do not support the mobile push/call notification plugins.
-  if (kIsWeb) return;
-
-  try {
-    FirebaseFirestore.instance.settings = const Settings(
-      persistenceEnabled: true,
-      cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
-    );
-  } catch (e) {
-    debugPrint('Firestore cache setup failed: $e');
-  }
-
-  try {
-    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-  } catch (e) {
-    debugPrint('FCM background handler failed: $e');
-  }
-
   try {
     await NotificationService.init();
     await NotificationService.requestPermission();
   } catch (e) {
-    debugPrint('NotificationService failed: $e');
+    debugPrint('⚠️ NotificationService failed (non-fatal): $e');
   }
 
   try {
     await CallNotificationService().initialize();
   } catch (e) {
-    debugPrint('CallNotificationService failed: $e');
+    debugPrint('⚠️ CallNotificationService failed (non-fatal): $e');
   }
 
   try {
     await PushNotificationService().initialize();
   } catch (e) {
-    debugPrint('PushNotificationService failed: $e');
+    debugPrint('⚠️ PushNotificationService failed (non-fatal): $e');
   }
 
   try {
     ConnectivityService().initialize();
   } catch (e) {
-    debugPrint('ConnectivityService failed: $e');
+    debugPrint('⚠️ ConnectivityService failed (non-fatal): $e');
   }
 
   try {
     CallServer.startKeepAlive();
+  } catch (e) {
+    debugPrint('⚠️ CallServer keep-alive failed (non-fatal): $e');
+  }
+
+  try {
     CallService.initialize(CallServer.appId);
   } catch (e) {
-    debugPrint('Call services failed: $e');
+    debugPrint('⚠️ CallService failed (non-fatal): $e');
   }
 }
 
@@ -376,7 +370,7 @@ class _AuthRouterState extends State<AuthRouter> {
       target = await _pickTarget();
     } catch (e) {
       debugPrint('AuthRouter error: $e');
-      target = const LoginMethodScreen();
+      target = const PhoneEntryScreen();
     }
     if (!mounted) return;
     setState(() => _targetScreen = target);
@@ -425,14 +419,28 @@ class _AuthRouterState extends State<AuthRouter> {
       return hasProfile ? const MainAppScreen() : const SetupProfileScreen();
     }
 
-    // 3. Always start signed-out visitors at the login-method screen.
-    // Older builds persisted pending_phone before signup completed; resuming
-    // that stale flag sent returning visitors straight to EmailEntryScreen.
-    // Signup progress is now resumed only from an explicit in-app action,
-    // never automatically on website launch.
-    await prefs.remove('pending_phone');
-    await prefs.remove('pending_email');
-    return const LoginMethodScreen();
+    // 3. Pending signup flow
+    final pendingPhone = prefs.getString('pending_phone');
+    final pendingEmail = prefs.getString('pending_email');
+    if (pendingPhone == null) {
+      return _RemoteFeatureGate(
+        featureKey: 'new_signups_enabled',
+        disabledMessage: 'New registrations are temporarily disabled.',
+        child: const PhoneEntryScreen(),
+      );
+    }
+    if (pendingEmail == null) {
+      return _RemoteFeatureGate(
+        featureKey: 'new_signups_enabled',
+        disabledMessage: 'New registrations are temporarily disabled.',
+        child: const EmailEntryScreen(),
+      );
+    }
+    return _RemoteFeatureGate(
+      featureKey: 'new_signups_enabled',
+      disabledMessage: 'New registrations are temporarily disabled.',
+      child: const PhoneEntryScreen(),
+    );
   }
 
   bool _profileOk(Map<String, dynamic>? d) =>
@@ -551,6 +559,9 @@ class _CallListenerState extends State<CallListener> {
   }
 
   void _openIncoming(CallSignal signal, {bool autoAccept = false}) {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('calls_enabled') ||
+        remote.callingRestricted || remote.isBanned) return;
     final id = signal.callId;
     if (id == null) return;
     if (!CallNotificationService.openedCallIds.add(id)) return; // already on screen
@@ -569,6 +580,9 @@ class _CallListenerState extends State<CallListener> {
 
   void _onCallSignal(CallSignal signal) {
     try {
+      final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+      if (!remote.featureAllowed('calls_enabled') ||
+          remote.callingRestricted || remote.isBanned) return;
       if (signal.type == CallSignalType.incoming) {
         final inForeground =
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -796,15 +810,22 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider(create: (_) => AppRemoteConfigService()..start()),
         ChangeNotifierProvider(create: (_) => LumaAuthProvider()),
         ChangeNotifierProvider(create: (_) => ChatProvider()),
-        ChangeNotifierProvider(create: (_) => SettingsProvider()),
+        ChangeNotifierProxyProvider<LumaAuthProvider, SettingsProvider>(
+          create: (_) => SettingsProvider(),
+          update: (_, auth, settings) {
+            settings ??= SettingsProvider();
+            settings.setMockUserId(auth.mockUserId);
+            return settings;
+          },
+        ),
         ChangeNotifierProvider(create: (_) => BotProvider()),
         ChangeNotifierProvider(create: (_) => ModerationProvider()),
       ],
-      child: Consumer2<ThemeProvider, LumaAuthProvider>(
-        builder: (context, themeProvider, authProvider, _) {
+      child: Consumer2<SettingsProvider, LumaAuthProvider>(
+        builder: (context, settingsProvider, authProvider, _) {
           return MaterialApp(
             title: 'Luma Chat',
             debugShowCheckedModeBanner: false,
@@ -812,32 +833,149 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             navigatorObservers: [_ChatRouteObserver()],
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
-            themeMode: themeProvider.themeMode,
+            themeMode: settingsProvider.themeMode,
             initialRoute: '/',
             builder: (context, child) {
-              // The app silently handles offline states in the background (no banner).
-              return _AppLockWrapper(child: child ?? const SizedBox.shrink());
+              return Consumer<AppRemoteConfigService>(
+                builder: (context, remote, _) {
+                  remote.watchUser(authProvider.currentUserId);
+                  final appContent = _LumaDeepLinkHandler(
+                    currentUserId: authProvider.currentUserId,
+                    child: _AppLockWrapper(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  );
+                  final broadcast = remote.latestBroadcast;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      appContent,
+                      if (broadcast != null)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: SafeArea(
+                            bottom: false,
+                            child: Material(
+                              color: const Color(0xFF263B68),
+                              elevation: 8,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 11,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      (broadcast['title'] ?? 'Luma announcement').toString(),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      (broadcast['body'] ?? '').toString(),
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (remote.isBanned)
+                        Positioned.fill(
+                          child: Material(
+                            color: const Color(0xF20B1020),
+                            child: SafeArea(
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(28),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: const [
+                                      Icon(Icons.gpp_bad_outlined, color: Colors.redAccent, size: 54),
+                                      SizedBox(height: 18),
+                                      Text('Account disabled', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)),
+                                      SizedBox(height: 10),
+                                      Text('This account has been disabled by Luma moderation. Contact support if you believe this is a mistake.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (remote.isEnabled('maintenance_mode'))
+                        Positioned.fill(
+                          child: Material(
+                            color: const Color(0xF20B1020),
+                            child: SafeArea(
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(28),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: const [
+                                      Icon(Icons.construction_rounded,
+                                          color: Color(0xFF9ABEFF), size: 54),
+                                      SizedBox(height: 18),
+                                      Text(
+                                        'Luma is under maintenance',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 23,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      SizedBox(height: 10),
+                                      Text(
+                                        'We are making improvements. Please try again shortly.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(color: Colors.white70),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              );
             },
             routes: {
               '/': (_) => const AuthRouter(),
               '/terms': (_) => const TermsScreen(),
-              '/phone_entry': (_) => const PhoneEntryScreen(),
-              '/login_methods': (_) => const LoginMethodScreen(),
-              '/email_entry': (_) => const EmailEntryScreen(),
+              '/phone_entry': (_) => _RemoteFeatureGate(featureKey: 'new_signups_enabled', child: const PhoneEntryScreen(), disabledMessage: 'New registrations are temporarily disabled.'),
+              '/email_entry': (_) => _RemoteFeatureGate(featureKey: 'new_signups_enabled', child: const EmailEntryScreen(), disabledMessage: 'New registrations are temporarily disabled.'),
               '/signin_passcode': (_) => const SigninPasscodeScreen(),
-              '/existing_account_signin': (_) => const ExistingAccountSignInScreen(),
               '/passcode_setup': (_) => const PasscodeSetupScreen(),
               '/setup_profile': (_) => const SetupProfileScreen(),
               '/main': (_) => const MainAppScreen(),
 
               // 🟢 CHAT ROUTES
-              '/chat': (_) => const ChatScreen(),
+              '/chat': (_) => _RemoteFeatureGate(featureKey: 'messaging_enabled', restricted: (remote) => remote.messagingRestricted, disabledMessage: 'Messaging is unavailable for this account or has been disabled by Luma.', child: const ChatScreen()),
               '/group_chat': (context) {
                 final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-                return GroupChatScreen(
-                  chatId: args?['chatId'] ?? '',
-                  chatName: args?['chatName'] ?? 'Group',
-                  chatAvatar: args?['chatAvatar'],
+                return _RemoteFeatureGate(
+                  featureKey: 'messaging_enabled',
+                  additionalFeatureKeys: const ['groups_enabled'],
+                  restricted: (remote) => remote.messagingRestricted,
+                  disabledMessage: 'Group and channel messaging is currently unavailable.',
+                  child: GroupChatScreen(
+                    chatId: args?['chatId'] ?? '',
+                    chatName: args?['chatName'] ?? 'Group',
+                    chatAvatar: args?['chatAvatar'],
+                  ),
                 );
               },
 
@@ -850,23 +988,29 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               '/language': (_) => const LanguageScreen(),
               '/public_profile': (_) => const PublicProfileScreen(),
               '/profile': (_) => const ProfileScreen(),
-              '/create_group': (_) => const CreateGroupScreen(),
-              '/create_channel': (_) => const CreateChannelScreen(),
-              '/status': (_) => const StatusScreen(),
-              '/create_status': (_) => const CreateStatusScreen(),
+              '/create_group': (_) => _RemoteFeatureGate(featureKey: 'groups_enabled', restricted: (remote) => remote.groupCreationRestricted, disabledMessage: 'Group creation is currently unavailable.', child: const CreateGroupScreen()),
+              '/create_channel': (_) => _RemoteFeatureGate(featureKey: 'groups_enabled', restricted: (remote) => remote.groupCreationRestricted, disabledMessage: 'Channel creation is currently unavailable.', child: const CreateChannelScreen()),
+              '/status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const StatusScreen()),
+              '/create_status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const CreateStatusScreen()),
               '/report': (_) => const ReportScreen(),
               '/appeal': (_) => const AppealScreen(),
-              '/ai_chatbot': (_) => const AIChatbotScreen(),
-              '/ai_studio': (_) => const AIStudioScreen(),
+              '/ai_chatbot': (_) => _RemoteFeatureGate(featureKey: 'ai_enabled', disabledMessage: 'Luma AI is temporarily unavailable.', child: const AIChatbotScreen()),
+              '/ai_studio': (_) => _RemoteFeatureGate(featureKey: 'ai_enabled', disabledMessage: 'Luma AI is temporarily unavailable.', child: const AIStudioScreen()),
               '/premium': (_) => const LumaPremiumScreen(), // NEW PREMIUM SCREEN
               '/channel': (context) {
                 final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-                return ChannelChatScreen(
-                  channelId: args?['channelId'] as String? ?? '',
-                  channelName: args?['channelName'] as String? ?? 'Channel',
+                return _RemoteFeatureGate(
+                  featureKey: 'messaging_enabled',
+                  additionalFeatureKeys: const ['groups_enabled'],
+                  restricted: (remote) => remote.messagingRestricted,
+                  disabledMessage: 'Group and channel messaging is currently unavailable.',
+                  child: ChannelChatScreen(
+                    channelId: args?['channelId'] as String? ?? '',
+                    channelName: args?['channelName'] as String? ?? 'Channel',
+                  ),
                 );
               },
-              '/calls': (_) => const CallScreen.pick(),
+              '/calls': (_) => _RemoteFeatureGate(featureKey: 'calls_enabled', restricted: (remote) => remote.callingRestricted, disabledMessage: 'Calling is currently unavailable.', child: const CallScreen.pick()),
               '/global_search': (_) => const GlobalSearchScreen(),
               '/contacts': (_) => const ContactsScreen(),
               '/settings': (_) => const SettingsScreen(),
@@ -884,6 +1028,199 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+
+/// Enforces Owner-controlled feature switches and per-user restrictions at
+/// navigation boundaries, including screens opened from notifications.
+class _RemoteFeatureGate extends StatelessWidget {
+  const _RemoteFeatureGate({
+    required this.featureKey,
+    required this.child,
+    this.restricted,
+    this.additionalFeatureKeys = const [],
+    this.disabledMessage = 'This feature is temporarily unavailable.',
+  });
+
+  final String featureKey;
+  final List<String> additionalFeatureKeys;
+  final Widget child;
+  final bool Function(AppRemoteConfigService)? restricted;
+  final String disabledMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<AppRemoteConfigService>(
+      builder: (context, remote, _) {
+        final blocked = !remote.featureAllowed(featureKey) ||
+            additionalFeatureKeys.any((key) => !remote.featureAllowed(key)) ||
+            remote.isBanned ||
+            (restricted?.call(remote) ?? false);
+        if (!blocked) return child;
+        return Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.lock_outline_rounded, size: 48),
+                  const SizedBox(height: 16),
+                  Text(disabledMessage, textAlign: TextAlign.center),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// PUBLIC LINKS: group invitations, channel invitations and user profiles
+// ═════════════════════════════════════════════════════════════════════════════
+class _LumaDeepLinkHandler extends StatefulWidget {
+  final String? currentUserId;
+  final Widget child;
+
+  const _LumaDeepLinkHandler({
+    required this.currentUserId,
+    required this.child,
+  });
+
+  @override
+  State<_LumaDeepLinkHandler> createState() => _LumaDeepLinkHandlerState();
+}
+
+class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
+  final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSubscription;
+  Uri? _pendingUri;
+  String? _lastHandledLink;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenForLinks();
+  }
+
+  Future<void> _listenForLinks() async {
+    _linkSubscription = _appLinks.uriLinkStream.listen(
+      _receiveLink,
+      onError: (Object error) =>
+          debugPrint('Luma link listener error: $error'),
+    );
+
+    if (kIsWeb) {
+      _receiveLink(Uri.base);
+      return;
+    }
+
+    try {
+      final initial = await _appLinks.getInitialLink();
+      if (initial != null) _receiveLink(initial);
+    } catch (error) {
+      debugPrint('Could not read initial Luma link: $error');
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LumaDeepLinkHandler oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentUserId != widget.currentUserId &&
+        widget.currentUserId != null &&
+        _pendingUri != null) {
+      _openPendingLink();
+    }
+  }
+
+  void _receiveLink(Uri uri) {
+    final pathSegments =
+        uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    // aurachat://group/code stores "group" as the URI host, not a path segment.
+    final segments = uri.scheme == 'aurachat' && uri.host.isNotEmpty
+        ? [uri.host, ...pathSegments]
+        : pathSegments;
+    // The generated Android build manifest also supports luma://invite/...
+    // so the web fallback's "Open in app" action works on release builds.
+    final isSupportedPath = segments.length >= 2 &&
+        const {'join', 'group', 'channel', 'user', 'sticker-pack'}.contains(segments.first);
+    final hasJoinQuery = uri.queryParameters['join']?.trim().isNotEmpty == true;
+    if (!isSupportedPath && !hasJoinQuery) return;
+
+    _pendingUri = uri;
+    if (widget.currentUserId != null) _openPendingLink();
+  }
+
+  void _openPendingLink() {
+    final uri = _pendingUri;
+    if (uri == null || widget.currentUserId == null) return;
+    final key = uri.toString();
+    if (_lastHandledLink == key) return;
+
+    final pathSegments =
+        uri.pathSegments.where((part) => part.isNotEmpty).toList();
+    final segments = uri.scheme == 'aurachat' && uri.host.isNotEmpty
+        ? [uri.host, ...pathSegments]
+        : pathSegments;
+    final queryCode = uri.queryParameters['join']?.trim();
+    final kind = segments.isNotEmpty ? segments.first : '';
+    final value = segments.length > 1 ? segments[1].trim() : '';
+    final code = kind == 'join' || kind == 'group' || kind == 'channel'
+        ? value
+        : queryCode ?? '';
+
+    if (kind == 'sticker-pack' && value.isNotEmpty) {
+      _lastHandledLink = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => StickerPackViewerScreen(
+              packId: value,
+              uid: widget.currentUserId!,
+              onSend: (_, __) {},
+            ),
+          ),
+        );
+      });
+      return;
+    }
+
+    if (code.isNotEmpty) {
+      _lastHandledLink = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => InvitationScreen(inviteCode: code),
+          ),
+        );
+      });
+      return;
+    }
+
+    if (kind == 'user' && value.isNotEmpty) {
+      _lastHandledLink = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        navigatorKey.currentState?.pushNamed(
+          '/public_profile',
+          arguments: {'userId': value},
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
