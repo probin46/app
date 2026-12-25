@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../services/premium_access.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -244,7 +245,20 @@ class _MainAppScreenState extends State<MainAppScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
+              final uid = _myUid;
+              final userDoc = uid.isEmpty
+                  ? null
+                  : await FirebaseFirestore.instance.collection('users').doc(uid).get();
+              final isPremium = await hasVerifiedPremiumForCurrentUser(userDoc?.data());
+              final folderLimit = isPremium ? 20 : 4;
+              if (_folders.length >= folderLimit) {
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  LumaToast.warning(context, 'Your plan allows up to $folderLimit chat folders.');
+                }
+                return;
+              }
               final name = ctrl.text.trim();
               if (name.isEmpty) {
                 LumaToast.warning(ctx, 'Type a folder name first');
@@ -477,6 +491,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
           'email': d['email'],
           'is_bot': d['is_bot'] == true,
           'is_premium': d['is_premium'] == true,
+          'premium_verified': d['premium_verified'] == true,
+          'premium_expires_at': d['premium_expires_at'],
           'is_online': d['is_online'] == true,
           'last_seen': d['last_seen'],
         };
@@ -607,7 +623,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       FirebaseFirestore.instance
           .collection('chats')
           .doc(chatId)
-          .update(<String, dynamic>{'unread_counts.$me': 0}).catchError((_) {});
+          .update(<String, dynamic>{'unread_counts.$me': 0, 'unread_mentions.$me': 0}).catchError((_) {});
     }
     if (mounted) setState(() {});
     _tick.value++;
@@ -709,9 +725,13 @@ class _MainAppScreenState extends State<MainAppScreen> {
     final allPinned = chats.every((c) => c['is_pinned'] == true);
     for (final c in chats) {
       final pinned = c['is_pinned'] == true;
-      // togglePinChat flips the state, so only call it for chats that need to change
+      // togglePinChat flips the state, so only call it for chats that need to change.
       if (allPinned ? pinned : !pinned) {
         await provider.togglePinChat(c['id'] as String);
+        if (provider.error != null) {
+          if (mounted) LumaToast.warning(context, provider.error!);
+          return;
+        }
       }
     }
     _clearSelection();
@@ -1584,7 +1604,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: muted ? const Color(0xFF8696A0) : const Color(0xFF25D366),
+        color: muted ? const Color(0xFF8696A0) : const Color(0xFF3390EC),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
@@ -1620,7 +1640,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       final cached = otherUserId.isNotEmpty ? _userCache[otherUserId] : null;
       name = cached?['display_name'] ?? 'Loading...';
       avatar = cached?['avatar_url'];
-      isPremium = cached?['is_premium'] == true;
+      isPremium = hasVerifiedPremium(cached);
     } else {
       name = (chat['name'] ?? chat['title'] ?? 'Unknown') as String;
       avatar = chat['avatar_url'] as String?;
@@ -1636,6 +1656,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
     final lastMessage = chat['last_message'] ?? '';
     final unread = _unreadFor(chat);
+    final mentionCounts = chat['unread_mentions'];
+    final mentionUnread = isGroup && mentionCounts is Map ? ((mentionCounts[_myUid] as num?)?.toInt() ?? 0) : 0;
     final isPinned = chat['is_pinned'] == true;
     final isArchived = _isArchived(chat);
     final isMuted = _isMutedFor(chat);
@@ -1751,9 +1773,15 @@ class _MainAppScreenState extends State<MainAppScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(_formatChatTime(chat['last_message_at']), style: TextStyle(fontSize: 12, color: unread > 0 && !isMuted ? const Color(0xFF25D366) : theme.colorScheme.onSurface.withOpacity(0.4))),
-                if (unread > 0) ...[
+                if (unread > 0 || mentionUnread > 0) ...[
                   const SizedBox(height: 4),
-                  _unreadBadge(unread, isMuted),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (mentionUnread > 0) ...[
+                      Container(height: 20, padding: const EdgeInsets.symmetric(horizontal: 6), alignment: Alignment.center, decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(10)), child: const Text('@', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800))),
+                      if (unread > 0) const SizedBox(width: 4),
+                    ],
+                    if (unread > 0) _unreadBadge(unread, isMuted),
+                  ]),
                 ],
               ],
             ),
