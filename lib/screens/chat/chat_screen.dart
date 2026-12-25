@@ -267,6 +267,23 @@ class _ChatChoice {
 // ═══════════════════════════════════════════════════════════════════════════
 // SCREEN
 // ═══════════════════════════════════════════════════════════════════════════
+class _CustomEmojiMessageText extends StatelessWidget {
+  final String text; final Map<String,dynamic> assets; final TextStyle style;
+  const _CustomEmojiMessageText({required this.text, required this.assets, required this.style});
+  @override Widget build(BuildContext context) {
+    final spans = <InlineSpan>[]; final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]'); var last = 0;
+    for (final m in re.allMatches(text)) {
+      if (m.start > last) spans.add(TextSpan(text:text.substring(last,m.start),style:style));
+      final url = assets[m.group(0)]?.toString();
+      if (url != null && url.isNotEmpty) spans.add(WidgetSpan(alignment:PlaceholderAlignment.middle,
+        child:Padding(padding:const EdgeInsets.symmetric(horizontal:1),child:Image.network(url,width:25,height:25,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const SizedBox(width:25,height:25)))));
+      last = m.end;
+    }
+    if (last < text.length) spans.add(TextSpan(text:text.substring(last),style:style));
+    return RichText(text:TextSpan(style:style,children:spans));
+  }
+}
+
 class ChatScreen extends StatefulWidget {
   final String? chatId;
   final String? chatName;
@@ -3201,23 +3218,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       child: Wrap(spacing: 4, runSpacing: 4, children: chips),
     );
   }
-
-class _CustomEmojiMessageText extends StatelessWidget {
-  final String text; final Map<String,dynamic> assets; final TextStyle style;
-  const _CustomEmojiMessageText({required this.text, required this.assets, required this.style});
-  @override Widget build(BuildContext context) {
-    final spans = <InlineSpan>[]; final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]'); var last = 0;
-    for (final m in re.allMatches(text)) {
-      if (m.start > last) spans.add(TextSpan(text:text.substring(last,m.start),style:style));
-      final url = assets[m.group(0)]?.toString();
-      if (url != null && url.isNotEmpty) spans.add(WidgetSpan(alignment:PlaceholderAlignment.middle,
-        child:Padding(padding:const EdgeInsets.symmetric(horizontal:1),child:Image.network(url,width:25,height:25,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const SizedBox(width:25,height:25)))));
-      last = m.end;
-    }
-    if (last < text.length) spans.add(TextSpan(text:text.substring(last),style:style));
-    return RichText(text:TextSpan(style:style,children:spans));
-  }
-}
 
   List<Widget> _contentWidgets(
     Map<String, dynamic> m,
