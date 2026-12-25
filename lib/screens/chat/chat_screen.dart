@@ -41,6 +41,7 @@ import '../../services/cloudinary_service.dart';
 import 'chat_extras.dart';
 import 'rich_composer.dart';
 import 'sticker_kit.dart';
+import 'custom_emoji_kit.dart';
 import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
 import '../../services/notification_api_service.dart';
@@ -1315,10 +1316,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_chatId != null) _kDrafts.remove(_chatId);
     setState(() => _replyingTo = null);
 
+    final emojiAssets = <String, String>{};
+    for (final match in RegExp(r'\[\[lumaemoji:[^\]]+\]\]').allMatches(text)) { final token = match.group(0)!; final url = FormattedInputController.customEmojiUrls[token]; if (url != null) emojiAssets[token] = url; }
     await _postMessage({
       'text': text,
       'type': 'text',
       'media_type': 'text',
+      if (emojiAssets.isNotEmpty) 'custom_emoji_assets': emojiAssets,
       if (replyId != null) 'reply_to': replyId,
       if (reply != null) 'reply_to_content': _stripFormatting(_previewOf(reply)),
       if (reply != null) 'reply_to_sender': _nameOf(reply['sender_id']?.toString()),
@@ -3198,6 +3202,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+class _CustomEmojiMessageText extends StatelessWidget {
+  final String text; final Map<String,dynamic> assets; final TextStyle style;
+  const _CustomEmojiMessageText({required this.text, required this.assets, required this.style});
+  @override Widget build(BuildContext context) {
+    final spans = <InlineSpan>[]; final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]'); var last = 0;
+    for (final m in re.allMatches(text)) {
+      if (m.start > last) spans.add(TextSpan(text:text.substring(last,m.start),style:style));
+      final url = assets[m.group(0)]?.toString();
+      if (url != null && url.isNotEmpty) spans.add(WidgetSpan(alignment:PlaceholderAlignment.middle,
+        child:Padding(padding:const EdgeInsets.symmetric(horizontal:1),child:Image.network(url,width:25,height:25,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const SizedBox(width:25,height:25)))));
+      last = m.end;
+    }
+    if (last < text.length) spans.add(TextSpan(text:text.substring(last),style:style));
+    return RichText(text:TextSpan(style:style,children:spans));
+  }
+}
+
   List<Widget> _contentWidgets(
     Map<String, dynamic> m,
     bool isMe,
@@ -3270,14 +3291,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         child: EmojiEffect(emoji: text.trim(), size: 40),
       ));
     } else if (!hideText && text.isNotEmpty) {
-      final tw = _RichMessageText(
+      final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
+      final tw = emojiAssets.isEmpty ? _RichMessageText(
         text: text,
         style: TextStyle(color: textColor, fontSize: 15, height: 1.25),
         mentionNames: const [],
         mentionColor: _kAccent,
         linkColor: _kAccent,
         trailingPad: inlinePad,
-      );
+      ) : _CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 15, height: 1.25));
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
         child: inlineMeta != null ? Stack(children: [tw, Positioned(right: 0, bottom: 0, child: inlineMeta)]) : tw,
