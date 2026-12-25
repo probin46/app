@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -23,6 +24,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -31,17 +33,23 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../utils/luma_toast.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'emoji_effect.dart';
 import 'luma_map.dart';
 import 'rich_composer.dart';
 import 'sticker_kit.dart';
+import 'custom_emoji_kit.dart';
 import 'chat_screen.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
+import '../../services/premium_access.dart';
+import '../../services/app_remote_config_service.dart';
+import '../../services/ai_generation_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -241,6 +249,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   final _scrollController = ScrollController();
   final _picker = ImagePicker();
   final _audioPlayer = AudioPlayer();
+  final FlutterTts _voiceTts = FlutterTts();
   final LocalRecorder _audioRecorder = LocalRecorder();
 
   // Session
@@ -317,6 +326,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   Timer? _ampTimer;
@@ -411,6 +421,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   String? _hardBlockReason() {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('messaging_enabled')) return 'Messaging is temporarily disabled by Luma.';
+    if (remote.messagingRestricted) return 'Messaging has been restricted for this account.';
+    if (remote.isBanned) return 'This account has been disabled by Luma moderation.';
     if (_currentUserId == null) return 'Sign in to send messages';
     if (!_isMember) return 'You are no longer a member of this group';
     if (_isMuted) return 'You have been muted by an admin';
@@ -512,6 +526,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     _contactSearch.dispose();
     _musicSearch.dispose();
     _audioPlayer.dispose();
+    _voiceTts.stop();
     _audioRecorder.cancel();
     for (final c in _dlClients.values) {
       c.close();
@@ -678,8 +693,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   void _listenToPremium() {
-    _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) {
-      if (mounted && doc.exists) setState(() => _isMePremium = doc.data()?['is_premium'] == true);
+    _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) async {
+      if (!mounted || !doc.exists) return;
+      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(doc.data());
+      if (mounted) setState(() => _isMePremium = verifiedPremium);
     }, onError: (_) {});
   }
 
@@ -694,14 +711,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _loadWallpaper() async {
     try {
-      final doc = await FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId).get();
-      if (doc.exists && mounted) {
-        final walls = doc.data()?['chat_wallpapers'];
-        if (walls is Map) {
-          final v = walls[widget.chatId];
-          if (v is String && v.isNotEmpty) setState(() => _wallpaper = v);
-        }
-      }
+      final results = await Future.wait([
+        FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId).get(),
+        FirebaseFirestore.instance.collection('chats').doc(widget.chatId).get(),
+      ]);
+      if (!mounted) return;
+      final settings = results[0].data() as Map<String, dynamic>?;
+      final chat = results[1].data() as Map<String, dynamic>?;
+      final walls = settings?['chat_wallpapers'];
+      final personalChatWallpaper = walls is Map ? walls[widget.chatId] : null;
+      final sharedChatWallpaper = chat?['wallpaper'];
+      // Explicit wallpaper on this chat wins; otherwise use this user's
+      // per-chat choice, then their global default for every other chat.
+      final selected = sharedChatWallpaper is String && sharedChatWallpaper.isNotEmpty
+          ? sharedChatWallpaper
+          : personalChatWallpaper is String && personalChatWallpaper.isNotEmpty
+              ? personalChatWallpaper
+              : settings?['default_wallpaper'];
+      setState(() {
+        _wallpaper = selected is String && selected.isNotEmpty ? selected : null;
+      });
     } catch (_) {}
   }
 
@@ -1029,6 +1058,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   final me = _currentUserId;
   if (me == null) return null;
   if (!system) {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
+    if (!remote.featureAllowed('media_uploads_enabled') &&
+        const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return null;
+    }
     final reason = _blockReason();
     if (reason != null) {
       _showSnack(reason);
@@ -1100,6 +1136,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       'text': text,
       'type': 'text',
       'media_type': 'text',
+      if (customEmojiAssetsForText(text).isNotEmpty) 'custom_emoji_assets': customEmojiAssetsForText(text),
       if (replyId != null) 'reply_to': replyId,
       if (reply != null) 'reply_to_content': _stripFormatting(_previewOf(reply)),
       if (reply != null) 'reply_to_sender': _nameOf(reply['sender_id']?.toString()),
@@ -1145,17 +1182,27 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _pickAndSendMedia(String type) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     Navigator.pop(context);
-    final x = type == 'image'
-        ? await _picker.pickImage(source: ImageSource.gallery, imageQuality: 90)
-        : await _picker.pickVideo(source: ImageSource.gallery);
-    if (x == null) return;
-
-    final file = File(x.path);
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: type == 'image' ? 'Choose photo' : 'Choose video',
+      allowVideos: type == 'video',
+    );
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file == null) {
+      _showSnack('Could not open selected media');
+      return;
+    }
     final size = await file.length();
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     if (size > limit) {
-      _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+      _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium for >200MB');
       return;
     }
 
@@ -1172,7 +1219,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _sendAssets(List<AssetEntity> assets) async {
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
+    final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     for (var i = 0; i < assets.length; i++) {
       final a = assets[i];
       try {
@@ -1180,7 +1232,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         if (file == null) continue;
         final size = await file.length();
         if (size > limit) {
-          _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+          _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium for >200MB');
           continue;
         }
         final isVideo = a.type == AssetType.video;
@@ -1265,6 +1317,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
@@ -1310,6 +1363,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _finishRecording({required bool cancel}) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!cancel && !remote.featureAllowed('media_uploads_enabled')) {
+      await _audioRecorder.cancel();
+      if (mounted) _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     if (_recStarting) {
       _recFinishEarly = true;
       return;
@@ -1321,6 +1380,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -1570,6 +1630,83 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     }
   }
 
+  Future<void> _voiceAutoReply(String text) async {
+    if (!_isMePremium || text.trim().isEmpty) return;
+    try {
+      await _voiceTts.setLanguage('en-US');
+      await _voiceTts.speak(text);
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.record_voice_over, size: 34),
+              const SizedBox(height: 10),
+              const Text('Reply with your voice', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              const Text('Luma has read the message aloud. Record a voice reply when you are ready.'),
+              const SizedBox(height: 16),
+              SizedBox(width: double.infinity, child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheetContext);
+                  _startRecording();
+                },
+                icon: const Icon(Icons.mic),
+                label: const Text('Record voice reply'),
+              )),
+            ]),
+          ),
+        ),
+      );
+    } catch (error) {
+      _showSnack('Voice auto-reply failed: $error');
+    }
+  }
+
+  Future<void> _transcribeVoiceMessage(Map<String, dynamic> message) async {
+    if (!_isMePremium) return;
+    final url = (message['media_url'] ?? message['file_url'] ?? message['url'] ?? '').toString();
+    if (url.isEmpty) {
+      _showSnack('This voice message has no audio file');
+      return;
+    }
+    showDialog(context: context, barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()));
+    try {
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('Could not download the voice message');
+      }
+      if (response.bodyBytes.length > 20 * 1024 * 1024) {
+        throw Exception('Voice messages over 20MB cannot be transcribed yet');
+      }
+      final lower = url.toLowerCase();
+      final mime = lower.contains('.mp3') ? 'audio/mpeg'
+          : lower.contains('.wav') ? 'audio/wav'
+          : lower.contains('.ogg') ? 'audio/ogg'
+          : 'audio/mp4';
+      final transcript = await AiGenerationService.transcribeAudio(
+        response.bodyBytes,
+        mimeType: mime,
+      );
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      showDialog(context: context, builder: (_) => AlertDialog(
+        title: const Text('Voice-to-text'),
+        content: SelectableText(transcript),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      ));
+    } catch (error) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        _showSnack('Transcription failed: $error');
+      }
+    }
+  }
+
   Future<void> _processAiAction(String action, String text) async {
     if (!_isMePremium) {
       _showSnack('Upgrade to Premium to use AI tools!');
@@ -1650,8 +1787,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _forwardMessages(List<Map<String, dynamic>> msgs) async {
     final me = _currentUserId;
     if (me == null) return;
-    final list = msgs.where((m) => m['type'] != 'system').toList();
-    if (list.isEmpty) return;
+    final list = msgs.where((m) => m['type'] != 'system' &&
+      m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
+    if (list.isEmpty) {
+      _showSnack('These messages can\'t be forwarded', icon: Icons.block);
+      return;
+    }
     if (!_canForward) {
       _showSnack('Forwarding is restricted in this group');
       return;
@@ -1665,32 +1806,31 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
     if (targets == null || targets.isEmpty || !mounted) return;
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      for (final t in targets) {
-        for (final m in list) {
-          final newId = const Uuid().v4();
-          batch.set(FirebaseFirestore.instance.collection('chats').doc(t.id).collection('messages').doc(newId), {
-  'id': newId,
-  'sender_id': me,
-  'created_at': FieldValue.serverTimestamp(),
-  'is_read': false,
-  'read_by': [me],
-  'delivered_to': [me],
-  'sent_to_fcm': false, // ✅ FCM FLAG FOR FORWARDS
-  ..._forwardPayload(m),
-});
-        }
+      final result = await FirebaseFunctions.instance.httpsCallable('forwardMessages').call({
+        'sourceChatId': widget.chatId,
+        'messageIds': list.map((m) => m['id']?.toString()).whereType<String>().toList(),
+        'targetChatIds': targets.map((t) => t.id).toList(),
+      }).timeout(const Duration(seconds: 25));
+      final data = Map<String, dynamic>.from(result.data as Map);
+      final forwarded = (data['forwarded'] as List? ?? const [])
+        .whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList();
+      for (final item in forwarded) {
+        unawaited(NotificationApiService.notifyMessage(
+          chatId: item['chatId'].toString(),
+          messageId: item['messageId'].toString(),
+        ));
       }
-      await batch.commit();
-      _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}');
+      _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}', icon: Icons.check_circle_outline);
       if (mounted && _multiSelectMode) {
         setState(() {
           _multiSelectMode = false;
           _selectedIds.clear();
         });
       }
-    } catch (e) {
-      _showSnack('Forward failed: $e');
+    } on FirebaseFunctionsException catch (e) {
+      _showSnack(e.message ?? 'Forwarding was blocked by privacy settings', icon: Icons.block);
+    } catch (_) {
+      _showSnack('Forward failed. Please try again.', icon: Icons.error_outline);
     }
   }
 
@@ -1807,11 +1947,23 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     return out;
   }
 
-  void _showSnack(String s) {
+  void _showSnack(String s, {IconData? icon}) {
     if (!mounted) return;
+    final message = LumaToast.friendlyError(s);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
+      ..showSnackBar(SnackBar(
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: Colors.white),
+              const SizedBox(width: 10),
+            ],
+            Flexible(child: Text(message)),
+          ],
+        ),
+      ));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -1855,7 +2007,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Widget _wallpaperLayer(bool isDark) {
-    final w = _wallpaper ?? _groupWallpaper;
+    final w = _groupWallpaper ?? _wallpaper;
     if (w == null || w.isEmpty) return const SizedBox.shrink();
     try {
       if (w.startsWith('color:')) {
@@ -3044,6 +3196,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                       close();
                       _openMedia(m);
                     }),
+                  if (_isMePremium && ['audio', 'voice'].contains((m['type'] ?? '').toString().toLowerCase()))
+                    _menuTile(Icons.text_snippet, 'Transcribe voice note', () {
+                      close();
+                      _transcribeVoiceMessage(m);
+                    }),
                   if (_isMePremium && isTextual) ...[
                     _menuTile(Icons.summarize, 'Summarize (AI)', () {
                       close();
@@ -3052,6 +3209,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                     _menuTile(Icons.translate, 'Translate (AI)', () {
                       close();
                       _processAiAction('translate', text);
+                    }),
+                    _menuTile(Icons.record_voice_over, 'Voice auto-reply', () {
+                      close();
+                      _voiceAutoReply(text);
                     }),
                   ],
                   if (m['reactions'] is Map && (m['reactions'] as Map).values.any((v) => v is List && v.isNotEmpty))
@@ -3751,6 +3912,74 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
   }
 
+
+  Future<void> _createPoll() async {
+    final blocked=_blockReason(); if(blocked!=null){_showSnack(blocked);return;}
+    final question=TextEditingController(); final ctrls=[TextEditingController(),TextEditingController()];
+    bool multiple=false,anonymous=false; DateTime? closesAt;
+    try {
+      final ok=await showDialog<bool>(context:context,builder:(dc)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+        title:const Text('Create poll'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          TextField(controller:question,maxLength:180,autofocus:true,decoration:const InputDecoration(labelText:'Question')),
+          ...List.generate(ctrls.length,(i)=>TextField(controller:ctrls[i],maxLength:100,decoration:InputDecoration(labelText:'Option ${i+1}',
+            suffixIcon:ctrls.length>2?IconButton(icon:const Icon(Icons.remove_circle_outline),onPressed:()=>setD(()=>ctrls.removeAt(i))):null))),
+          TextButton.icon(onPressed:ctrls.length>=10?null:()=>setD(()=>ctrls.add(TextEditingController())),icon:const Icon(Icons.add),label:const Text('Add option')),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Multiple answers'),value:multiple,onChanged:(v)=>setD(()=>multiple=v)),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Anonymous voting'),value:anonymous,onChanged:(v)=>setD(()=>anonymous=v)),
+          ListTile(contentPadding:EdgeInsets.zero,title:const Text('Closing time'),subtitle:Text(closesAt==null?'No closing time':DateFormat('MMM d, HH:mm').format(closesAt!)),
+            trailing:IconButton(icon:const Icon(Icons.schedule),onPressed:()async{final d=await showDatePicker(context:ctx,firstDate:DateTime.now(),lastDate:DateTime.now().add(const Duration(days:365)),initialDate:DateTime.now());
+              if(d==null||!ctx.mounted)return;final t=await showTimePicker(context:ctx,initialTime:TimeOfDay.now());if(t!=null)setD(()=>closesAt=DateTime(d.year,d.month,d.day,t.hour,t.minute));})),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(dc,false),child:const Text('Cancel')),FilledButton(onPressed:(){
+          if(question.text.trim().isNotEmpty&&ctrls.map((c)=>c.text.trim()).where((v)=>v.isNotEmpty).length>=2)Navigator.pop(dc,true);
+        },child:const Text('Create'))])));
+      if(ok!=true||!mounted)return;
+      final labels=ctrls.map((c)=>c.text.trim()).where((v)=>v.isNotEmpty).toList();
+      await _postMessage({'type':'poll','media_type':'poll','text':question.text.trim(),'poll_options':{for(final x in labels)x:0},
+        'poll_votes':<String,dynamic>{},'poll_multiple':multiple,'poll_anonymous':anonymous,'poll_closed':false,
+        'poll_closed_at':closesAt==null?null:Timestamp.fromDate(closesAt!)});
+    } finally {question.dispose();for(final c in ctrls){c.dispose();}}
+  }
+
+  Future<void> _closePoll(Map<String,dynamic> m) async {
+    final id=m['id']?.toString(); if(id==null)return;
+    try { await _msgs.doc(id).update({'poll_closed':true,'poll_closed_at':FieldValue.serverTimestamp()}); }
+    catch(e){_showSnack('Could not close poll: $e');}
+  }
+
+  Future<void> _votePoll(Map<String,dynamic> m,String option) async {
+    final id=m['id']?.toString(),me=_currentUserId;if(id==null||me==null)return;
+    try{await FirebaseFirestore.instance.runTransaction((tx)async{
+      final ref=_msgs.doc(id);final snap=await tx.get(ref);if(!snap.exists)return;
+      final data=snap.data() as Map<String,dynamic>;final end=data['poll_closed_at'];
+      if(data['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now())))return;
+      final opts=Map<String,dynamic>.from(data['poll_options']??{});if(!opts.containsKey(option))return;
+      final raw=Map<String,dynamic>.from(data['poll_votes']??{});
+      final votes=<String,List<String>>{for(final e in raw.entries)e.key:List<String>.from(e.value??const[])};
+      if(data['poll_multiple']!=true){for(final v in votes.values){v.remove(me);}}
+      final selected=votes.putIfAbsent(option,()=> <String>[]);if(selected.contains(me)){selected.remove(me);}else{selected.add(me);}
+      tx.update(ref,{'poll_votes':votes,'poll_options':{for(final e in opts.entries)e.key:(votes[e.key]??[]).length}});
+    });}catch(e){_showSnack('Vote failed: $e');}
+  }
+
+  Widget _pollBubble(Map<String,dynamic> m,ThemeData theme){
+    final opts=Map<String,dynamic>.from(m['poll_options']??{}),raw=Map<String,dynamic>.from(m['poll_votes']??{});
+    final mine=<String>{for(final e in raw.entries)if(List<String>.from(e.value??const[]).contains(_currentUserId))e.key};
+    final total=opts.values.fold<int>(0,(a,v)=>a+(v is num?v.toInt():0));final end=m['poll_closed_at'];
+    final closed=m['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now()));
+    return Container(width:260,padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Row(children:[const Icon(Icons.poll_outlined,color:_kAccent),const SizedBox(width:7),const Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11)),
+        const Spacer(),if((m['sender_id']==_currentUserId || _isAdmin) && !closed) IconButton(tooltip:'Close poll',visualDensity:VisualDensity.compact,
+          icon:const Icon(Icons.lock_outline,size:18),onPressed:()=>_closePoll(m))]),
+      const SizedBox(height:8),Text((m['text']??'Poll').toString(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w700)),
+      ...opts.entries.map((e){final n=e.value is num?(e.value as num).toInt():0;return InkWell(onTap:closed?null:()=>_votePoll(m,e.key),
+        child:Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Column(children:[
+          Row(children:[Icon(mine.contains(e.key)?Icons.check_circle:Icons.radio_button_unchecked,size:17,color:_kAccent),const SizedBox(width:7),Expanded(child:Text(e.key)),Text('$n')]),
+          const SizedBox(height:4),LinearProgressIndicator(value:total==0?0:n/total,minHeight:5,color:_kAccent)])));}),
+      Text('$total votes · ${closed?'Closed':(m['poll_anonymous']==true?'Anonymous':'Visible')}',style:TextStyle(fontSize:11,color:theme.hintColor)),
+    ]));
+  }
+
   // ─── Composer ───
   Widget _buildComposer(ThemeData theme, bool isDark) {
     final iconColor = theme.colorScheme.onSurface.withOpacity(0.55);
@@ -3816,10 +4045,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: 44,
-                        height: 48,
-                        child: IconButton(
+                      SizedBox(width: 44, height: 48, child: IconButton(
                           padding: EdgeInsets.zero,
                           icon: Icon(Icons.attach_file, color: iconColor),
                           onPressed: _showAttachmentSheet,
@@ -3877,27 +4103,54 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       onTap: () => _showSnack('Hold to record, release to send'),
       onLongPressStart: (_) => _startRecording(),
       onLongPressMoveUpdate: (d) {
-        final cancel = d.offsetFromOrigin.dx < -90;
-        if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _recLocked = true;
+            _recCancel = false;
+          });
+          return;
+        }
+        if (!_recLocked) {
+          final cancel = d.offsetFromOrigin.dx < -90;
+          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        }
       },
-      onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+      onLongPressEnd: (_) {
+        if (!_recLocked) _finishRecording(cancel: _recCancel);
+      },
       child: circle,
     );
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = _ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples;
+    final bars = _ampSamples.isNotEmpty
+        ? (_ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples)
+        : List<double>.generate(16, (i) => 0.18 + math.sin(DateTime.now().millisecondsSinceEpoch / 150 + i * 0.72).abs() * 0.62);
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: (_ampSamples.length ~/ 6).isEven ? 10 : 7,
+            height: (_ampSamples.length ~/ 6).isEven ? 10 : 7,
+            decoration: BoxDecoration(
+              color: Colors.red,
+              shape: BoxShape.circle,
+              boxShadow: (_ampSamples.length ~/ 6).isEven
+                  ? [BoxShadow(color: Colors.red.withOpacity(0.45), blurRadius: 8, spreadRadius: 1)]
+                  : const [],
+            ),
+          ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
-            child: _recCancel
+            child: _recLocked
+                ? const Text('Recording locked', style: TextStyle(color: _kAccent, fontWeight: FontWeight.w600))
+                : (_recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
                 : (bars.isNotEmpty
                     ? SizedBox(
@@ -3907,11 +4160,27 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           size: Size.infinite,
                         ),
                       )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
+                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Send voice message',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: _recLocked
+                ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
+                : Row(mainAxisSize: MainAxisSize.min, children: [AnimatedSlide(offset: (_ampSamples.length % 8 < 4) ? const Offset(-0.18, 0) : Offset.zero, duration: const Duration(milliseconds: 350), child: Icon(Icons.swipe_left_rounded, size: 16, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 3), Text('Slide to cancel', style: TextStyle(fontSize: 11, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 8), Icon(Icons.swipe_up, size: 16, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.65)))]),
           ),
         ],
       ),
@@ -3924,7 +4193,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Widget _buildPanel(ThemeData theme, bool isDark) {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
-    if (_activePanel == 'sticker') {
+    if (_activePanel == 'custom') {
+      content = CustomEmojiPanel(uid: _currentUserId ?? '', ownerName: _nameOf(_currentUserId), onSelected: (token, url) {
+        FormattedInputController.registerCustomEmoji(token, url);
+        final value = _messageController.value;
+        final start = value.selection.isValid ? value.selection.start : value.text.length;
+        final end = value.selection.isValid ? value.selection.end : value.text.length;
+        final next = value.text.replaceRange(start, end, token);
+        _messageController.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: start + token.length));
+        _messageFocus.requestFocus();
+      });
+    } else if (_activePanel == 'sticker') {
       content = StickerPanel(
         key: const ValueKey('sticker_panel'),
         uid: _currentUserId ?? '',
@@ -4006,7 +4285,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               borderRadius: BorderRadius.circular(26),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker')]),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker'), tab('Custom', 'custom')]),
           ),
         ),
       ),
@@ -4248,6 +4527,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     Widget padded(Widget w) => Padding(padding: EdgeInsets.fromLTRB(10, textTop, 10, 0), child: w);
 
     switch (type) {
+      case 'poll':
+        out.add(padded(_pollBubble(m, theme)));
+        break;
       case 'image':
         if (url != null) out.add(_mediaTile(m, url, false, mediaW, isMe, bare ? overlayMeta : null));
         break;
@@ -4319,16 +4601,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
         child: EmojiEffect(emoji: text.trim(), size: 40),
       ));
-    } else if (!hideText && text.isNotEmpty) {
+    } else if (!hideText && text.isNotEmpty && type != 'poll') {
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
-      final rich = _RichMessageText(
-        text: text,
-        style: TextStyle(color: textColor, fontSize: 15.5, height: 1.25),
-        mentionNames: names,
-        mentionColor: _kAccent,
-        linkColor: _kAccent,
-        trailingSpace: inlineMeta != null ? metaW : 0,
-      );
+      final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
+      final textStyle = TextStyle(color: textColor, fontSize: 15.5, height: 1.25);
+      final rich = emojiAssets.isEmpty
+          ? _RichMessageText(text: text, style: textStyle, mentionNames: names, mentionColor: _kAccent, linkColor: _kAccent, trailingSpace: inlineMeta != null ? metaW : 0)
+          : CustomEmojiMessageText(text: text, assets: emojiAssets, style: textStyle);
       out.add(Padding(
         padding: EdgeInsets.fromLTRB(10, out.isEmpty ? textTop : 5, 10, inlineMeta != null ? 5 : 0),
         child: inlineMeta != null ? Stack(children: [rich, Positioned(right: 0, bottom: 0, child: inlineMeta)]) : rich,
@@ -4444,14 +4723,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _sendEdited(List<_EditedMedia> list) async {
     if (list.isEmpty) return;
-    final limit = _isMePremium ? (5 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+    final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     var first = true;
     for (var i = 0; i < list.length; i++) {
       final e = list[i];
       try {
         final size = await e.file.length();
         if (size > limit) {
-          _showSnack(_isMePremium ? 'Max 5GB' : 'Upgrade to Premium for >200MB');
+          _showSnack(_isMePremium ? 'Max 2GB' : 'Upgrade to Premium for >200MB');
           continue;
         }
         _showSnack('Uploading ${i + 1}/${list.length}...');
@@ -5450,6 +5729,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     _showSnack('Uploading file...');
     final url = await CloudinaryService.uploadFile(file, 'luma/files');
     if (url != null) {
@@ -5701,6 +5985,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           _buildTabIcon(Icons.location_on_outlined, 'Location', 2, setModalState),
           _buildTabIcon(Icons.account_circle_outlined, 'Contact', 3, setModalState),
           _buildTabIcon(Icons.play_circle_outline, 'Music', 4, setModalState),
+          _buildTabIcon(Icons.poll_outlined, 'Poll', 5, setModalState),
         ],
       ),
     );
@@ -5711,7 +5996,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final base = isDark ? Colors.white70 : Colors.black87;
     final isSelected = _selectedBottomTab == index;
     return GestureDetector(
-      onTap: () => setModalState(() => _selectedBottomTab = index),
+      onTap: () {
+        if (index == 5) {
+          Navigator.pop(context);
+          _createPoll();
+          return;
+        }
+        setModalState(() => _selectedBottomTab = index);
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -8032,7 +8324,7 @@ class _StickerPackSheetState extends State<_StickerPackSheet> {
         _myIds.add(id);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Failed: $e'))));
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -8799,7 +9091,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not export: $e'))));
     }
     if (mounted) Navigator.pop(context, out);
   }
