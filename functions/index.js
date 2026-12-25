@@ -58,10 +58,14 @@ async function sendMessagePush(chatId, messageId, message) {
   message = claim.message;
   const alreadyReadBy = new Set(claim.readBy);
 
-  const senderSnap = await db.collection('users').doc(senderId).get();
+  const [senderSnap, senderSettingsSnap] = await Promise.all([
+    db.collection('users').doc(senderId).get(),
+    db.collection('user_settings').doc(senderId).get(),
+  ]);
   const sender = senderSnap.data() || {};
+  const senderPrivacy = senderSettingsSnap.data() || {};
   const senderName = String(message.sender_name || sender.username || sender.display_name || 'Someone').slice(0, 80);
-  const senderAvatar = String(message.sender_avatar || sender.avatar_url || '');
+  const senderAvatar = senderPrivacy.profile_photo_visible === false ? '' : String(message.sender_avatar || sender.avatar_url || '');
   const chatType = String(chat.type || 'private').toLowerCase();
   const isChannel = chatType === 'channel' || chat.is_channel === true;
   const isGroup = chatType === 'group' || chat.is_group === true;
