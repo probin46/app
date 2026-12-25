@@ -42,37 +42,35 @@ class _AddContactScreenState extends State<AddContactScreen> {
     try {
       final firestore = FirebaseFirestore.instance;
       final results = <Map<String, dynamic>>[];
+      final digits = query.replaceAll(RegExp(r'\\D'), '');
+      final isPhoneQuery = RegExp(r'^[+\\d\\s().-]+$').hasMatch(query) && digits.length >= 6;
+      final usernameQuery = query.startsWith('@') ? query.substring(1) : query;
 
-      // Search by username (exact match)
-      final byUsername = await firestore
-          .collection('users')
-          .where('username', isEqualTo: query)
-          .limit(5)
-          .get();
+      // Search only through the identifier type the person entered, then
+      // apply each account's discovery preference before showing the result.
+      final matches = isPhoneQuery
+          ? await firestore
+              .collection('users')
+              .where('phone', isGreaterThanOrEqualTo: '+$digits')
+              .where('phone', isLessThan: '+$digits\\uf8ff')
+              .limit(10)
+              .get()
+          : await firestore
+              .collection('users')
+              .where('username', isEqualTo: usernameQuery)
+              .limit(10)
+              .get();
 
-      for (final doc in byUsername.docs) {
+      for (final doc in matches.docs) {
+        final privacyDoc = await firestore.collection('user_settings').doc(doc.id).get();
+        final privacy = privacyDoc.data() ?? const <String, dynamic>{};
+        final discoverable = isPhoneQuery
+            ? privacy['find_by_phone'] != false
+            : privacy['find_by_username'] != false;
+        if (!discoverable) continue;
         final data = doc.data();
         data['uid'] = doc.id;
         results.add(data);
-      }
-
-      // Search by phone number
-      final digits = query.replaceAll(RegExp(r'\D'), '');
-      if (digits.length >= 6) {
-        final byPhone = await firestore
-            .collection('users')
-            .where('phone', isGreaterThanOrEqualTo: '+$digits')
-            .where('phone', isLessThan: '+$digits\uf8ff')
-            .limit(5)
-            .get();
-
-        for (final doc in byPhone.docs) {
-          if (!results.any((r) => r['uid'] == doc.id)) {
-            final data = doc.data();
-            data['uid'] = doc.id;
-            results.add(data);
-          }
-        }
       }
 
       if (!mounted) return;
