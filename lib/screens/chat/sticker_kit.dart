@@ -488,7 +488,7 @@ Future<void> createSticker(BuildContext context, {required String uid, required 
     }, SetOptions(merge: true));
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Sticker added to $title')));
+      ..showSnackBar(SnackBar(content: Text('Sticker added to $title')));
   } catch (e) {
     messenger
       ..hideCurrentSnackBar()
