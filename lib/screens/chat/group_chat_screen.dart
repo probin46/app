@@ -319,8 +319,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   List<String> get _unreadMentionIds => _visible.where((m) {
     final mentions = m['mentions'];
-    final readBy = m['read_by'];
-    return mentions is List && mentions.contains(_currentUserId) && !(readBy is List && readBy.contains(_currentUserId));
+    return mentions is List && mentions.contains(_currentUserId);
   }).map((m) => m['id'].toString()).toList();
 
   void _jumpToNextMention() {
