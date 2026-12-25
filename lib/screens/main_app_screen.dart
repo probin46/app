@@ -1604,7 +1604,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: muted ? const Color(0xFF8696A0) : const Color(0xFF25D366),
+        color: muted ? const Color(0xFF8696A0) : const Color(0xFF3390EC),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
@@ -1656,6 +1656,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
     final lastMessage = chat['last_message'] ?? '';
     final unread = _unreadFor(chat);
+    final mentionCounts = chat['unread_mentions'];
+    final mentionUnread = isGroup && mentionCounts is Map ? ((mentionCounts[_me] as num?)?.toInt() ?? 0) : 0;
     final isPinned = chat['is_pinned'] == true;
     final isArchived = _isArchived(chat);
     final isMuted = _isMutedFor(chat);
@@ -1771,9 +1773,15 @@ class _MainAppScreenState extends State<MainAppScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(_formatChatTime(chat['last_message_at']), style: TextStyle(fontSize: 12, color: unread > 0 && !isMuted ? const Color(0xFF25D366) : theme.colorScheme.onSurface.withOpacity(0.4))),
-                if (unread > 0) ...[
+                if (unread > 0 || mentionUnread > 0) ...[
                   const SizedBox(height: 4),
-                  _unreadBadge(unread, isMuted),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (mentionUnread > 0) ...[
+                      Container(height: 20, padding: const EdgeInsets.symmetric(horizontal: 6), alignment: Alignment.center, decoration: BoxDecoration(color: const Color(0xFF3390EC), borderRadius: BorderRadius.circular(10)), child: const Text('@', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800))),
+                      if (unread > 0) const SizedBox(width: 4),
+                    ],
+                    if (unread > 0) _unreadBadge(unread, isMuted),
+                  ]),
                 ],
               ],
             ),
