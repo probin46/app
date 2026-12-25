@@ -44,6 +44,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   final String _recentSearchesKey = 'global_search_recent';
   StreamSubscription? _usersSub;
   StreamSubscription? _chatsSub;
+  StreamSubscription? _privacySub;
+  Map<String, Map<String, dynamic>> _privacyByUserId = {};
   Map<String, bool> _onlineStatus = {};
   Timer? _debounce;
   SettingsProvider? _settingsProvider;
@@ -66,6 +68,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     _searchFocusNode.dispose();
     _usersSub?.cancel();
     _chatsSub?.cancel();
+    _privacySub?.cancel();
     _settingsProvider?.removeListener(_onSettingsChanged);
     super.dispose();
   }
@@ -121,6 +124,19 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     _usersSub?.cancel();
     _chatsSub?.cancel();
     setState(() => _usersFailed = false);
+
+    _privacySub = FirebaseFirestore.instance
+        .collection('user_settings')
+        .snapshots()
+        .listen((snapshot) {
+      if (!mounted) return;
+      _privacyByUserId = {
+        for (final doc in snapshot.docs) doc.id: doc.data(),
+      };
+      _runLocalSearch();
+    }, onError: (e) {
+      debugPrint('Search: privacy settings stream error: $e');
+    });
 
     _usersSub = FirebaseFirestore.instance
         .collection('users')
@@ -225,12 +241,14 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     return best;
   }
 
-  int _scoreUser(String q, Map<String, dynamic> u) {
-    final settings = _settingsProvider;
-    final username = settings?.findByUsername == false ? null : u['username'];
+  int _scoreUser(String q, Map<String, dynamic> u, {bool respectDiscoverability = false}) {
+    final privacy = respectDiscoverability
+        ? (_privacyByUserId[u['id']?.toString() ?? ''] ?? const <String, dynamic>{})
+        : const <String, dynamic>{};
+    final username = privacy['find_by_username'] == false ? null : u['username'];
     var s = _score(q, [username, u['display_name'], u['name']]);
     final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
-    if (settings?.findByPhone != false && s == 0 && digits.length >= 4) {
+    if (privacy['find_by_phone'] != false && s == 0 && digits.length >= 4) {
       final phone =
           (u['phone_number'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
       if (phone.isNotEmpty && phone.contains(digits)) s = 1;
@@ -330,7 +348,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     for (final u in _allUsers) {
       final id = u['id'] as String;
       if (id == _myUid || usersWithChat.contains(id)) continue;
-      final s = _scoreUser(q, u);
+      final s = _scoreUser(q, u, respectDiscoverability: true);
       if (s > 0) scoredUsers.add(MapEntry(s, u));
     }
     scoredUsers.sort((a, b) {
