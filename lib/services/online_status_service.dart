@@ -25,12 +25,22 @@ class OnlineStatusService {
     try {
       final settings = await _firestore.collection('user_settings').doc(userId).get();
       final shareLastSeen = settings.data()?['last_seen_visible'] != false;
-      final presence = <String, dynamic>{'is_online': true};
-      if (shareLastSeen) presence['last_seen'] = FieldValue.serverTimestamp();
+      final presence = <String, dynamic>{'is_online': shareLastSeen};
+      if (shareLastSeen) {
+        presence['last_seen'] = FieldValue.serverTimestamp();
+      } else {
+        // Do not leave a stale online flag behind when the user hides presence.
+        presence['last_seen'] = FieldValue.delete();
+      }
       await _firestore.collection('users').doc(userId).set(presence, SetOptions(merge: true));
 
-      // Start heartbeat — update last_seen every 30 seconds
-      _startHeartbeat(userId);
+      if (shareLastSeen) {
+        // Start heartbeat only while the user allows presence sharing.
+        _startHeartbeat(userId);
+      } else {
+        _heartbeatTimer?.cancel();
+        _heartbeatTimer = null;
+      }
     } catch (e) {
       print('setOnline error: $e');
     }
@@ -42,8 +52,19 @@ class OnlineStatusService {
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 30), (_) async {
       try {
         final settings = await _firestore.collection('user_settings').doc(userId).get();
-        if (settings.data()?['last_seen_visible'] == false) return;
-        await _firestore.collection('users').doc(userId).update({'last_seen': FieldValue.serverTimestamp()});
+        if (settings.data()?['last_seen_visible'] == false) {
+          await _firestore.collection('users').doc(userId).set({
+            'is_online': false,
+            'last_seen': FieldValue.delete(),
+          }, SetOptions(merge: true));
+          _heartbeatTimer?.cancel();
+          _heartbeatTimer = null;
+          return;
+        }
+        await _firestore.collection('users').doc(userId).update({
+          'is_online': true,
+          'last_seen': FieldValue.serverTimestamp(),
+        });
       } catch (e) {
         print('heartbeat error: $e');
       }
