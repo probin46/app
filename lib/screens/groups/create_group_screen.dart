@@ -106,10 +106,16 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
           .limit(20)
           .get();
 
-      final filtered = snapshot.docs
-          .map((doc) => {'id': doc.id, ...doc.data()})
-          .where((u) => u['id'] != currentUserId)
-          .toList();
+      final filtered = <Map<String, dynamic>>[];
+      for (final doc in snapshot.docs) {
+        if (doc.id == currentUserId) continue;
+        final privacy = await FirebaseFirestore.instance
+            .collection('user_settings')
+            .doc(doc.id)
+            .get();
+        if (privacy.data()?['find_by_username'] == false) continue;
+        filtered.add({'id': doc.id, ...doc.data()});
+      }
 
       if (!mounted) return;
       setState(() => _searchResults = filtered);
