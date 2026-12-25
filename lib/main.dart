@@ -62,6 +62,7 @@ import 'screens/search/global_search_screen.dart';
 import 'screens/contacts/contacts_screen.dart';
 import 'screens/invite/invite_friends_screen.dart';
 import 'screens/invite/invitation_screen.dart';
+import 'screens/chat/sticker_pack_viewer.dart';
 import 'screens/saved/saved_messages_screen.dart';
 import 'screens/archive/archived_chats_screen.dart';
 import 'services/notification_service.dart';
@@ -1144,7 +1145,7 @@ class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
     // The generated Android build manifest also supports luma://invite/...
     // so the web fallback's "Open in app" action works on release builds.
     final isSupportedPath = segments.length >= 2 &&
-        const {'join', 'group', 'channel', 'user'}.contains(segments.first);
+        const {'join', 'group', 'channel', 'user', 'sticker-pack'}.contains(segments.first);
     final hasJoinQuery = uri.queryParameters['join']?.trim().isNotEmpty == true;
     if (!isSupportedPath && !hasJoinQuery) return;
 
@@ -1169,6 +1170,23 @@ class _LumaDeepLinkHandlerState extends State<_LumaDeepLinkHandler> {
     final code = kind == 'join' || kind == 'group' || kind == 'channel'
         ? value
         : queryCode ?? '';
+
+    if (kind == 'sticker-pack' && value.isNotEmpty) {
+      _lastHandledLink = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => StickerPackViewerScreen(
+              packId: value,
+              uid: widget.currentUserId!,
+              onSend: (_, __) {},
+            ),
+          ),
+        );
+      });
+      return;
+    }
 
     if (code.isNotEmpty) {
       _lastHandledLink = key;
