@@ -3,13 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/invitation_service.dart';
 import '../../utils/verified_badge.dart';
+import '../../utils/luma_toast.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 class GroupInfoScreen extends StatefulWidget {
   final String chatId;
@@ -132,7 +133,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         _toast('Failed to regenerate link');
       }
     } catch (e) {
-      _toast('Error: $e');
+      _toast(LumaToast.friendlyError('Something went wrong. $e'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -162,9 +163,16 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   // EDIT
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _pickEditPhoto() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-    if (pickedFile == null) return;
+    final asset = await showLumaGalleryPicker(
+      context,
+      title: 'Choose group photo',
+    );
+    if (asset == null || !mounted) return;
+    final pickedFile = await asset.originFile;
+    if (pickedFile == null) {
+      _toast('Could not open selected photo');
+      return;
+    }
 
     setState(() => _isLoading = true);
 
@@ -184,7 +192,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       }
     } catch (e) {
       debugPrint('Photo upload failed: $e');
-      _toast('Upload failed: $e');
+      _toast(LumaToast.friendlyError('Upload failed. $e'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -244,7 +252,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      _toast('Update failed: $e');
+      _toast(LumaToast.friendlyError('Update failed. $e'));
     }
   }
 
@@ -1315,10 +1323,18 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                               isLessThanOrEqualTo: '$value\uf8ff')
                           .limit(10)
                           .get();
+                      final discoverable = <Map<String, dynamic>>[];
+                      for (final doc in snapshot.docs) {
+                        final privacy = await FirebaseFirestore.instance
+                            .collection('user_settings')
+                            .doc(doc.id)
+                            .get();
+                        if (privacy.data()?['find_by_username'] == false) continue;
+                        discoverable.add({'id': doc.id, ...doc.data()});
+                      }
+                      if (!ctx.mounted) return;
                       setModalState(() {
-                        searchResults = snapshot.docs
-                            .map((doc) => {'id': doc.id, ...doc.data()})
-                            .toList();
+                        searchResults = discoverable;
                       });
                     },
                   ),
@@ -1375,12 +1391,17 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                                   .collection('users')
                                   .doc(user['id'])
                                   .get();
+                              final privacyDoc = await FirebaseFirestore
+                                  .instance
+                                  .collection('user_settings')
+                                  .doc(user['id'])
+                                  .get();
                               final privacySettings =
-                                  userDoc.data()?['privacy_settings'] ??
-                                      {};
+                                  userDoc.data()?['privacy_settings'] as Map<String, dynamic>? ?? {};
                               final allowAddToGroups =
+                                  privacyDoc.data()?['add_to_groups'] ??
                                   privacySettings['allow_add_to_groups'] ??
-                                      true;
+                                  true;
 
                               if (!allowAddToGroups) {
                                 if (!ctx.mounted) return;
