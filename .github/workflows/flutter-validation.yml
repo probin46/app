@@ -31,6 +31,20 @@ jobs:
         with:
           flutter-version: "3.22.0"
           channel: stable
+      - name: Generate Android project scaffolding
+        run: flutter create --platforms=android --org com.lumachat .
+
+      - name: Configure Android SDK levels
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          s = p.read_text()
+          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
+          s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
+          p.write_text(s)
+          PY
+
       - name: Install Flutter dependencies
         run: flutter pub get
       - name: Analyze Dart source
