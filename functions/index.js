@@ -35,21 +35,28 @@ async function sendMessagePush(chatId, messageId, message) {
   if (!senderId || !participants.includes(senderId)) return { sent: 0 };
 
   const messageRef = chatRef.collection('messages').doc(messageId);
-  const claimed = await db.runTransaction(async tx => {
+  const claim = await db.runTransaction(async tx => {
     const current = await tx.get(messageRef);
-    if (!current.exists) return false;
+    if (!current.exists) return null;
     const data = current.data() || {};
-    if (data.sent_to_fcm === true) return false;
+    if (data.sent_to_fcm === true) return null;
     const claimedAt = data.notification_claimed_at && data.notification_claimed_at.toMillis
       ? data.notification_claimed_at.toMillis() : 0;
-    if (data.notification_status === 'sending' && Date.now() - claimedAt < 120000) return false;
+    if (data.notification_status === 'sending' && Date.now() - claimedAt < 120000) return null;
     tx.update(messageRef, {
       notification_status: 'sending',
       notification_claimed_at: admin.firestore.Timestamp.now(),
     });
-    return true;
+    return {
+      message: data,
+      readBy: Array.isArray(data.read_by) ? data.read_by.map(String) : [],
+      isRead: data.is_read === true,
+    };
   });
-  if (!claimed) return { sent: 0, skipped: true };
+  if (!claim) return { sent: 0, skipped: true };
+  // Use the committed message snapshot, not a possibly stale trigger payload.
+  message = claim.message;
+  const alreadyReadBy = new Set(claim.readBy);
 
   const senderSnap = await db.collection('users').doc(senderId).get();
   const sender = senderSnap.data() || {};
@@ -64,7 +71,7 @@ async function sendMessagePush(chatId, messageId, message) {
 
   const tokenOwners = [];
   for (const recipientId of participants) {
-    if (recipientId === senderId) continue;
+    if (recipientId === senderId || alreadyReadBy.has(recipientId) || claim.isRead) continue;
     const [userSnap, devicesSnap, settingsSnap] = await Promise.all([
       db.collection('users').doc(recipientId).get(),
       db.collection('users').doc(recipientId).collection('devices').get(),
@@ -98,7 +105,10 @@ async function sendMessagePush(chatId, messageId, message) {
   const unique = [...new Map(tokenOwners.map(x => [x.token, x])).values()];
   if (!unique.length) {
     await db.collection('chats').doc(chatId).collection('messages').doc(messageId)
-      .update({ notification_status: 'no_devices' }).catch(() => {});
+      .update({
+        sent_to_fcm: true,
+        notification_status: alreadyReadBy.size || claim.isRead ? 'read_before_notification' : 'no_devices',
+      }).catch(() => {});
     return { sent: 0 };
   }
 
@@ -552,4 +562,128 @@ exports.adminAction = onAdminCall(async request => {
     return { success: true };
   }
   throw new AdminHttpsError('failed-precondition', 'This operation is not enabled yet.');
+});
+
+
+// Server-authoritative call invitation: check recipient privacy and account restrictions
+// before writing either supported incoming-call signal.
+exports.sendCallInvitation = onCall(async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Login required.');
+  const callerId = request.auth.uid;
+  const data = request.data || {};
+  const targetUserId = String(data.targetUserId || '');
+  const callId = String(data.callId || '');
+  const channelName = String(data.channelName || '');
+  const callerName = String(data.callerName || 'Luma user').slice(0, 80);
+  const callerAvatar = typeof data.callerAvatar === 'string' ? data.callerAvatar.slice(0, 500) : null;
+  const isVideoCall = data.isVideoCall === true;
+  if (!targetUserId || targetUserId === callerId || !callId || !channelName ||
+      targetUserId.length > 160 || callId.length > 160 || channelName.length > 160) {
+    throw new HttpsError('invalid-argument', 'Invalid call invitation.');
+  }
+  const [callerSnap, targetSnap, privacySnap, flagSnap] = await Promise.all([
+    db.collection('users').doc(callerId).get(),
+    db.collection('users').doc(targetUserId).get(),
+    db.collection('user_settings').doc(targetUserId).get(),
+    db.collection('app_remote_config').doc('calls_enabled').get(),
+  ]);
+  if (!callerSnap.exists || !targetSnap.exists) throw new HttpsError('not-found', 'User not found.');
+  const caller = callerSnap.data() || {};
+  const target = targetSnap.data() || {};
+  const privacy = privacySnap.data() || {};
+  if (flagSnap.exists && flagSnap.data().enabled !== true) throw new HttpsError('failed-precondition', 'Calling is currently disabled.');
+  if (caller.account_status === 'banned' || caller.calling_restricted === true) throw new HttpsError('permission-denied', 'Your account cannot make calls.');
+  if (target.account_status === 'banned' || target.calling_restricted === true || privacy.voice_video_calls_visible === false) {
+    throw new HttpsError('permission-denied', 'This user is not accepting calls.');
+  }
+  const signal = {
+    type: 'incoming_call', call_id: callId, caller_id: callerId,
+    caller_name: callerName, caller_avatar: callerAvatar, channel_name: channelName,
+    is_video_call: isVideoCall, timestamp: new Date().toISOString(),
+  };
+  await Promise.all([
+    admin.database().ref('call_signals/' + targetUserId).push().set(signal),
+    db.collection('users').doc(targetUserId).set({
+      incoming_call: {
+        call_id: callId, caller_id: callerId, caller_name: callerName,
+        caller_avatar: callerAvatar, channel_name: channelName, is_video_call: isVideoCall,
+        at: admin.firestore.FieldValue.serverTimestamp(),
+      },
+    }, { merge: true }),
+  ]);
+  return { success: true };
+});
+
+
+// Forwarding is performed by Admin SDK only after checking every original sender's
+// privacy preference. Clients cannot turn a denied forward into a successful copy.
+exports.forwardMessages = onCall(async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Login required.');
+  const uid = request.auth.uid;
+  const data = request.data || {};
+  const sourceChatId = String(data.sourceChatId || '');
+  const messageIds = Array.isArray(data.messageIds) ? [...new Set(data.messageIds.map(String))].slice(0, 30) : [];
+  const targetChatIds = Array.isArray(data.targetChatIds) ? [...new Set(data.targetChatIds.map(String))].slice(0, 10) : [];
+  if (!sourceChatId || !messageIds.length || !targetChatIds.length ||
+      [...messageIds, ...targetChatIds, sourceChatId].some(x => !x || x.length > 180)) {
+    throw new HttpsError('invalid-argument', 'Invalid forwarding request.');
+  }
+  const sourceChatRef = db.collection('chats').doc(sourceChatId);
+  const sourceChatSnap = await sourceChatRef.get();
+  if (!sourceChatSnap.exists) throw new HttpsError('not-found', 'Source chat not found.');
+  const sourceChat = sourceChatSnap.data() || {};
+  const sourceParticipants = Array.isArray(sourceChat.participants) ? sourceChat.participants : [];
+  if (!sourceParticipants.includes(uid)) throw new HttpsError('permission-denied', 'You are not a member of this chat.');
+  const sourceSnaps = await Promise.all(messageIds.map(id => sourceChatRef.collection('messages').doc(id).get()));
+  if (sourceSnaps.some(s => !s.exists)) throw new HttpsError('not-found', 'A message is no longer available.');
+  const originals = sourceSnaps.map(s => ({ id: s.id, data: s.data() || {} }));
+  if (originals.some(x => x.data.type === 'system' || x.data.view_once === true ||
+      x.data.deleted_for_everyone === true || x.data._failed === true)) {
+    throw new HttpsError('permission-denied', 'One or more messages cannot be forwarded.');
+  }
+  const senderIds = [...new Set(originals.map(x => String(x.data.sender_id || '')).filter(Boolean))];
+  const settings = await Promise.all(senderIds.map(id => db.collection('user_settings').doc(id).get()));
+  if (settings.some(s => s.data()?.forwarded_messages === false)) {
+    throw new HttpsError('permission-denied', 'A sender does not allow this message to be forwarded.');
+  }
+  const targets = await Promise.all(targetChatIds.map(id => db.collection('chats').doc(id).get()));
+  if (targets.some(s => !s.exists || !(Array.isArray(s.data()?.participants) && s.data().participants.includes(uid)))) {
+    throw new HttpsError('permission-denied', 'You are not a member of every destination chat.');
+  }
+  const writes = [];
+  const batch = db.batch();
+  const lastOriginal = originals[originals.length - 1].data;
+  const preview = previewOf(lastOriginal);
+  for (let i = 0; i < targets.length; i++) {
+    const targetRef = targets[i].ref;
+    const targetData = targets[i].data() || {};
+    const members = Array.isArray(targetData.admins) ? targetData.admins : [];
+    const isAdmin = members.includes(uid) || targetData.created_by === uid ||
+      (targetData.participants_data?.[uid]?.role === 'admin');
+    if (targetData.type === 'group' && targetData.restrict_forwarding === true && !isAdmin) {
+      throw new HttpsError('permission-denied', 'Forwarding is restricted in one of the destination groups.');
+    }
+    for (const original of originals) {
+      const newRef = targetRef.collection('messages').doc();
+      const payload = { ...original.data };
+      for (const key of ['id', 'sender_id', 'created_at', 'updated_at', 'read_by', 'delivered_to',
+        'is_read', 'sent_to_fcm', 'notification_status', 'notification_claimed_at',
+        'notification_sent_at', 'notification_sent_count', 'deleted_for_everyone',
+        'deleted_for', 'reactions', 'pinned', 'view_once', '_uploading', '_failed']) delete payload[key];
+      payload.forwarded_from = original.data.forwarded_from || original.data.sender_name || 'Original sender';
+      payload.forwarded_from_id = original.data.forwarded_from_id || original.data.sender_id || null;
+      batch.set(newRef, {
+        ...payload, id: newRef.id, sender_id: uid,
+        created_at: admin.firestore.FieldValue.serverTimestamp(),
+        is_read: false, read_by: [uid], delivered_to: [uid], sent_to_fcm: false,
+      });
+      writes.push({ chatId: targetRef.id, messageId: newRef.id });
+    }
+    batch.set(targetRef, {
+      last_message: preview, last_message_at: admin.firestore.FieldValue.serverTimestamp(),
+      last_message_sender_id: uid,
+    }, { merge: true });
+  }
+  await batch.commit();
+  return { success: true, forwarded: writes };
 });

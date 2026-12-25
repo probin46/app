@@ -7,8 +7,10 @@ import 'package:uuid/uuid.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../services/cloudinary_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/invitation_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
+import '../../utils/luma_toast.dart';
 
 class CreateGroupScreen extends StatefulWidget {
   const CreateGroupScreen({super.key});
@@ -40,6 +42,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   }
 
   Future<void> _pickGroupPhoto() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Media uploads are temporarily disabled by Luma.')));
+      return;
+    }
     final asset = await showLumaGalleryPicker(
       context,
       title: 'Choose group photo',
@@ -73,7 +80,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       debugPrint('Photo upload failed: $e');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Photo upload failed: $e')),
+        SnackBar(content: Text(LumaToast.friendlyError('Photo upload failed. $e'))),
       );
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -124,6 +131,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   }
 
   Future<void> _createGroup() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('groups_enabled') || remote.groupCreationRestricted || remote.isBanned) {
+      _showError('Group and channel creation is currently unavailable for this account.');
+      return;
+    }
     if (_nameController.text.trim().isEmpty) {
       _showError('Please enter a group name');
       return;
@@ -140,6 +152,15 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       final email = authProvider.email ?? '';
 
       if (userId == null) throw Exception('Not authenticated');
+
+      // Respect each invitee's Add to Groups privacy preference before creating the group.
+      for (final member in _selectedMembers) {
+        final memberId = member['id'] as String;
+        final privacy = await FirebaseFirestore.instance.collection('user_settings').doc(memberId).get();
+        if (privacy.data()?['add_to_groups'] == false) {
+          throw Exception('${member['username'] ?? 'A selected member'} does not allow direct group additions. Remove them or send an invitation link.');
+        }
+      }
 
       final participants = [
         userId,

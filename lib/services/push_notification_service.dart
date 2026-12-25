@@ -16,7 +16,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   final data = message.data;
   final type = data['type'] as String?;
 
-  if (type == 'call') {
+  if (type == 'call' || type == 'incoming_call') {
     if (!await PushNotificationService()._notificationsAllowed(data)) return;
     final callService = CallNotificationService();
     await callService.initialize();
@@ -157,7 +157,7 @@ class PushNotificationService {
       final settingsSnapshot = await _firestore.collection('user_settings').doc(uid).get();
       final settings = settingsSnapshot.data() ?? const <String, dynamic>{};
       final type = (data['type'] ?? '').toString().toLowerCase();
-      if (type == 'call' && settings['voice_video_calls'] == false) return false;
+      if ((type == 'call' || type == 'incoming_call') && settings['voice_video_calls'] == false) return false;
 
       final kind = (data['chat_type'] ?? data['chatType'] ?? data['conversation_type'] ?? '').toString().toLowerCase();
       final isChannel = data['is_channel'] == true || data['isChannel']?.toString() == 'true' || kind == 'channel';
@@ -187,13 +187,17 @@ class PushNotificationService {
           final message = messageSnapshot.data() ?? const <String, dynamic>{};
           final readBy = message['read_by'];
           if (readBy is List && readBy.map((e) => e.toString()).contains(uid)) return false;
-          if (!isGroup && !isChannel && message['is_read'] == true) return false;
+          // is_read is authoritative for one-to-one chats; read_by is authoritative
+          // for groups/channels. Honor either field for every conversation type.
+          if (message['is_read'] == true) return false;
         }
       }
       return true;
     } catch (error) {
       print('Could not read notification preferences or message state: $error');
-      return true;
+      // If Firestore cannot confirm that the message is still unread, fail closed
+      // rather than displaying a stale notification.
+      return false;
     }
   }
 
@@ -221,7 +225,8 @@ class PushNotificationService {
     if (data['kind'] == 'message') {
       if (!await _notificationsAllowed(data)) return;
       final chatId = (data['chatId'] ?? '').toString();
-      if (LumaNotifications.instance.activeChatId != chatId) _incrementUnreadCount(chatId);
+      if (LumaNotifications.instance.activeChatId == chatId) return;
+      _incrementUnreadCount(chatId);
       await LumaNotifications.instance.showFromData(Map<String, dynamic>.from(data));
       return;
     }

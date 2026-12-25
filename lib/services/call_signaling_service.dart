@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 
 /// Signals travel on TWO routes so a call never depends on one of them:
@@ -170,24 +171,16 @@ class CallSignalingService {
     required String channelName,
     required bool isVideoCall,
   }) async {
-    final privacy = await FirebaseFirestore.instance
-        .collection('user_settings')
-        .doc(targetUserId)
-        .get();
-    if (privacy.data()?['voice_video_calls_visible'] == false) {
-      throw Exception('This user is not accepting calls');
-    }
-    final ref = FirebaseDatabase.instance.ref('call_signals/$targetUserId').push();
-    await ref.set({
-      'type': 'incoming_call',
-      'call_id': callId,
-      'caller_id': callerId,
-      'caller_name': callerName,
-      'caller_avatar': callerAvatar,
-      'channel_name': channelName,
-      'is_video_call': isVideoCall,
-      'timestamp': DateTime.now().toIso8601String(),
-    });
+    final callable = FirebaseFunctions.instance.httpsCallable('sendCallInvitation');
+    await callable.call({
+      'targetUserId': targetUserId,
+      'callId': callId,
+      'callerId': callerId,
+      'callerName': callerName,
+      'callerAvatar': callerAvatar,
+      'channelName': channelName,
+      'isVideoCall': isVideoCall,
+    }).timeout(const Duration(seconds: 12));
   }
 
   /// Runs every route at the same time, each with a timeout. A write to Realtime

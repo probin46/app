@@ -2,6 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/settings_provider.dart';
 
+const List<String> _wallpaperPresets = [
+  'color:FFDCE8C8', 'color:FFC9E4F5', 'color:FFF3E1D3', 'color:FFE6DAF2',
+  'color:FF0E1621', 'color:FF1B2B24', 'color:FF2A2438', 'color:FF101010',
+  'grad:FF74EBD5,FF9FACE6', 'grad:FFFF9A9E,FFFAD0C4',
+  'grad:FF141E30,FF243B55', 'grad:FF0F2027,FF2C5364',
+];
+
 class AppearanceScreen extends StatelessWidget {
   const AppearanceScreen({super.key});
 
@@ -102,6 +109,59 @@ class AppearanceScreen extends StatelessWidget {
               ),
             ),
           ),
+
+
+          Divider(height: 0.5, color: theme.dividerColor),
+          _sectionTitle(theme, 'DEFAULT CHAT WALLPAPER'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Text(
+              'Applied to every chat that does not have its own custom wallpaper.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withOpacity(0.6),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: _wallpaperPresets.map((value) {
+                final selected = settingsProvider.defaultWallpaper == value;
+                final colors = value.startsWith('color:')
+                    ? [Color(int.parse(value.substring(6), radix: 16))]
+                    : value.substring(5).split(',').map((v) => Color(int.parse(v, radix: 16))).toList();
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => settingsProvider.setDefaultWallpaper(value),
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: colors.length == 1 ? colors.first : null,
+                      gradient: colors.length > 1 ? LinearGradient(colors: colors) : null,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: selected ? theme.colorScheme.primary : theme.dividerColor,
+                        width: selected ? 3 : 1,
+                      ),
+                    ),
+                    child: selected
+                        ? Icon(Icons.check, color: colors.length == 1 && colors.first.computeLuminance() > 0.55 ? Colors.black : Colors.white)
+                        : null,
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          if (settingsProvider.defaultWallpaper != null)
+            ListTile(
+              leading: const Icon(Icons.wallpaper_outlined),
+              title: const Text('Remove default wallpaper'),
+              subtitle: const Text('Custom wallpapers on individual chats will stay unchanged.'),
+              onTap: () => settingsProvider.setDefaultWallpaper(null),
+            ),
 
           const SizedBox(height: 32),
         ],

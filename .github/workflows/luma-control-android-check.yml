@@ -1,0 +1,69 @@
+name: Luma Chat Android validation
+
+on:
+  push:
+    branches: [luma-control-web]
+    paths:
+      - "lib/**"
+      - "android/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - ".github/workflows/luma-control-android-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: luma-android-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-debug-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.22.0"
+          channel: stable
+          cache: true
+
+      - name: Restore missing Android project scaffolding
+        run: flutter create --platforms=android --org com.lumachat .
+
+      - name: Configure Android SDK levels for Firebase and plugins
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          s = p.read_text()
+          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
+          s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
+          p.write_text(s)
+          PY
+
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+
+      - name: Generate Luma Chat launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build Android debug APK
+        run: flutter build apk --debug
+
+      - name: Upload validation APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-chat-android-validation
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

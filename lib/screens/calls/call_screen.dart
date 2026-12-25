@@ -18,6 +18,7 @@ import '../../services/call_notification_service.dart';
 import '../../services/call_server.dart';
 import '../../services/call_service.dart';
 import '../../services/call_signaling_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../utils/luma_toast.dart';
 
 const Color _kAccent = Color(0xFF3390EC);
@@ -736,6 +737,16 @@ class _CallScreenState extends State<CallScreen>
   // call no longer depends on a single "answered" message arriving.
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _startOutgoingCall() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('calls_enabled') || remote.callingRestricted || remote.isBanned) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Calling is currently unavailable for this account.')),
+        );
+        Navigator.of(context).maybePop();
+      }
+      return;
+    }
     final auth = Provider.of<AuraAuthProvider>(context, listen: false);
     _myId = auth.currentUserId;
     _callId = '${DateTime.now().millisecondsSinceEpoch}_${_randomString(6)}';
@@ -952,6 +963,16 @@ class _CallScreenState extends State<CallScreen>
 
   Future<void> _acceptCall() async {
     if (_ending || _callState != CallState.incoming) return;
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('calls_enabled') || remote.callingRestricted || remote.isBanned) {
+      await _declineCall();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Calling is currently unavailable for this account.')),
+        );
+      }
+      return;
+    }
     _timeoutTimer?.cancel();
     final signal = widget.incomingSignal!;
 
@@ -1180,7 +1201,7 @@ class _CallScreenState extends State<CallScreen>
       if (_phase == _Phase.connecting && !_isGroup) _startConnectTimeout();
     } catch (e) {
       debugPrint('Agora init failed: $e');
-      _endWith("Couldn't connect", detail: e.toString());
+      _endWith("Couldn't connect", detail: 'Please check your connection and try again.');
     }
   }
 

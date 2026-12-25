@@ -9,6 +9,7 @@ import '../../services/invitation_service.dart';
 import '../../services/premium_access.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
+import '../../utils/luma_toast.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
 // ─── CLOUDINARY CONFIG ───
@@ -62,7 +63,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg),
+        content: Text(error ? LumaToast.friendlyError(msg) : msg),
         behavior: SnackBarBehavior.floating,
         backgroundColor: error ? Theme.of(context).colorScheme.error : null,
       ),
@@ -223,7 +224,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         },SetOptions(merge:true));
         _toast('Luma Mood updated');
       }
-    }catch(e){_toast('Could not update mood: $e',error:true);}
+    }catch(e){_toast(LumaToast.friendlyError('Could not update mood: $e'),error:true);}
     finally{note.dispose();}
   }
 

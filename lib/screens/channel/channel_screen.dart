@@ -29,6 +29,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../utils/luma_toast.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
@@ -846,6 +847,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   bool _ampSupported = true;
@@ -2028,6 +2030,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
@@ -2086,6 +2089,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -2564,7 +2568,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
+      ..showSnackBar(SnackBar(content: Text(LumaToast.friendlyError(s))));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -4989,33 +4993,56 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         onTap: () => _showSnack('Hold to record, release to send'),
         onLongPressStart: (_) => _startRecording(),
         onLongPressMoveUpdate: (d) {
-          final cancel = d.offsetFromOrigin.dx < -90;
-          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+          if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+            HapticFeedback.selectionClick();
+            setState(() {
+              _recLocked = true;
+              _recCancel = false;
+            });
+            return;
+          }
+          if (!_recLocked) {
+            final cancel = d.offsetFromOrigin.dx < -90;
+            if (cancel != _recCancel) setState(() => _recCancel = cancel);
+          }
         },
-        onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+        onLongPressEnd: (_) {
+          if (!_recLocked) _finishRecording(cancel: _recCancel);
+        },
         child: circle,
       ),
     );
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples);
+    final bars = _ampSamples.isNotEmpty
+        ? List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples)
+        : List<double>.generate(16, (i) => 0.18 + math.sin(DateTime.now().millisecondsSinceEpoch / 150 + i * 0.72).abs() * 0.62);
     final blink = (_ampSamples.length ~/ 6).isEven;
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 250),
-            opacity: blink ? 1 : 0.25,
-            child: const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: blink ? 10 : 7,
+            height: blink ? 10 : 7,
+            decoration: BoxDecoration(
+              color: Colors.red,
+              shape: BoxShape.circle,
+              boxShadow: blink
+                  ? [BoxShadow(color: Colors.red.withOpacity(0.45), blurRadius: 8, spreadRadius: 1)]
+                  : const [],
+            ),
           ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
-            child: _recCancel
+            child: _recLocked
+                ? const Text('Recording locked', style: TextStyle(color: _kAccent, fontWeight: FontWeight.w600))
+                : (_recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
                 : (bars.isNotEmpty
                     ? SizedBox(
@@ -5026,11 +5053,31 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                           size: Size.infinite,
                         ),
                       )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
+                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Publish voice post',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.swipe_left_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)),
+              const SizedBox(width: 3),
+              Text('Slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))),
+              const SizedBox(width: 8),
+              Icon(Icons.swipe_up, size: 15, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))),
+            ]),
           ),
         ],
       ),
@@ -5532,7 +5579,7 @@ class _CommentsScreenState extends State<_CommentsScreen> {
       _ctrl.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not send comment: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not send comment: $e'))));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -5547,7 +5594,7 @@ class _CommentsScreenState extends State<_CommentsScreen> {
       await batch.commit();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not delete: $e'))));
       }
     }
   }
@@ -8515,7 +8562,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not export: $e'))));
     }
     if (mounted) Navigator.pop(context, out);
   }

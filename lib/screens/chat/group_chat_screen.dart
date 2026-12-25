@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -32,6 +33,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../utils/luma_toast.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'emoji_effect.dart';
 import 'luma_map.dart';
@@ -44,6 +46,7 @@ import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
 import '../../services/premium_access.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/ai_generation_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
@@ -322,6 +325,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   Timer? _ampTimer;
@@ -416,6 +420,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   String? _hardBlockReason() {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('messaging_enabled')) return 'Messaging is temporarily disabled by Luma.';
+    if (remote.messagingRestricted) return 'Messaging has been restricted for this account.';
+    if (remote.isBanned) return 'This account has been disabled by Luma moderation.';
     if (_currentUserId == null) return 'Sign in to send messages';
     if (!_isMember) return 'You are no longer a member of this group';
     if (_isMuted) return 'You have been muted by an admin';
@@ -702,14 +710,26 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   Future<void> _loadWallpaper() async {
     try {
-      final doc = await FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId).get();
-      if (doc.exists && mounted) {
-        final walls = doc.data()?['chat_wallpapers'];
-        if (walls is Map) {
-          final v = walls[widget.chatId];
-          if (v is String && v.isNotEmpty) setState(() => _wallpaper = v);
-        }
-      }
+      final results = await Future.wait([
+        FirebaseFirestore.instance.collection('user_settings').doc(_currentUserId).get(),
+        FirebaseFirestore.instance.collection('chats').doc(widget.chatId).get(),
+      ]);
+      if (!mounted) return;
+      final settings = results[0].data() as Map<String, dynamic>?;
+      final chat = results[1].data() as Map<String, dynamic>?;
+      final walls = settings?['chat_wallpapers'];
+      final personalChatWallpaper = walls is Map ? walls[widget.chatId] : null;
+      final sharedChatWallpaper = chat?['wallpaper'];
+      // Explicit wallpaper on this chat wins; otherwise use this user's
+      // per-chat choice, then their global default for every other chat.
+      final selected = sharedChatWallpaper is String && sharedChatWallpaper.isNotEmpty
+          ? sharedChatWallpaper
+          : personalChatWallpaper is String && personalChatWallpaper.isNotEmpty
+              ? personalChatWallpaper
+              : settings?['default_wallpaper'];
+      setState(() {
+        _wallpaper = selected is String && selected.isNotEmpty ? selected : null;
+      });
     } catch (_) {}
   }
 
@@ -1037,6 +1057,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   final me = _currentUserId;
   if (me == null) return null;
   if (!system) {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
+    if (!remote.featureAllowed('media_uploads_enabled') &&
+        const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return null;
+    }
     final reason = _blockReason();
     if (reason != null) {
       _showSnack(reason);
@@ -1153,6 +1180,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _pickAndSendMedia(String type) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     Navigator.pop(context);
     final asset = await showLumaGalleryPicker(
       context,
@@ -1185,6 +1217,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _sendAssets(List<AssetEntity> assets) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     final limit = _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
     for (var i = 0; i < assets.length; i++) {
       final a = assets[i];
@@ -1278,6 +1315,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
@@ -1323,6 +1361,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _finishRecording({required bool cancel}) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!cancel && !remote.featureAllowed('media_uploads_enabled')) {
+      await _audioRecorder.cancel();
+      if (mounted) _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     if (_recStarting) {
       _recFinishEarly = true;
       return;
@@ -1334,6 +1378,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -1740,23 +1785,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   Future<void> _forwardMessages(List<Map<String, dynamic>> msgs) async {
     final me = _currentUserId;
     if (me == null) return;
-    final list = msgs.where((m) => m['type'] != 'system').toList();
-    if (list.isEmpty) return;
+    final list = msgs.where((m) => m['type'] != 'system' &&
+      m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
+    if (list.isEmpty) {
+      _showSnack('These messages can\'t be forwarded', icon: Icons.block);
+      return;
+    }
     if (!_canForward) {
       _showSnack('Forwarding is restricted in this group');
       return;
-    }
-    for (final message in list) {
-      final originalSender = message['sender_id']?.toString();
-      if (originalSender == null || originalSender.isEmpty) continue;
-      final privacy = await FirebaseFirestore.instance
-          .collection('user_settings')
-          .doc(originalSender)
-          .get();
-      if (privacy.data()?['forwarded_messages'] == false) {
-        _showSnack('The sender does not allow this message to be forwarded');
-        return;
-      }
     }
     list.sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
     final targets = await showModalBottomSheet<List<_ChatChoice>>(
@@ -1767,37 +1804,31 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
     if (targets == null || targets.isEmpty || !mounted) return;
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      final notificationRequests = <Map<String, String>>[];
-      for (final t in targets) {
-        for (final m in list) {
-          final newId = const Uuid().v4();
-          batch.set(FirebaseFirestore.instance.collection('chats').doc(t.id).collection('messages').doc(newId), {
-  'id': newId,
-  'sender_id': me,
-  'created_at': FieldValue.serverTimestamp(),
-  'is_read': false,
-  'read_by': [me],
-  'delivered_to': [me],
-  'sent_to_fcm': false, // ✅ FCM FLAG FOR FORWARDS
-  ..._forwardPayload(m),
-});
-          notificationRequests.add({'chatId': t.id, 'messageId': newId});
-        }
+      final result = await FirebaseFunctions.instance.httpsCallable('forwardMessages').call({
+        'sourceChatId': widget.chatId,
+        'messageIds': list.map((m) => m['id']?.toString()).whereType<String>().toList(),
+        'targetChatIds': targets.map((t) => t.id).toList(),
+      }).timeout(const Duration(seconds: 25));
+      final data = Map<String, dynamic>.from(result.data as Map);
+      final forwarded = (data['forwarded'] as List? ?? const [])
+        .whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList();
+      for (final item in forwarded) {
+        unawaited(NotificationApiService.notifyMessage(
+          chatId: item['chatId'].toString(),
+          messageId: item['messageId'].toString(),
+        ));
       }
-      await batch.commit();
-      for (final request in notificationRequests) {
-        unawaited(NotificationApiService.notifyMessage(chatId: request['chatId']!, messageId: request['messageId']!));
-      }
-      _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}');
+      _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}', icon: Icons.check_circle_outline);
       if (mounted && _multiSelectMode) {
         setState(() {
           _multiSelectMode = false;
           _selectedIds.clear();
         });
       }
-    } catch (e) {
-      _showSnack('Forward failed: $e');
+    } on FirebaseFunctionsException catch (e) {
+      _showSnack(e.message ?? 'Forwarding was blocked by privacy settings', icon: Icons.block);
+    } catch (_) {
+      _showSnack('Forward failed. Please try again.', icon: Icons.error_outline);
     }
   }
 
@@ -1914,11 +1945,23 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     return out;
   }
 
-  void _showSnack(String s) {
+  void _showSnack(String s, {IconData? icon}) {
     if (!mounted) return;
+    final message = LumaToast.friendlyError(s);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
+      ..showSnackBar(SnackBar(
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: Colors.white),
+              const SizedBox(width: 10),
+            ],
+            Flexible(child: Text(message)),
+          ],
+        ),
+      ));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -1962,7 +2005,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Widget _wallpaperLayer(bool isDark) {
-    final w = _wallpaper ?? _groupWallpaper;
+    final w = _groupWallpaper ?? _wallpaper;
     if (w == null || w.isEmpty) return const SizedBox.shrink();
     try {
       if (w.startsWith('color:')) {
@@ -4000,16 +4043,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: 44,
-                        height: 48,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          icon: Icon(Icons.poll_outlined, color: iconColor),
-                          tooltip: 'Create poll',
-                          onPressed: _createPoll,
-                        ),
-                      ),
                       SizedBox(width: 44, height: 48, child: IconButton(
                           padding: EdgeInsets.zero,
                           icon: Icon(Icons.attach_file, color: iconColor),
@@ -4068,27 +4101,54 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       onTap: () => _showSnack('Hold to record, release to send'),
       onLongPressStart: (_) => _startRecording(),
       onLongPressMoveUpdate: (d) {
-        final cancel = d.offsetFromOrigin.dx < -90;
-        if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _recLocked = true;
+            _recCancel = false;
+          });
+          return;
+        }
+        if (!_recLocked) {
+          final cancel = d.offsetFromOrigin.dx < -90;
+          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        }
       },
-      onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+      onLongPressEnd: (_) {
+        if (!_recLocked) _finishRecording(cancel: _recCancel);
+      },
       child: circle,
     );
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = _ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples;
+    final bars = _ampSamples.isNotEmpty
+        ? (_ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples)
+        : List<double>.generate(16, (i) => 0.18 + math.sin(DateTime.now().millisecondsSinceEpoch / 150 + i * 0.72).abs() * 0.62);
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: (_ampSamples.length ~/ 6).isEven ? 10 : 7,
+            height: (_ampSamples.length ~/ 6).isEven ? 10 : 7,
+            decoration: BoxDecoration(
+              color: Colors.red,
+              shape: BoxShape.circle,
+              boxShadow: (_ampSamples.length ~/ 6).isEven
+                  ? [BoxShadow(color: Colors.red.withOpacity(0.45), blurRadius: 8, spreadRadius: 1)]
+                  : const [],
+            ),
+          ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
-            child: _recCancel
+            child: _recLocked
+                ? const Text('Recording locked', style: TextStyle(color: _kAccent, fontWeight: FontWeight.w600))
+                : (_recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
                 : (bars.isNotEmpty
                     ? SizedBox(
@@ -4098,11 +4158,27 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
                           size: Size.infinite,
                         ),
                       )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
+                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Send voice message',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: _recLocked
+                ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
+                : Row(mainAxisSize: MainAxisSize.min, children: [AnimatedSlide(offset: (_ampSamples.length % 8 < 4) ? const Offset(-0.18, 0) : Offset.zero, duration: const Duration(milliseconds: 350), child: Icon(Icons.swipe_left_rounded, size: 16, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 3), Text('Slide to cancel', style: TextStyle(fontSize: 11, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 8), Icon(Icons.swipe_up, size: 16, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.65)))]),
           ),
         ],
       ),
@@ -5644,6 +5720,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     _showSnack('Uploading file...');
     final url = await CloudinaryService.uploadFile(file, 'luma/files');
     if (url != null) {
@@ -5895,6 +5976,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           _buildTabIcon(Icons.location_on_outlined, 'Location', 2, setModalState),
           _buildTabIcon(Icons.account_circle_outlined, 'Contact', 3, setModalState),
           _buildTabIcon(Icons.play_circle_outline, 'Music', 4, setModalState),
+          _buildTabIcon(Icons.poll_outlined, 'Poll', 5, setModalState),
         ],
       ),
     );
@@ -5905,7 +5987,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     final base = isDark ? Colors.white70 : Colors.black87;
     final isSelected = _selectedBottomTab == index;
     return GestureDetector(
-      onTap: () => setModalState(() => _selectedBottomTab = index),
+      onTap: () {
+        if (index == 5) {
+          Navigator.pop(context);
+          _createPoll();
+          return;
+        }
+        setModalState(() => _selectedBottomTab = index);
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -8226,7 +8315,7 @@ class _StickerPackSheetState extends State<_StickerPackSheet> {
         _myIds.add(id);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Failed: $e'))));
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -8993,7 +9082,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not export: $e'))));
     }
     if (mounted) Navigator.pop(context, out);
   }

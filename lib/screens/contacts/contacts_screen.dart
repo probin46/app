@@ -11,6 +11,8 @@ import 'package:country_picker/country_picker.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../providers/chat_provider.dart';
 import '../../utils/luma_toast.dart';
+import '../settings/user_qr_screen.dart';
+// QR contact sharing/scanning
 // ✅ CORRECT
 import '../chat/chat_screen.dart';
 
@@ -95,6 +97,9 @@ class _ContactsScreenState extends State<ContactsScreen> {
       final matched = <Map<String, dynamic>>[];
       final invites = <Map<String, dynamic>>[];
       final Set<String> processedNumbers = {};
+      final usersById = <String, Map<String, dynamic>>{
+        for (final doc in lumaUsersSnap.docs) doc.id: doc.data(),
+      };
 
       for (final c in contacts) {
         if (c.phones.isEmpty) continue;
@@ -122,6 +127,49 @@ class _ContactsScreenState extends State<ContactsScreen> {
             'phone': rawPhone,
             'is_on_luma': false,
           });
+        }
+      }
+
+      // Include contacts added through QR or the in-app contact form,
+      // even when their number is not present in the phone address book.
+      final savedContacts = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .collection('contacts')
+          .get();
+      for (final saved in savedContacts.docs) {
+        final savedData = saved.data();
+        final contactUid = savedData['contact_user_id']?.toString();
+        if (contactUid != null &&
+            contactUid.isNotEmpty &&
+            !matched.any((contact) => contact['id'] == contactUid)) {
+          final userData = usersById[contactUid] ?? savedData;
+          matched.add({
+            'id': contactUid,
+            'name': (savedData['display_name'] ??
+                    userData['display_name'] ??
+                    userData['username'] ??
+                    'Luma user')
+                .toString(),
+            'phone': (savedData['phone_number'] ??
+                    userData['phone'] ??
+                    userData['phone_number'] ??
+                    '')
+                .toString(),
+            'avatar_url': savedData['avatar_url'] ?? userData['avatar_url'],
+            'is_on_luma': true,
+          });
+        } else if ((contactUid == null || contactUid.isEmpty) &&
+            (savedData['phone_number']?.toString().isNotEmpty ?? false)) {
+          final phone = savedData['phone_number'].toString();
+          if (!invites.any((contact) => contact['phone'] == phone)) {
+            invites.add({
+              'id': phone,
+              'name': (savedData['display_name'] ?? phone).toString(),
+              'phone': phone,
+              'is_on_luma': false,
+            });
+          }
         }
       }
 
@@ -436,16 +484,19 @@ class _ContactsScreenState extends State<ContactsScreen> {
                                         ? fullPhone
                                         : nameCtrl.text.trim();
 
-                                    // Save to phone's native contacts
-                                    try {
-                                      final newContact = Contact()
-                                        ..name.first = name
-                                        ..phones = [Phone(fullPhone)];
-                                      await newContact.insert();
-                                    } catch (e) {
-                                      debugPrint(
-                                          'Native contact save error: $e');
+                                    // Save to the Android address book. Do not silently
+                                    // report success when the OS permission or insert fails.
+                                    final contactPermission =
+                                        await Permission.contacts.request();
+                                    if (!contactPermission.isGranted) {
+                                      throw Exception(
+                                        'Allow Contacts permission in Android settings to save this contact to your phone.',
+                                      );
                                     }
+                                    final newContact = Contact()
+                                      ..name.first = name
+                                      ..phones = [Phone(fullPhone)];
+                                    await newContact.insert();
 
                                     // Save to Firestore
                                     final matchedUid = await _findLumaUserIdByPhone(
@@ -474,7 +525,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
                                   } catch (e) {
                                     debugPrint('Save contact error: $e');
                                     if (mounted) {
-                                      LumaToast.error(this.context, 'Failed to save contact: $e');
+                                      LumaToast.error(this.context, e.toString().replaceFirst('Exception: ', ''));
                                     }
                                   } finally {
                                     if (mounted) {
@@ -634,6 +685,15 @@ class _ContactsScreenState extends State<ContactsScreen> {
         backgroundColor: theme.scaffoldBackgroundColor,
         actions: [
           IconButton(
+            tooltip: 'My QR code / Scan QR',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const UserQrScreen()),
+            ).then((_) => _loadContacts()),
+          ),
+          IconButton(
+            tooltip: 'Add contact',
             icon: const Icon(Icons.person_add_alt_1),
             onPressed: _showNewContactSheet,
           ),

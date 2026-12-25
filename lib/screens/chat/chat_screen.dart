@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 import 'dart:async';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -47,6 +48,7 @@ import 'luma_map.dart';
 import '../../services/luma_notifications.dart';
 import '../../services/notification_api_service.dart';
 import '../../services/premium_access.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/ai_generation_service.dart';
 import '../../utils/luma_toast.dart' as AppToast;
 import 'emoji_effect.dart';
@@ -143,6 +145,26 @@ String _digitsTail(String raw) {
   final d = raw.replaceAll(RegExp(r'[^0-9]'), '');
   if (d.length >= 10) return d.substring(d.length - 10);
   return d;
+}
+
+int _stableWaveHash(String value) {
+  var hash = 0x811C9DC5;
+  for (final unit in value.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xFFFFFFFF;
+  }
+  return hash;
+}
+
+List<double> _seedWave(String seed, {int count = 40}) {
+  final random = math.Random(_stableWaveHash(seed));
+  final values = <double>[];
+  var previous = 0.5;
+  for (var i = 0; i < count; i++) {
+    previous = _c01(previous * 0.45 + random.nextDouble() * 0.75 + 0.06);
+    values.add(math.max(0.14, previous));
+  }
+  return values;
 }
 
 double _c01(double v) => v < 0 ? 0.0 : (v > 1 ? 1.0 : v);
@@ -321,7 +343,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _muted = false;
 
   // UI state
-  String? _activePanel; // 'emoji' | 'gif' | 'sticker'
+  String? _activePanel; // 'emoji' | 'gif' | 'sticker' | 'custom'
+  bool _panelExpanded = false;
   bool _hasText = false;
   bool _hasSelection = false;
   bool _atBottom = true;
@@ -382,10 +405,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   Timer? _ampTimer;
   bool _ampSupported = true;
+  double _synthPrev = 0.4;
   final List<double> _ampSamples = [];
 
   // Audio playback
@@ -479,6 +504,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   String? _hardBlockReason() {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('messaging_enabled')) return 'Messaging is temporarily disabled by Luma.';
+    if (remote.messagingRestricted) return 'Messaging has been restricted for this account.';
+    if (remote.isBanned) return 'This account has been disabled by Luma moderation.';
     if (_currentUserId == null) return 'Sign in to send messages';
     if (_chatId == null) return 'This chat is not ready yet';
     if (_iBlockedOther) return 'You blocked this user';
@@ -833,7 +862,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() {
         _chatData = data;
         final sharedWallpaper = data['wallpaper'];
-        _wallpaper = sharedWallpaper is String ? sharedWallpaper : null;
+        // A chat-level wallpaper overrides the account default. If the chat
+        // has no custom wallpaper, keep the default loaded from user_settings.
+        if (sharedWallpaper is String && sharedWallpaper.isNotEmpty) {
+          _wallpaper = sharedWallpaper;
+        }
         _refreshVisible();
       });
       if (_otherId == null) {
@@ -1265,6 +1298,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final me = _currentUserId;
     if (me == null) return null;
     if (!system) {
+      final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+      final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
+      if (!remote.featureAllowed('media_uploads_enabled') &&
+          const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
+        _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+        return null;
+      }
       final reason = _blockReason();
       if (reason != null) {
         _showSnack(reason, icon: Icons.block);
@@ -1403,6 +1443,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _uploadAndPostMedia(MediaDraft d) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+      return;
+    }
     final me = _currentUserId;
     if (me == null) return;
     final tempId = 'up_${const Uuid().v4()}';
@@ -1542,18 +1587,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
         if (!_isRecording) return;
         final a = await _audioRecorder.amplitude();
+        double v;
         if (a == null) {
           _ampSupported = false;
-          _ampTimer?.cancel();
-          return;
+          _synthPrev = _c01(_synthPrev * 0.45 + math.Random().nextDouble() * 0.75 + 0.05);
+          v = math.max(0.12, _synthPrev);
+        } else {
+          v = math.sqrt(_c01(a / 32767.0));
         }
-        final v = _c01(a / 32767.0);
-        _ampSamples.add(math.sqrt(v));
+        _ampSamples.add(v);
         if (mounted) setState(() {});
       });
     } catch (e) {
@@ -1568,7 +1616,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   List<int>? _buildWaveform() {
-    if (!_ampSupported || _ampSamples.length < 8) return null;
+    if (_ampSamples.length < 8) {
+      final random = math.Random(DateTime.now().millisecondsSinceEpoch);
+      return List<int>.generate(40, (_) => (0.12 + random.nextDouble() * 0.72) * 31 ~/ 1);
+    }
     const bars = 40;
     final out = <int>[];
     for (var i = 0; i < bars; i++) {
@@ -1584,6 +1635,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _finishRecording({required bool cancel}) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!cancel && !remote.featureAllowed('media_uploads_enabled')) {
+      await _audioRecorder.cancel();
+      if (mounted) _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+      return;
+    }
     if (_recStarting) {
       _recFinishEarly = true;
       return;
@@ -1595,6 +1652,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -2253,21 +2311,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _forwardMessages(List<Map<String, dynamic>> msgs) async {
     final me = _currentUserId;
     if (me == null) return;
-    final list = msgs.where((m) => m['type'] != 'system' && m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
-    for (final message in list) {
-      final originalSender = message['sender_id']?.toString();
-      if (originalSender != null && originalSender.isNotEmpty) {
-        final privacy = await FirebaseFirestore.instance.collection('user_settings').doc(originalSender).get();
-        if (privacy.data()?['forwarded_messages'] == false) {
-          _showSnack('The sender does not allow this message to be forwarded', icon: Icons.block);
-          return;
-        }
-      }
-    }
+    final list = msgs.where((m) => m['type'] != 'system' &&
+      m['view_once'] != true && m['_uploading'] != true && m['_failed'] != true).toList();
     if (list.isEmpty) {
       _showSnack('These messages can\'t be forwarded', icon: Icons.block);
       return;
     }
+    
     list.sort((a, b) => _msgTime(a).compareTo(_msgTime(b)));
     final targets = await showModalBottomSheet<List<_ChatChoice>>(
       context: context,
@@ -2277,34 +2327,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
     if (targets == null || targets.isEmpty || !mounted) return;
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      final notificationRequests = <Map<String, String>>[];
-      for (final t in targets) {
-        final chatRef = FirebaseFirestore.instance.collection('chats').doc(t.id);
-        for (final m in list) {
-          final newId = const Uuid().v4();
-          final payload = _forwardPayload(m);
-          batch.set(chatRef.collection('messages').doc(newId), {
-            'id': newId,
-            'sender_id': me,
-            'created_at': FieldValue.serverTimestamp(),
-            'is_read': false,
-            'read_by': [me],
-            'delivered_to': [me],
-            'sent_to_fcm': false,
-            ...payload,
-          });
-          notificationRequests.add({'chatId': t.id, 'messageId': newId});
-        }
-        batch.update(chatRef, {
-          'last_message': _stripFormatting(_previewOf(_forwardPayload(list.last))),
-          'last_message_at': FieldValue.serverTimestamp(),
-          'last_message_sender_id': me,
-        });
-      }
-      await batch.commit();
-      for (final request in notificationRequests) {
-        unawaited(NotificationApiService.notifyMessage(chatId: request['chatId']!, messageId: request['messageId']!));
+      final result = await FirebaseFunctions.instance.httpsCallable('forwardMessages').call({
+        'sourceChatId': widget.chatId,
+        'messageIds': list.map((m) => m['id']?.toString()).whereType<String>().toList(),
+        'targetChatIds': targets.map((t) => t.id).toList(),
+      }).timeout(const Duration(seconds: 25));
+      final data = Map<String, dynamic>.from(result.data as Map);
+      final forwarded = (data['forwarded'] as List? ?? const [])
+        .whereType<Map>().map((x) => Map<String, dynamic>.from(x)).toList();
+      for (final item in forwarded) {
+        unawaited(NotificationApiService.notifyMessage(
+          chatId: item['chatId'].toString(),
+          messageId: item['messageId'].toString(),
+        ));
       }
       _showSnack('Forwarded to ${targets.length} chat${targets.length == 1 ? '' : 's'}', icon: Icons.check_circle_outline);
       if (mounted && _multiSelectMode) {
@@ -2313,8 +2348,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           _selectedIds.clear();
         });
       }
-    } catch (e) {
-      _showSnack('Forward failed: $e', icon: Icons.error_outline);
+    } on FirebaseFunctionsException catch (e) {
+      _showSnack(e.message ?? 'Forwarding was blocked by privacy settings', icon: Icons.block);
+    } catch (_) {
+      _showSnack('Forward failed. Please try again.', icon: Icons.error_outline);
     }
   }
 
@@ -2434,7 +2471,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// Telegram-style toast (replaces SnackBars).
   void _showSnack(String s, {IconData? icon, Color? iconColor, String? action, VoidCallback? onAction, bool loading = false}) {
     if (!mounted) return;
-    LumaToast.show(context, s, icon: icon, iconColor: iconColor, actionLabel: action, onAction: onAction, loading: loading);
+    LumaToast.show(context, AppToast.LumaToast.friendlyError(s), icon: icon, iconColor: iconColor, actionLabel: action, onAction: onAction, loading: loading);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -3680,7 +3717,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 child: SizedBox(
                   width: 150,
                   height: 26,
-                  child: CustomPaint(painter: _WavePainter(bars: wf, progress: prog, active: _kAccent, inactive: inactive)),
+                  child: CustomPaint(painter: _WavePainter(bars: (wf != null && wf.isNotEmpty) ? wf : _seedWave(id), progress: prog, active: _kAccent, inactive: inactive)),
                 ),
               ),
               SizedBox(
@@ -5169,29 +5206,56 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       onTap: () => _showSnack('Hold to record, release to send', icon: Icons.mic),
       onLongPressStart: (_) => _startRecording(),
       onLongPressMoveUpdate: (d) {
-        final cancel = d.offsetFromOrigin.dx < -90;
-        if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _recLocked = true;
+            _recCancel = false;
+          });
+          return;
+        }
+        if (!_recLocked) {
+          final cancel = d.offsetFromOrigin.dx < -90;
+          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+        }
       },
-      onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+      onLongPressEnd: (_) {
+        if (!_recLocked) _finishRecording(cancel: _recCancel);
+      },
       child: circle,
     );
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = _ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples;
+    final bars = _ampSamples.isNotEmpty
+        ? (_ampSamples.length > 40 ? _ampSamples.sublist(_ampSamples.length - 40) : _ampSamples)
+        : List<double>.generate(16, (i) => 0.18 + math.sin(DateTime.now().millisecondsSinceEpoch / 150 + i * 0.72).abs() * 0.62);
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: (_ampSamples.length ~/ 6).isEven ? 10 : 7,
+            height: (_ampSamples.length ~/ 6).isEven ? 10 : 7,
+            decoration: BoxDecoration(
+              color: Colors.red,
+              shape: BoxShape.circle,
+              boxShadow: (_ampSamples.length ~/ 6).isEven
+                  ? [BoxShadow(color: Colors.red.withOpacity(0.45), blurRadius: 8, spreadRadius: 1)]
+                  : const [],
+            ),
+          ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
-            child: _recCancel
+            child: _recLocked
+                ? const Text('Recording locked', style: TextStyle(color: _kAccent, fontWeight: FontWeight.w600))
+                : (_recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
-                : (_ampSupported && bars.isNotEmpty
+                : (bars.isNotEmpty
                     ? SizedBox(
                         height: 26,
                         child: CustomPaint(
@@ -5199,11 +5263,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           size: Size.infinite,
                         ),
                       )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
+                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Send voice message',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: _recLocked
+                ? const Text('Locked', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _kAccent))
+                : Row(mainAxisSize: MainAxisSize.min, children: [AnimatedSlide(offset: (_ampSamples.length % 8 < 4) ? const Offset(-0.18, 0) : Offset.zero, duration: const Duration(milliseconds: 350), child: Icon(Icons.swipe_left_rounded, size: 16, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 3), Text('Slide to cancel', style: TextStyle(fontSize: 11, color: _recCancel ? Colors.red : theme.colorScheme.onSurface.withOpacity(0.65))), const SizedBox(width: 8), Icon(Icons.swipe_up, size: 16, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.65)))]),
           ),
         ],
       ),
@@ -5216,7 +5296,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget _buildPanel(ThemeData theme, bool isDark) {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
-    if (_activePanel == 'sticker') {
+    if (_activePanel == 'sticker' || _activePanel == 'custom') {
       content = StickerPanel(
         key: const ValueKey('sticker_panel'),
         uid: _currentUserId ?? '',
@@ -5253,14 +5333,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
+    final screenHeight = MediaQuery.of(context).size.height;
+    final panelHeight = _panelExpanded ? screenHeight * 0.76 : 300.0;
     return Container(
       color: bg,
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 300,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          height: panelHeight,
           child: Column(
             children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _panelExpanded = !_panelExpanded),
+                onVerticalDragUpdate: (details) {
+                  if (details.delta.dy < -3 && !_panelExpanded) setState(() => _panelExpanded = true);
+                  if (details.delta.dy > 3 && _panelExpanded) setState(() => _panelExpanded = false);
+                },
+                child: SizedBox(
+                  height: 20,
+                  child: Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(color: theme.colorScheme.onSurface.withOpacity(0.28), borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ),
+              ),
               _buildPanelTabs(theme, isDark),
               Divider(height: 1, thickness: 0.6, color: theme.colorScheme.onSurface.withOpacity(0.08)),
               Expanded(child: content),
@@ -5299,6 +5401,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       tab(Icons.emoji_emotions_outlined, 'Emoji', 'emoji'),
       tab(Icons.gif, 'GIFs', 'gif'),
       tab(Icons.sticky_note_2_outlined, 'Stickers', 'sticker'),
+      tab(Icons.auto_awesome, 'Custom', 'custom'),
     ]);
   }
 
@@ -5450,6 +5553,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('media_uploads_enabled')) {
+      _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
+      return;
+    }
     _showSnack('Uploading file…', loading: true);
     final url = await CloudinaryService.uploadFile(file, 'luma/files');
     if (url != null) {

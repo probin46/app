@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/status_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../utils/luma_toast.dart';
 import 'status_editor.dart';
 import 'status_shared.dart';
@@ -95,6 +96,57 @@ class _StatusScreenState extends State<StatusScreen> {
     super.dispose();
   }
 
+  Widget _officialStatusTile(ThemeData theme, Map<String, dynamic> item) {
+    final body = (item['body'] ?? '').toString();
+    final rawTime = item['published_at'] ?? item['created_at'];
+    final time = rawTime is Timestamp ? timeAgo(rawTime.toDate()) : 'Just now';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF182D49), Color(0xFF242044)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: const Color(0xFF4779B8).withOpacity(0.55)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: const Color(0xFF4B83C5).withOpacity(0.2),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.campaign_rounded, color: Color(0xFF9CCBFF)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Expanded(child: Text('Luma Official',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14))),
+                  const Icon(Icons.verified_rounded, color: Color(0xFF80B9FF), size: 16),
+                ]),
+                const SizedBox(height: 3),
+                Text(time, style: TextStyle(
+                  fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.55))),
+                const SizedBox(height: 9),
+                Text(body, style: const TextStyle(fontSize: 13, height: 1.4)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ── Data ──────────────────────────────────────────────────────────────────
 
   Future<void> _loadPrefs() async {
@@ -165,6 +217,12 @@ class _StatusScreenState extends State<StatusScreen> {
       ((s['viewed_by'] as List?)?.contains(uid) ?? false));
 
   Future<void> _publish(Draft d) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if ((d.file != null || d.music != null) &&
+        !remote.featureAllowed('media_uploads_enabled')) {
+      StatusToast.warning(context, 'Media uploads are temporarily disabled by Luma.');
+      return;
+    }
     final uid = _resolveUid(context);
     if (uid == null) return;
     setState(() => _busy = true);
@@ -401,6 +459,7 @@ class _StatusScreenState extends State<StatusScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final officialStatuses = context.watch<AppRemoteConfigService>().officialStatuses;
     final searching = _searching && _query.isNotEmpty;
     final shown = _shownAll;
     final empty = _mine == null && _allGroups.isEmpty;
@@ -419,6 +478,13 @@ class _StatusScreenState extends State<StatusScreen> {
                   SliverToBoxAdapter(child: _header(theme)),
                   if (!_searching)
                     SliverToBoxAdapter(child: _myRow(theme)),
+                  if (!_searching && officialStatuses.isNotEmpty) ...[
+                    _sliverLabel(theme, 'Luma Official'),
+                    SliverList.builder(
+                      itemCount: officialStatuses.length,
+                      itemBuilder: (_, i) => _officialStatusTile(theme, officialStatuses[i]),
+                    ),
+                  ],
                   if (searching) ...[
                     if (shown.isEmpty)
                       SliverFillRemaining(

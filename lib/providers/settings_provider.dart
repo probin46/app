@@ -52,6 +52,7 @@ class SettingsProvider extends ChangeNotifier {
   bool _autoDownloadMedia = true;
   bool _autoDownloadDocuments = false;
   bool _saveToGallery = true;
+  String? _defaultWallpaper;
 
   // =========================================================================
   // APP LOCK TRACKING
@@ -189,6 +190,7 @@ class SettingsProvider extends ChangeNotifier {
   bool get autoDownloadMedia => _autoDownloadMedia;
   bool get autoDownloadDocuments => _autoDownloadDocuments;
   bool get saveToGallery => _saveToGallery;
+  String? get defaultWallpaper => _defaultWallpaper;
 
   SettingsProvider() {
     _loadSettings();
@@ -249,6 +251,7 @@ class SettingsProvider extends ChangeNotifier {
     _autoDownloadDocuments =
         prefs.getBool('auto_download_documents') ?? false;
     _saveToGallery = prefs.getBool('save_to_gallery') ?? true;
+    _defaultWallpaper = prefs.getString('default_wallpaper');
 
     notifyListeners();
     _syncFromFirebase();
@@ -276,6 +279,10 @@ class SettingsProvider extends ChangeNotifier {
       if (!doc.exists) return;
       final data = doc.data()!;
       _twoStepVerification = data['two_step_verification'] ?? _twoStepVerification;
+      _appPasscode = data['app_passcode'] ?? _appPasscode;
+      _biometricLock = data['biometric_lock'] ?? _biometricLock;
+      final remoteTimeout = data['auto_lock_timeout'];
+      if (remoteTimeout is num) _autoLockTimeout = remoteTimeout.toInt();
 
       _messageTones = data['message_tones'] ?? _messageTones;
       _groupNotifications = data['group_notifications'] ?? _groupNotifications;
@@ -304,6 +311,7 @@ class SettingsProvider extends ChangeNotifier {
       _autoDownloadMedia = data['auto_download_media'] ?? _autoDownloadMedia;
       _autoDownloadDocuments = data['auto_download_documents'] ?? _autoDownloadDocuments;
       _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
+      _defaultWallpaper = data['default_wallpaper'] as String? ?? _defaultWallpaper;
       _cacheRemoteSettings(data);
       notifyListeners();
     }, onError: (Object error) {
@@ -314,7 +322,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> _cacheRemoteSettings(Map<String, dynamic> data) async {
     final prefs = await _prefs;
     const boolKeys = <String>[
-      'two_step_verification',
+      'two_step_verification', 'app_passcode', 'biometric_lock',
       'message_tones', 'group_notifications', 'channel_notifications',
       'voice_video_calls', 'in_app_sounds', 'in_app_vibrate', 'show_preview',
       'phone_number_visible', 'last_seen_visible', 'profile_photo_visible',
@@ -328,6 +336,8 @@ class SettingsProvider extends ChangeNotifier {
     }
     final timeout = data['auto_lock_timeout'];
     if (timeout is num) await prefs.setInt('auto_lock_timeout', timeout.toInt());
+    final defaultWallpaper = data['default_wallpaper'];
+    if (defaultWallpaper is String) await prefs.setString('default_wallpaper', defaultWallpaper);
     for (final key in const ['language']) {
       final value = data[key];
       if (value is String) await prefs.setString(key, value);
@@ -352,6 +362,9 @@ class SettingsProvider extends ChangeNotifier {
       await _firestore.collection('user_settings').doc(userId).set({
         'user_id': userId,
         'two_step_verification': _twoStepVerification,
+        'app_passcode': _appPasscode,
+        'biometric_lock': _biometricLock,
+        'auto_lock_timeout': _autoLockTimeout,
         'phone_number_visible': _phoneNumberVisible,
         'last_seen_visible': _lastSeenVisible,
         'profile_photo_visible': _profilePhotoVisible,
@@ -363,6 +376,7 @@ class SettingsProvider extends ChangeNotifier {
         'auto_download_media': _autoDownloadMedia,
         'auto_download_documents': _autoDownloadDocuments,
         'save_to_gallery': _saveToGallery,
+        'default_wallpaper': _defaultWallpaper,
         'theme_mode': _themeMode == ThemeMode.light
             ? 'light'
             : _themeMode == ThemeMode.system
@@ -376,6 +390,7 @@ class SettingsProvider extends ChangeNotifier {
         'in_app_sounds': _inAppSounds,
         'in_app_vibrate': _inAppVibrate,
         'show_preview': _showPreview,
+        'call_ringtone': _callRingtone,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {
@@ -442,7 +457,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setInt('auto_lock_timeout', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   // ─── Notification setters ───
@@ -451,7 +466,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('message_tones', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setGroupNotifications(bool value) async {
@@ -459,7 +474,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('group_notifications', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setChannelNotifications(bool value) async {
@@ -467,7 +482,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('channel_notifications', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setVoiceVideoCalls(bool value) async {
@@ -475,7 +490,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('voice_video_calls', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setInAppSounds(bool value) async {
@@ -483,7 +498,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('in_app_sounds', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setInAppVibrate(bool value) async {
@@ -491,7 +506,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('in_app_vibrate', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setShowPreview(bool value) async {
@@ -499,7 +514,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('show_preview', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setCallRingtone(String ringtoneId) async {
@@ -507,6 +522,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setString('call_ringtone', ringtoneId);
     notifyListeners();
+    await _saveToFirebase();
   }
 
   Future<void> setCallRingtoneUri(String? uri) async {
@@ -613,7 +629,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('auto_download_media', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   Future<void> setAutoDownloadDocuments(bool value) async {
@@ -621,7 +637,19 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('auto_download_documents', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
+  }
+
+  Future<void> setDefaultWallpaper(String? value) async {
+    _defaultWallpaper = value;
+    final prefs = await _prefs;
+    if (value == null || value.isEmpty) {
+      await prefs.remove('default_wallpaper');
+    } else {
+      await prefs.setString('default_wallpaper', value);
+    }
+    notifyListeners();
+    await _saveToFirebase();
   }
 
   Future<void> setSaveToGallery(bool value) async {
@@ -629,7 +657,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await _prefs;
     await prefs.setBool('save_to_gallery', value);
     notifyListeners();
-    _saveToFirebase();
+    await _saveToFirebase();
   }
 
   // ─── Reset ───

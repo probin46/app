@@ -196,14 +196,38 @@ class LumaNotifications {
     final isGroup = data['isGroup'] == true || data['isGroup']?.toString() == 'true';
     if (isChannel && prefs.getBool('channel_notifications') == false) return;
     if (isGroup && prefs.getBool('group_notifications') == false) return;
-    if (activeChatId == chatId) return; 
+    if (activeChatId == chatId) return;
+
+    // FCM can arrive after the recipient has already opened the conversation.
+    // Re-check the authoritative message document immediately before showing it.
+    final messageId = (data['messageId'] ?? data['message_id'] ?? '').toString();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? prefs.getString(_kUidKey);
+    if (messageId.isNotEmpty && uid != null) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('chats').doc(chatId).collection('messages').doc(messageId).get();
+        if (!snapshot.exists) return;
+        final message = snapshot.data() ?? const <String, dynamic>{};
+        final readBy = message['read_by'];
+        if (message['is_read'] == true ||
+            (readBy is List && readBy.map((e) => e.toString()).contains(uid))) return;
+      } catch (_) {
+        // Do not show a notification if its current read state cannot be verified.
+        return;
+      }
+    }
     await ensurePlugin();
 
     final badge = int.tryParse(data['badge']?.toString() ?? '');
     if (badge != null) setBadge(badge);
 
     final hist = _readHist(prefs, chatId);
+    final notificationMessageId = (data['messageId'] ?? data['message_id'] ?? data['msgId'] ?? '').toString();
+    // FCM can deliver the same event more than once. Never re-alert for an ID
+    // that is already in this device's notification history.
+    if (notificationMessageId.isNotEmpty && hist.any((item) => item['messageId']?.toString() == notificationMessageId)) return;
     hist.add({
+      'messageId': notificationMessageId,
       't': (data['body'] ?? 'New message').toString(),
       'name': (data['senderName'] ?? 'Someone').toString(),
       'uid': (data['senderId'] ?? '').toString(),
@@ -544,6 +568,8 @@ class LumaNotifications {
           .collection('chats')
           .doc(chatId)
           .update(<String, dynamic>{'unread_counts.$uid': 0});
+      // Opening a conversation means its pending notification is no longer relevant.
+      await clearChat(chatId);
     } catch (_) {}
   }
 
