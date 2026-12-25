@@ -23,7 +23,6 @@ class AppRemoteConfigService extends ChangeNotifier {
   String? _watchedUid;
   bool _started = false;
   bool _loading = false;
-  DateTime? _lastSuccessfulFetch;
 
   Map<String, bool> get flags => Map.unmodifiable(_flags);
   Map<String, dynamic>? get latestBroadcast =>
@@ -122,7 +121,6 @@ class AppRemoteConfigService extends ChangeNotifier {
               Map<String, dynamic>.from(item)).toList()
           : <Map<String, dynamic>>[];
 
-      _lastSuccessfulFetch = DateTime.now();
       notifyListeners();
     } catch (error) {
       debugPrint('[REMOTE CONFIG API] refresh failed: $error');
