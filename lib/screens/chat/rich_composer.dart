@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 class FormattedInputController extends TextEditingController {
   static final Map<String, String> customEmojiUrls = <String, String>{};
   static void registerCustomEmoji(String token, String url) => customEmojiUrls[token] = url;
-  static final RegExp _token = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+  static final RegExp _token = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
   static final RegExp _re = RegExp(
     r'(\*\*)(.+?)(\*\*)|(__)(.+?)(__)|(~~)(.+?)(~~)|(\+\+)(.+?)(\+\+)|(`)(.+?)(`)|(\|\|)(.+?)(\|\|)',
     dotAll: true,
@@ -24,7 +24,7 @@ class FormattedInputController extends TextEditingController {
     );
     final src = text;
     final spans = <InlineSpan>[];
-    void addPlain(String value) { var p = 0; for (final t in _token.allMatches(value)) { if (t.start > p) spans.add(TextSpan(text: value.substring(p,t.start), style: base)); final url = customEmojiUrls[t.group(0)]; if (url == null) { spans.add(TextSpan(text:t.group(0),style:base)); } else { spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(url,width:24,height:24,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const SizedBox(width:24,height:24)))); } p=t.end; } if(p<value.length) spans.add(TextSpan(text:value.substring(p),style:base)); }
+    void addPlain(String value, [TextStyle? plainStyle]) { final paint = plainStyle ?? base; var p = 0; for (final t in _token.allMatches(value)) { if (t.start > p) spans.add(TextSpan(text: value.substring(p,t.start), style: paint)); final url = customEmojiUrls[t.group(0)]; if (url == null) { spans.add(TextSpan(text:t.group(0),style:paint)); } else { spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(url,width:24,height:24,fit:BoxFit.contain,errorBuilder:(_,__,___)=>const SizedBox(width:24,height:24)))); } p=t.end; } if(p<value.length) spans.add(TextSpan(text:value.substring(p),style:base)); }
     var last = 0;
     for (final m in _re.allMatches(src)) {
       if (m.start > last) addPlain(src.substring(last, m.start));
@@ -32,7 +32,7 @@ class FormattedInputController extends TextEditingController {
         final open = m.group(1 + k * 3);
         if (open == null) continue;
         spans.add(TextSpan(text: open, style: hidden));
-        addPlain(m.group(2 + k * 3)!);
+        addPlain(m.group(2 + k * 3)!, _styleFor(open, base));
         spans.add(TextSpan(text: m.group(3 + k * 3)!, style: hidden));
         break;
       }
