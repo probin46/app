@@ -271,10 +271,12 @@ class LumaNotifications {
     final lastIncoming = hist.lastWhere((h) => h['me'] != true, orElse: () => hist.last);
     final avatarPath = await _avatar((shared ? info['chatAvatar'] : info['senderAvatar'])?.toString());
 
+    // Respect the preview privacy switch in both the collapsed notification
+    // and Android's expanded MessagingStyle transcript.
     final messages = hist.map((h) {
       final isMe = h['me'] == true;
       return Message(
-        (h['t'] ?? '').toString(),
+        showPreview ? (h['t'] ?? '').toString() : 'New message',
         DateTime.fromMillisecondsSinceEpoch((h['ts'] as num?)?.toInt() ?? 0),
         isMe ? null : Person(name: (h['name'] ?? '').toString(), key: (h['uid'] ?? '').toString()),
       );
@@ -287,7 +289,9 @@ class LumaNotifications {
       messages: messages,
     );
 
-    final suggestions = SmartReplies.suggest((lastIncoming['t'] ?? '').toString());
+    final suggestions = showPreview
+        ? SmartReplies.suggest((lastIncoming['t'] ?? '').toString())
+        : <String>[];
     final actions = <AndroidNotificationAction>[
       if (!isChannel)
         AndroidNotificationAction(
