@@ -198,6 +198,17 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
 
               Divider(height: 0.5, color: theme.dividerColor),
 
+              _sectionTitle(theme, 'BLOCKING'),
+              _actionTile(
+                theme,
+                icon: Icons.block_outlined,
+                title: 'Blocked Users',
+                subtitle: 'View and unblock people you have blocked',
+                onTap: () => Navigator.pushNamed(context, '/blocked_users'),
+              ),
+
+              Divider(height: 0.5, color: theme.dividerColor),
+
               // ── Info card ──
               Padding(
                 padding: const EdgeInsets.all(16),
