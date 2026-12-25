@@ -315,6 +315,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   // Mentions
   List<String> _mentionResults = [];
+  int _mentionCursor = 0;
+
+  List<String> get _unreadMentionIds => _visible.where((m) {
+    final mentions = m['mentions'];
+    final readBy = m['read_by'];
+    return mentions is List && mentions.contains(_currentUserId) && !(readBy is List && readBy.contains(_currentUserId));
+  }).map((m) => m['id'].toString()).toList();
+
+  void _jumpToNextMention() {
+    final ids = _unreadMentionIds;
+    if (ids.isEmpty) { _showSnack('No unread mentions'); return; }
+    final id = ids[_mentionCursor % ids.length];
+    _mentionCursor = (_mentionCursor + 1) % ids.length;
+    _jumpToMessage(id);
+  }
 
   // Slow mode
   DateTime? _lastSendAt;
@@ -1101,7 +1116,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       'last_message_sender_id': me,
     };
     for (final uid in _memberIds()) {
-      if (uid != me) updates[FieldPath(['unread_counts', uid])] = FieldValue.increment(1);
+      if (uid != me) {
+        updates[FieldPath(['unread_counts', uid])] = FieldValue.increment(1);
+        final mentions = data['mentions'];
+        if (mentions is List && mentions.contains(uid)) {
+          updates[FieldPath(['unread_mentions', uid])] = FieldValue.increment(1);
+        }
+      }
     }
     _chatRef.update(updates).catchError((_) {});
 
@@ -2160,6 +2181,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               ),
             ),
             const SizedBox(width: 8),
+            if (_unreadMentionIds.isNotEmpty) ...[
+              _headerCircle(icon: Icons.alternate_email, onTap: _jumpToNextMention),
+              const SizedBox(width: 8),
+              GestureDetector(onTap: _jumpToNextMention, child: Container(height: 28, constraints: const BoxConstraints(minWidth: 24), padding: const EdgeInsets.symmetric(horizontal: 7), alignment: Alignment.center, decoration: BoxDecoration(color: _kAccent, borderRadius: BorderRadius.circular(14)), child: Text('${_unreadMentionIds.length}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)))),
+              const SizedBox(width: 8),
+            ],
             _headerCircle(icon: Icons.search, onTap: () => _openSearch()),
             const SizedBox(width: 8),
             _headerCircle(icon: Icons.more_vert, onTap: _showMoreMenu),
