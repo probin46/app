@@ -1945,11 +1945,23 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     return out;
   }
 
-  void _showSnack(String s) {
+  void _showSnack(String s, {IconData? icon}) {
     if (!mounted) return;
+    final message = LumaToast.friendlyError(s);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(LumaToast.friendlyError(s))));
+      ..showSnackBar(SnackBar(
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: Colors.white),
+              const SizedBox(width: 10),
+            ],
+            Flexible(child: Text(message)),
+          ],
+        ),
+      ));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
