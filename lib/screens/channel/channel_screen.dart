@@ -29,12 +29,16 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../utils/luma_toast.dart';
+import '../chat/custom_emoji_kit.dart';
+import '../chat/rich_composer.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
+import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG
@@ -660,7 +664,7 @@ class _FormatController extends TextEditingController {
       final b = pts[i + 1];
       if (a == b) continue;
       final types = spans.where((s) => s.start <= a && s.end >= b).map((s) => s.type);
-      children.add(TextSpan(text: t.substring(a, b), style: _fmtStyle(types, base, editor: true)));
+      children.addAll(customEmojiInputSpans(t.substring(a, b), _fmtStyle(types, base, editor: true)));
     }
     return TextSpan(style: base, children: children);
   }
@@ -845,6 +849,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   bool _recStarting = false;
   bool _recFinishEarly = false;
   bool _recCancel = false;
+  bool _recLocked = false;
   int _recSeconds = 0;
   DateTime? _recStart;
   bool _ampSupported = true;
@@ -1575,8 +1580,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       return;
     }
     _messageController.clear();
+    final emojiAssets = customEmojiAssetsForText(text);
     final id = await _postMessage(
-      {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents},
+      {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents, if (emojiAssets.isNotEmpty) 'custom_emoji_assets': emojiAssets},
       silent: silent,
       scheduleAt: scheduleAt,
     );
@@ -2027,6 +2033,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         _isRecording = true;
         _recSeconds = 0;
         _recCancel = false;
+        _recLocked = false;
       });
       _ampTimer?.cancel();
       _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
@@ -2085,6 +2092,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     setState(() {
       _isRecording = false;
       _recCancel = false;
+      _recLocked = false;
     });
     if (cancel || ms < 800) {
       await _audioRecorder.cancel();
@@ -2563,7 +2571,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s)));
+      ..showSnackBar(SnackBar(content: Text(LumaToast.friendlyError(s))));
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -3790,6 +3798,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final out = <Widget>[];
 
     switch (type) {
+      case 'poll':
+        out.add(_pollBubble(m, theme));
+        break;
       case 'audio':
         if (url != null) out.add(_buildAudioBubble(m, theme));
         break;
@@ -3814,7 +3825,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     }
 
     final text = (m['text'] ?? '').toString();
-    if (text.isNotEmpty) {
+    if (text.isNotEmpty && type != 'poll') {
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 6),
         child: _CollapsibleText(
@@ -4373,10 +4384,15 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Future<String?> _pickAndUploadWallpaper(String folder) async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return null;
+    final asset = await showLumaGalleryPicker(context, title: 'Choose wallpaper');
+    if (asset == null || !mounted) return null;
+    final file = await asset.originFile;
+    if (file == null) {
+      _showSnack('Could not open selected photo');
+      return null;
+    }
     _showSnack('Uploading wallpaper...');
-    final url = await CloudinaryService.uploadImage(File(x.path), folder);
+    final url = await CloudinaryService.uploadImage(file, folder);
     if (url == null) {
       _showSnack('Upload failed');
       return null;
@@ -4761,6 +4777,74 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   // ─── Admin composer ───
+
+  Future<void> _createPoll() async {
+    if (!_can('post')) { _showSnack('Only channel admins can create polls'); return; }
+    final question=TextEditingController(); final ctrls=[TextEditingController(),TextEditingController()];
+    bool multiple=false,anonymous=false; DateTime? closesAt;
+    try {
+      final ok=await showDialog<bool>(context:context,builder:(dc)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+        title:const Text('Create channel poll'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          TextField(controller:question,maxLength:180,autofocus:true,decoration:const InputDecoration(labelText:'Question')),
+          ...List.generate(ctrls.length,(i)=>TextField(controller:ctrls[i],maxLength:100,decoration:InputDecoration(labelText:'Option ${i+1}',
+            suffixIcon:ctrls.length>2?IconButton(icon:const Icon(Icons.remove_circle_outline),onPressed:()=>setD(()=>ctrls.removeAt(i))):null))),
+          TextButton.icon(onPressed:ctrls.length>=10?null:()=>setD(()=>ctrls.add(TextEditingController())),icon:const Icon(Icons.add),label:const Text('Add option')),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Multiple answers'),value:multiple,onChanged:(v)=>setD(()=>multiple=v)),
+          SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Anonymous voting'),value:anonymous,onChanged:(v)=>setD(()=>anonymous=v)),
+          ListTile(contentPadding:EdgeInsets.zero,title:const Text('Closing time'),subtitle:Text(closesAt==null?'No closing time':DateFormat('MMM d, HH:mm').format(closesAt!)),
+            trailing:IconButton(icon:const Icon(Icons.schedule),onPressed:()async{final d=await showDatePicker(context:ctx,firstDate:DateTime.now(),lastDate:DateTime.now().add(const Duration(days:365)),initialDate:DateTime.now());
+              if(d==null||!ctx.mounted)return;final t=await showTimePicker(context:ctx,initialTime:TimeOfDay.now());if(t!=null)setD(()=>closesAt=DateTime(d.year,d.month,d.day,t.hour,t.minute));})),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(dc,false),child:const Text('Cancel')),FilledButton(onPressed:(){
+          if(question.text.trim().isNotEmpty&&ctrls.map((c)=>c.text.trim()).where((v)=>v.isNotEmpty).length>=2)Navigator.pop(dc,true);
+        },child:const Text('Publish poll'))])));
+      if(ok!=true||!mounted)return;
+      final labels=ctrls.map((c)=>c.text.trim()).where((v)=>v.isNotEmpty).toList();
+      await _postMessage({'type':'poll','media_type':'poll','text':question.text.trim(),'poll_options':{for(final x in labels)x:0},
+        'poll_votes':<String,dynamic>{},'poll_multiple':multiple,'poll_anonymous':anonymous,'poll_closed':false,
+        'poll_closed_at':closesAt==null?null:Timestamp.fromDate(closesAt!)});
+    } finally {question.dispose();for(final c in ctrls){c.dispose();}}
+  }
+
+  Future<void> _closePoll(Map<String,dynamic> m) async {
+    final id=m['id']?.toString(); if(id==null)return;
+    try { await _msgs.doc(id).update({'poll_closed':true,'poll_closed_at':FieldValue.serverTimestamp()}); }
+    catch(e){_showSnack('Could not close poll: $e');}
+  }
+
+  Future<void> _votePoll(Map<String,dynamic> m,String option) async {
+    final id=m['id']?.toString(),me=_me;if(id==null||me==null)return;
+    try{await FirebaseFirestore.instance.runTransaction((tx)async{
+      final ref=_msgs.doc(id);final snap=await tx.get(ref);if(!snap.exists)return;
+      final data=snap.data() as Map<String,dynamic>;final end=data['poll_closed_at'];
+      if(data['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now())))return;
+      final opts=Map<String,dynamic>.from(data['poll_options']??{});if(!opts.containsKey(option))return;
+      final raw=Map<String,dynamic>.from(data['poll_votes']??{});
+      final votes=<String,List<String>>{for(final e in raw.entries)e.key:List<String>.from(e.value??const[])};
+      if(data['poll_multiple']!=true){for(final v in votes.values){v.remove(me);}}
+      final selected=votes.putIfAbsent(option,()=> <String>[]);if(selected.contains(me)){selected.remove(me);}else{selected.add(me);}
+      tx.update(ref,{'poll_votes':votes,'poll_options':{for(final e in opts.entries)e.key:(votes[e.key]??[]).length}});
+    });}catch(e){_showSnack('Vote failed: $e');}
+  }
+
+  Widget _pollBubble(Map<String,dynamic> m,ThemeData theme){
+    final opts=Map<String,dynamic>.from(m['poll_options']??{}),raw=Map<String,dynamic>.from(m['poll_votes']??{});
+    final mine=<String>{for(final e in raw.entries)if(List<String>.from(e.value??const[]).contains(_me))e.key};
+    final total=opts.values.fold<int>(0,(a,v)=>a+(v is num?v.toInt():0));final end=m['poll_closed_at'];
+    final closed=m['poll_closed']==true||(end is Timestamp&&!end.toDate().isAfter(DateTime.now()));
+    return Container(width:300,padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:theme.colorScheme.surfaceContainerHighest.withOpacity(.45),borderRadius:BorderRadius.circular(14)),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[const Icon(Icons.poll_outlined,color:_kAccent),const SizedBox(width:7),const Text('POLL',style:TextStyle(fontWeight:FontWeight.bold,fontSize:11)),
+        const Spacer(),if((m['sender_id']==_me || _isAdmin) && !closed) IconButton(tooltip:'Close poll',visualDensity:VisualDensity.compact,
+          icon:const Icon(Icons.lock_outline,size:18),onPressed:()=>_closePoll(m))]),
+        const SizedBox(height:8),Text((m['text']??'Poll').toString(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w700)),
+        ...opts.entries.map((e){final n=e.value is num?(e.value as num).toInt():0;return InkWell(onTap:closed?null:()=>_votePoll(m,e.key),
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Column(children:[
+            Row(children:[Icon(mine.contains(e.key)?Icons.check_circle:Icons.radio_button_unchecked,size:17,color:_kAccent),const SizedBox(width:8),Expanded(child:Text(e.key)),Text('$n')]),
+            const SizedBox(height:4),LinearProgressIndicator(value:total==0?0:n/total,minHeight:5,color:_kAccent)])));}),
+        Text('$total votes · ${closed?'Closed':(m['poll_anonymous']==true?'Anonymous':'Visible')}',style:TextStyle(fontSize:11,color:theme.hintColor)),
+      ]));
+  }
+
   Widget _buildComposer(ThemeData theme, bool isDark) {
     final iconColor = theme.colorScheme.onSurface.withOpacity(0.55);
     final surface = isDark ? const Color(0xFF1F2C34) : Colors.white;
@@ -4835,6 +4919,16 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                         width: 44,
                         height: 48,
                         child: IconButton(
+                          padding: EdgeInsets.zero,
+                          icon: Icon(Icons.poll_outlined, color: iconColor),
+                          tooltip: 'Create poll',
+                          onPressed: _createPoll,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 44,
+                        height: 48,
+                        child: IconButton(
                           tooltip: 'Attach',
                           padding: EdgeInsets.zero,
                           icon: Icon(Icons.attach_file, color: iconColor),
@@ -4902,33 +4996,56 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         onTap: () => _showSnack('Hold to record, release to send'),
         onLongPressStart: (_) => _startRecording(),
         onLongPressMoveUpdate: (d) {
-          final cancel = d.offsetFromOrigin.dx < -90;
-          if (cancel != _recCancel) setState(() => _recCancel = cancel);
+          if (d.offsetFromOrigin.dy < -70 && !_recLocked) {
+            HapticFeedback.selectionClick();
+            setState(() {
+              _recLocked = true;
+              _recCancel = false;
+            });
+            return;
+          }
+          if (!_recLocked) {
+            final cancel = d.offsetFromOrigin.dx < -90;
+            if (cancel != _recCancel) setState(() => _recCancel = cancel);
+          }
         },
-        onLongPressEnd: (_) => _finishRecording(cancel: _recCancel),
+        onLongPressEnd: (_) {
+          if (!_recLocked) _finishRecording(cancel: _recCancel);
+        },
         child: circle,
       ),
     );
   }
 
   Widget _buildRecordingInner(ThemeData theme) {
-    final bars = List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples);
+    final bars = _ampSamples.isNotEmpty
+        ? List<double>.from(_ampSamples.length > 44 ? _ampSamples.sublist(_ampSamples.length - 44) : _ampSamples)
+        : List<double>.generate(16, (i) => 0.18 + math.sin(DateTime.now().millisecondsSinceEpoch / 150 + i * 0.72).abs() * 0.62);
     final blink = (_ampSamples.length ~/ 6).isEven;
     return SizedBox(
       height: 48,
       child: Row(
         children: [
           const SizedBox(width: 14),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 250),
-            opacity: blink ? 1 : 0.25,
-            child: const Icon(Icons.circle, size: 10, color: Colors.red),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: blink ? 10 : 7,
+            height: blink ? 10 : 7,
+            decoration: BoxDecoration(
+              color: Colors.red,
+              shape: BoxShape.circle,
+              boxShadow: blink
+                  ? [BoxShadow(color: Colors.red.withOpacity(0.45), blurRadius: 8, spreadRadius: 1)]
+                  : const [],
+            ),
           ),
           const SizedBox(width: 8),
           Text(_fmtDur(_recSeconds), style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 12),
           Expanded(
-            child: _recCancel
+            child: _recLocked
+                ? const Text('Recording locked', style: TextStyle(color: _kAccent, fontWeight: FontWeight.w600))
+                : (_recCancel
                 ? const Text('Release to cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600))
                 : (bars.isNotEmpty
                     ? SizedBox(
@@ -4939,11 +5056,31 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                           size: Size.infinite,
                         ),
                       )
-                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)))),
+                    : Text('Recording…', style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6))))),
           ),
+          if (_recLocked) ...[
+            IconButton(
+              tooltip: 'Discard recording',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: true),
+              icon: const Icon(Icons.delete_outline, color: Colors.red, size: 22),
+            ),
+            IconButton(
+              tooltip: 'Publish voice post',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _finishRecording(cancel: false),
+              icon: const Icon(Icons.send_rounded, color: _kAccent, size: 22),
+            ),
+          ] else
           Padding(
             padding: const EdgeInsets.only(right: 14, left: 8),
-            child: Text('◀ slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.45))),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.swipe_left_rounded, size: 15, color: theme.colorScheme.onSurface.withOpacity(0.5)),
+              const SizedBox(width: 3),
+              Text('Slide to cancel', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))),
+              const SizedBox(width: 8),
+              Icon(Icons.swipe_up, size: 15, color: _kAccent), const SizedBox(width: 3), Text('Swipe up to lock', style: TextStyle(fontSize: 11, color: theme.colorScheme.onSurface.withOpacity(0.5))),
+            ]),
           ),
         ],
       ),
@@ -4956,7 +5093,17 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Widget _buildPanel(ThemeData theme, bool isDark) {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
-    if (_activePanel == 'sticker') {
+    if (_activePanel == 'custom') {
+      content = CustomEmojiPanel(uid: _me ?? '', ownerName: _authName ?? 'Admin', onSelected: (token, url) {
+        FormattedInputController.registerCustomEmoji(token, url);
+        final value = _messageController.value;
+        final start = value.selection.isValid ? value.selection.start : value.text.length;
+        final end = value.selection.isValid ? value.selection.end : value.text.length;
+        final next = value.text.replaceRange(start, end, token);
+        _messageController.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: start + token.length));
+        _messageFocus.requestFocus();
+      });
+    } else if (_activePanel == 'sticker') {
       content = _GiphyPanel(key: const ValueKey('giphy_stickers'), isSticker: true, apiKey: _kGiphyApiKey, onSelected: _sendSticker);
     } else if (_activePanel == 'gif') {
       content = _GiphyPanel(key: const ValueKey('giphy_gifs'), isSticker: false, apiKey: _kGiphyApiKey, onSelected: _sendGif);
@@ -5021,7 +5168,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
               borderRadius: BorderRadius.circular(26),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker')]),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker'), tab('Custom', 'custom')]),
           ),
         ),
       ),
@@ -5204,9 +5351,18 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         }),
         _buildListTile(Icons.videocam, Colors.orange, 'Video', 'Pick a video and trim / edit it', onTap: () async {
           Navigator.pop(context);
-          final x = await _picker.pickVideo(source: ImageSource.gallery);
-          if (x == null || !mounted) return;
-          await _editFilesAndSend([_EdSrc.file(File(x.path), isVideo: true)]);
+          final asset = await showLumaGalleryPicker(context, title: 'Choose video', allowVideos: true);
+          if (asset == null || !mounted) return;
+          if (asset.type != AssetType.video) {
+            _showSnack('Please select a video');
+            return;
+          }
+          final file = await asset.originFile;
+          if (file == null) {
+            _showSnack('Could not open selected video');
+            return;
+          }
+          await _editFilesAndSend([_EdSrc.file(file, isVideo: true)]);
         }),
       ],
     );
@@ -5436,7 +5592,7 @@ class _CommentsScreenState extends State<_CommentsScreen> {
       _ctrl.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not send comment: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not send comment: $e'))));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -5451,7 +5607,7 @@ class _CommentsScreenState extends State<_CommentsScreen> {
       await batch.commit();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not delete: $e'))));
       }
     }
   }
@@ -8419,7 +8575,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
         if (r != null) out.add(r);
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(LumaToast.friendlyError('Could not export: $e'))));
     }
     if (mounted) Navigator.pop(context, out);
   }
@@ -9531,11 +9687,16 @@ class _ChannelInfoSheetState extends State<_ChannelInfoSheet> {
   }
 
   Future<void> _changePhoto() async {
-    final x = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (x == null) return;
+    final asset = await showLumaGalleryPicker(context, title: 'Choose channel photo');
+    if (asset == null || !mounted) return;
+    final file = await asset.originFile;
+    if (file == null) {
+      _snack('Could not open selected photo');
+      return;
+    }
     setState(() => _busy = true);
     _snack('Uploading photo...');
-    final url = await CloudinaryService.uploadImage(File(x.path), 'luma/channel_avatars');
+    final url = await CloudinaryService.uploadImage(file, 'luma/channel_avatars');
     if (!mounted) return;
     setState(() => _busy = false);
     if (url == null) {
