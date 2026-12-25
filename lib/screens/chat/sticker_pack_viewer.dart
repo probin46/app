@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 
 const Color _kAccent = Color(0xFF3390EC);
 
@@ -246,6 +247,14 @@ class _StickerPackViewerScreenState extends State<StickerPackViewerScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Share pack link',
+            icon: const Icon(Icons.share_outlined),
+            onPressed: () {
+              final link = 'https://luma-chat-web-telex5.vercel.app/sticker-pack/${widget.packId}';
+              Share.share('Add my Luma sticker pack “$title”: $link', subject: title);
+            },
+          ),
           if (_isMine)
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert),
