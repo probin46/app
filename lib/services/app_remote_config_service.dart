@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 /// The website API verifies Firebase ID tokens and reads the existing Firebase data.
 class AppRemoteConfigService extends ChangeNotifier {
   static const String _endpoint =
-      'https://luma-control-psi.vercel.app/api/mobile/config';
+      'https://luma-chat-web-git-main-telex5.vercel.app/api/mobile/config';
   static const Duration _refreshInterval = Duration(seconds: 20);
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
