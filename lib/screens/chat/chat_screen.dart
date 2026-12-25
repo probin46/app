@@ -1367,7 +1367,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() => _replyingTo = null);
 
     final emojiAssets = <String, String>{};
-    for (final match in RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]').allMatches(text)) { final token = match.group(0)!; final url = FormattedInputController.customEmojiUrls[token]; if (url != null) emojiAssets[token] = url; }
+    for (final match in RegExp(r'\[\[lumaemoji:[^\]]+\]\]').allMatches(text)) { final token = match.group(0)!; final url = FormattedInputController.customEmojiUrls[token]; if (url != null) emojiAssets[token] = url; }
     await _postMessage({
       'text': text,
       'type': 'text',
@@ -3365,7 +3365,7 @@ class _CustomEmojiMessageText extends StatelessWidget {
   final String text; final Map<String,dynamic> assets; final TextStyle style;
   const _CustomEmojiMessageText({required this.text, required this.assets, required this.style});
   @override Widget build(BuildContext context) {
-    final spans = <InlineSpan>[]; final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'); var last = 0;
+    final spans = <InlineSpan>[]; final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]'); var last = 0;
     for (final m in re.allMatches(text)) {
       if (m.start > last) spans.add(TextSpan(text:text.substring(last,m.start),style:style));
       final url = assets[m.group(0)]?.toString();
