@@ -158,3 +158,25 @@ Map<String, String> customEmojiAssetsForText(String text) {
   }
   return assets;
 }
+
+List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
+  final spans = <InlineSpan>[];
+  final re = RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]');
+  var cursor = 0;
+  for (final match in re.allMatches(text)) {
+    if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
+    final token = match.group(0)!;
+    final url = FormattedInputController.customEmojiUrls[token];
+    if (url == null) {
+      spans.add(TextSpan(text: token, style: style));
+    } else {
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
+        url, width: 24, height: 24, fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+      )));
+    }
+    cursor = match.end;
+  }
+  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+  return spans;
+}
