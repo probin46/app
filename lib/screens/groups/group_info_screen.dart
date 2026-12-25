@@ -1323,10 +1323,18 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                               isLessThanOrEqualTo: '$value\uf8ff')
                           .limit(10)
                           .get();
+                      final discoverable = <Map<String, dynamic>>[];
+                      for (final doc in snapshot.docs) {
+                        final privacy = await FirebaseFirestore.instance
+                            .collection('user_settings')
+                            .doc(doc.id)
+                            .get();
+                        if (privacy.data()?['find_by_username'] == false) continue;
+                        discoverable.add({'id': doc.id, ...doc.data()});
+                      }
+                      if (!ctx.mounted) return;
                       setModalState(() {
-                        searchResults = snapshot.docs
-                            .map((doc) => {'id': doc.id, ...doc.data()})
-                            .toList();
+                        searchResults = discoverable;
                       });
                     },
                   ),
