@@ -664,7 +664,7 @@ class _FormatController extends TextEditingController {
       final b = pts[i + 1];
       if (a == b) continue;
       final types = spans.where((s) => s.start <= a && s.end >= b).map((s) => s.type);
-      children.add(TextSpan(text: t.substring(a, b), style: _fmtStyle(types, base, editor: true)));
+      children.addAll(customEmojiInputSpans(t.substring(a, b), _fmtStyle(types, base, editor: true)));
     }
     return TextSpan(style: base, children: children);
   }
@@ -5094,7 +5094,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
     if (_activePanel == 'custom') {
-      content = CustomEmojiPanel(uid: _me ?? '', ownerName: _myName, onSelected: (token, url) {
+      content = CustomEmojiPanel(uid: _me ?? '', ownerName: _authName ?? 'Admin', onSelected: (token, url) {
         FormattedInputController.registerCustomEmoji(token, url);
         final value = _messageController.value;
         final start = value.selection.isValid ? value.selection.start : value.text.length;
