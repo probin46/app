@@ -30,6 +30,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
 import '../../utils/luma_toast.dart';
+import '../chat/custom_emoji_kit.dart';
+import '../chat/rich_composer.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
@@ -1578,8 +1580,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       return;
     }
     _messageController.clear();
+    final emojiAssets = customEmojiAssetsForText(text);
     final id = await _postMessage(
-      {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents},
+      {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents, if (emojiAssets.isNotEmpty) 'custom_emoji_assets': emojiAssets},
       silent: silent,
       scheduleAt: scheduleAt,
     );
@@ -5090,7 +5093,17 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   Widget _buildPanel(ThemeData theme, bool isDark) {
     final bg = isDark ? const Color(0xFF17212B) : Colors.white;
     Widget content;
-    if (_activePanel == 'sticker') {
+    if (_activePanel == 'custom') {
+      content = CustomEmojiPanel(uid: _me ?? '', ownerName: _myName, onSelected: (token, url) {
+        FormattedInputController.registerCustomEmoji(token, url);
+        final value = _messageController.value;
+        final start = value.selection.isValid ? value.selection.start : value.text.length;
+        final end = value.selection.isValid ? value.selection.end : value.text.length;
+        final next = value.text.replaceRange(start, end, token);
+        _messageController.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: start + token.length));
+        _messageFocus.requestFocus();
+      });
+    } else if (_activePanel == 'sticker') {
       content = _GiphyPanel(key: const ValueKey('giphy_stickers'), isSticker: true, apiKey: _kGiphyApiKey, onSelected: _sendSticker);
     } else if (_activePanel == 'gif') {
       content = _GiphyPanel(key: const ValueKey('giphy_gifs'), isSticker: false, apiKey: _kGiphyApiKey, onSelected: _sendGif);
@@ -5155,7 +5168,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
               borderRadius: BorderRadius.circular(26),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker')]),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker'), tab('Custom', 'custom')]),
           ),
         ),
       ),
