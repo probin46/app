@@ -45,6 +45,9 @@ jobs:
           p.write_text(s)
           PY
 
+      - name: Remove generated placeholder widget test
+        run: rm -f test/widget_test.dart
+
       - name: Install Flutter dependencies
         run: flutter pub get
       - name: Analyze Dart source
