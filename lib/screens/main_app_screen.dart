@@ -623,7 +623,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       FirebaseFirestore.instance
           .collection('chats')
           .doc(chatId)
-          .update(<String, dynamic>{'unread_counts.$me': 0}).catchError((_) {});
+          .update(<String, dynamic>{'unread_counts.$me': 0, 'unread_mentions.$me': 0}).catchError((_) {});
     }
     if (mounted) setState(() {});
     _tick.value++;
