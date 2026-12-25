@@ -43,7 +43,7 @@ class _AddContactScreenState extends State<AddContactScreen> {
       final firestore = FirebaseFirestore.instance;
       final results = <Map<String, dynamic>>[];
       final digits = query.replaceAll(RegExp(r'\D'), '');
-      final isPhoneQuery = RegExp(r'^[+\d\s().-]+).hasMatch(query) && digits.length >= 6;
+      final isPhoneQuery = RegExp(r'^[+\d\s().-]+$').hasMatch(query) && digits.length >= 6;
       final usernameQuery = query.startsWith('@') ? query.substring(1) : query;
 
       // Search only through the identifier type the person entered, then
