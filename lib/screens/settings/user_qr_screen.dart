@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:flutter_contacts/flutter_contacts.dart' as flutter_contacts;
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
@@ -79,9 +79,9 @@ class _UserQrScreenState extends State<UserQrScreen> {
       if (phone.isNotEmpty) {
         final permission = await Permission.contacts.request();
         if (permission.isGranted) {
-          final contact = Contact()
+          final contact = flutter_contacts.Contact()
             ..name.first = displayName
-            ..phones = [Phone(phone)];
+            ..phones = [flutter_contacts.Phone(phone)];
           await contact.insert();
         }
       }
