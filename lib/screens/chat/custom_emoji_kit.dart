@@ -132,8 +132,7 @@ class CustomEmojiMessageText extends StatelessWidget {
       final url = (assets[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
       if (url != null && url.isNotEmpty) {
         spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
-          url, width: style.fontSize == null ? 24 : style.fontSize! * 1.55,
-          height: style.fontSize == null ? 24 : style.fontSize! * 1.55, fit: BoxFit.contain,
+          url, width: RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s* fit: BoxFit.contain,
           errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
         )));
       } else {
@@ -148,6 +147,182 @@ class CustomEmojiMessageText extends StatelessWidget {
 
 /// Captures the image URLs associated with custom emoji tokens for durable
 /// cross-device rendering after the message is sent.
+Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
+  final assets = customEmojiAssetsForText(text);
+  final re = RegExp(r'\\[\\[lumaemoji:([^:\\]]+):([^\\]]+)\\]\\]');
+  final missing = <String, Set<String>>{};
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    if (assets.containsKey(token)) continue;
+    missing.putIfAbsent(match.group(1)!, () => <String>{}).add(match.group(2)!);
+  }
+  for (final entry in missing.entries) {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('custom_emoji_packs').doc(entry.key).get();
+      final items = snap.data()?['items'];
+      if (items is! List) continue;
+      for (final raw in items.whereType<Map>()) {
+        final item = Map<String, dynamic>.from(raw);
+        final id = item['id']?.toString();
+        final url = item['url']?.toString();
+        if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
+          assets['[[lumaemoji:${entry.key}:$id]]'] = url;
+        }
+      }
+    } catch (_) {}
+  }
+  return assets;
+}
+
+Map<String, String> customEmojiAssetsForText(String text) {
+  final assets = <String, String>{};
+  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    final url = FormattedInputController.customEmojiUrls[token];
+    if (url != null && url.isNotEmpty) assets[token] = url;
+  }
+  return assets;
+}
+
+List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
+  final spans = <InlineSpan>[];
+  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+  var cursor = 0;
+  for (final match in re.allMatches(text)) {
+    if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
+    final token = match.group(0)!;
+    final url = FormattedInputController.customEmojiUrls[token];
+    if (url == null) {
+      spans.add(TextSpan(text: token, style: style));
+    } else {
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
+        url, width: 24, height: 24, fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+      )));
+    }
+    cursor = match.end;
+  }
+  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+  return spans;
+}
+).hasMatch(text) ? 72 : (style.fontSize == null ? 24 : style.fontSize! * 1.7),
+          height: RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s* fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+        )));
+      } else {
+        spans.add(TextSpan(text: token, style: style));
+      }
+      cursor = match.end;
+    }
+    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+    return RichText(text: TextSpan(style: style, children: spans));
+  }
+}
+
+/// Captures the image URLs associated with custom emoji tokens for durable
+/// cross-device rendering after the message is sent.
+Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
+  final assets = customEmojiAssetsForText(text);
+  final re = RegExp(r'\\[\\[lumaemoji:([^:\\]]+):([^\\]]+)\\]\\]');
+  final missing = <String, Set<String>>{};
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    if (assets.containsKey(token)) continue;
+    missing.putIfAbsent(match.group(1)!, () => <String>{}).add(match.group(2)!);
+  }
+  for (final entry in missing.entries) {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('custom_emoji_packs').doc(entry.key).get();
+      final items = snap.data()?['items'];
+      if (items is! List) continue;
+      for (final raw in items.whereType<Map>()) {
+        final item = Map<String, dynamic>.from(raw);
+        final id = item['id']?.toString();
+        final url = item['url']?.toString();
+        if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
+          assets['[[lumaemoji:${entry.key}:$id]]'] = url;
+        }
+      }
+    } catch (_) {}
+  }
+  return assets;
+}
+
+Map<String, String> customEmojiAssetsForText(String text) {
+  final assets = <String, String>{};
+  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    final url = FormattedInputController.customEmojiUrls[token];
+    if (url != null && url.isNotEmpty) assets[token] = url;
+  }
+  return assets;
+}
+
+List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
+  final spans = <InlineSpan>[];
+  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+  var cursor = 0;
+  for (final match in re.allMatches(text)) {
+    if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
+    final token = match.group(0)!;
+    final url = FormattedInputController.customEmojiUrls[token];
+    if (url == null) {
+      spans.add(TextSpan(text: token, style: style));
+    } else {
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
+        url, width: 24, height: 24, fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+      )));
+    }
+    cursor = match.end;
+  }
+  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+  return spans;
+}
+).hasMatch(text) ? 72 : (style.fontSize == null ? 24 : style.fontSize! * 1.7), fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+        )));
+      } else {
+        spans.add(TextSpan(text: token, style: style));
+      }
+      cursor = match.end;
+    }
+    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+    return RichText(text: TextSpan(style: style, children: spans));
+  }
+}
+
+/// Captures the image URLs associated with custom emoji tokens for durable
+/// cross-device rendering after the message is sent.
+Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
+  final assets = customEmojiAssetsForText(text);
+  final re = RegExp(r'\\[\\[lumaemoji:([^:\\]]+):([^\\]]+)\\]\\]');
+  final missing = <String, Set<String>>{};
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    if (assets.containsKey(token)) continue;
+    missing.putIfAbsent(match.group(1)!, () => <String>{}).add(match.group(2)!);
+  }
+  for (final entry in missing.entries) {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('custom_emoji_packs').doc(entry.key).get();
+      final items = snap.data()?['items'];
+      if (items is! List) continue;
+      for (final raw in items.whereType<Map>()) {
+        final item = Map<String, dynamic>.from(raw);
+        final id = item['id']?.toString();
+        final url = item['url']?.toString();
+        if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
+          assets['[[lumaemoji:${entry.key}:$id]]'] = url;
+        }
+      }
+    } catch (_) {}
+  }
+  return assets;
+}
+
 Map<String, String> customEmojiAssetsForText(String text) {
   final assets = <String, String>{};
   final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
