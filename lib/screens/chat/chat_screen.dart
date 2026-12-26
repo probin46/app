@@ -3473,7 +3473,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ));
     } else if (!hideText && text.isNotEmpty) {
       final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
-      final tw = emojiAssets.isEmpty ? _RichMessageText(
+      final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').hasMatch(text);
+      final tw = !hasCustomEmoji ? _RichMessageText(
         text: text,
         style: TextStyle(color: textColor, fontSize: 15, height: 1.25),
         mentionNames: const [],
