@@ -3136,7 +3136,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (selected) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.3), baseColor);
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
-    final maxW = MediaQuery.of(context).size.width * 0.90;
+    final maxW = MediaQuery.of(context).size.width * 0.92;
     final metaColor = theme.colorScheme.onSurface.withOpacity(0.5);
     final reactions = m['reactions'];
     final hasReactions = reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
@@ -3171,7 +3171,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!textInline && !mediaOnly)
         Align(
           alignment: Alignment.centerRight,
-          child: Padding(padding: const EdgeInsets.only(top: 5, bottom: 1), child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 76), child: Align(alignment: Alignment.centerRight, child: _metaRow(m, isMe, metaColor)))),
+          child: Padding(padding: const EdgeInsets.only(top: 8, bottom: 2), child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 76), child: Align(alignment: Alignment.centerRight, child: _metaRow(m, isMe, metaColor)))),
         ),
     ];
 
