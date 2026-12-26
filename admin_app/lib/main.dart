@@ -230,7 +230,8 @@ class _AdminHomeState extends State<AdminHome> {
   @override void initState() { super.initState(); load(); }
   Future<void> load() async {
     try {
-      final user = FirebaseAuth.instance.currentUser;\n      if (user == null) throw Exception('Owner is signed out. Please sign in again.');
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw Exception('Owner is signed out. Please sign in again.');
       final token = await user.getIdTokenResult(true);
       final claims = token.claims ?? {};
       final r = claims['luma_admin_role']?.toString();
