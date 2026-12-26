@@ -23,7 +23,7 @@ class FormattedInputController extends TextEditingController {
     final hidden = base.copyWith(color: Colors.transparent, fontSize: 0.01, letterSpacing: 0, backgroundColor: Colors.transparent);
     final source = text;
     final onlyEmoji = RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(source.trim());
-    final emojiSize = onlyEmoji ? 62.0 : 32.0;
+    final emojiSize = onlyEmoji ? 70.0 : 36.0;
     final spans = <InlineSpan>[];
 
     void addPlain(String value, TextStyle paint) {
@@ -37,6 +37,7 @@ class FormattedInputController extends TextEditingController {
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Image.network(url, width: emojiSize, height: emojiSize, fit: BoxFit.contain,
+              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) => wasSynchronouslyLoaded || frame != null ? child : SizedBox(width: emojiSize, height: emojiSize, child: const Center(child: CircularProgressIndicator(strokeWidth: 1.5))),
               errorBuilder: (_, __, ___) => SizedBox(width: emojiSize, height: emojiSize)),
           ));
         }
