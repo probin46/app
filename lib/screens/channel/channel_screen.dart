@@ -3814,7 +3814,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             child: CachedNetworkImage(
               key: ValueKey('$url#${_mediaRetry[url] ?? 0}'),
               imageUrl: url,
-              width: 160,
+              width: 220,
               fit: BoxFit.contain,
               errorWidget: (_, __, ___) => _failedMedia(url, height: 100),
             ),
