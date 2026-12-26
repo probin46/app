@@ -1584,6 +1584,15 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     }
     _messageController.clear();
     final emojiAssets = await resolveCustomEmojiAssetsForText(text);
+    if (isCustomEmojiOnlyText(text)) {
+      final token = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').firstMatch(text)?.group(0);
+      final url = token == null ? null : emojiAssets[token];
+      if (token != null && url != null && url.isNotEmpty) {
+        final emojiId = await _postMessage({'type': 'custom_emoji', 'media_type': 'custom_emoji', 'media_url': url, 'custom_emoji_token': token}, silent: silent, scheduleAt: scheduleAt);
+        if (emojiId != null && scheduleAt != null) _showSnack('Post scheduled for ${DateFormat('MMM d, HH:mm').format(scheduleAt)}');
+        return;
+      }
+    }
     final id = await _postMessage(
       {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents, if (emojiAssets.isNotEmpty) 'custom_emoji_assets': emojiAssets},
       silent: silent,
@@ -3807,6 +3816,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         break;
       case 'audio':
         if (url != null) out.add(_buildAudioBubble(m, theme));
+        break;
+      case 'custom_emoji':
+        if (url != null) out.add(Center(child: CachedNetworkImage(imageUrl: url, width: 112, height: 112, fit: BoxFit.contain, errorWidget: (_, __, ___) => const SizedBox(width: 112, height: 112, child: Icon(Icons.broken_image_outlined)))));
         break;
       case 'sticker':
         if (url != null) {
