@@ -649,7 +649,7 @@ class _FormatController extends TextEditingController {
   @override
   TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
     final t = text;
-    if (spans.isEmpty || t.isEmpty) {
+    if (t.isEmpty) {
       return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
     }
     final base = style ?? const TextStyle();
