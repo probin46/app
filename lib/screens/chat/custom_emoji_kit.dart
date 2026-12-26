@@ -124,28 +124,42 @@ class CustomEmojiMessageText extends StatelessWidget {
   final TextStyle style;
   const CustomEmojiMessageText({super.key, required this.text, required this.assets, required this.style});
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _render(Map<String, dynamic> resolved) {
     final spans = <InlineSpan>[];
     final onlyEmoji = _customEmojiOnly.hasMatch(text);
-    final size = onlyEmoji ? 68.0 : (style.fontSize ?? 15.0) * 1.8;
+    final size = onlyEmoji ? 76.0 : (style.fontSize ?? 15.0) * 1.8;
     var cursor = 0;
     for (final match in _customEmojiToken.allMatches(text)) {
       if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
       final token = match.group(0)!;
-      final url = (assets[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
+      final url = (assets[token] ?? resolved[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
       if (url != null && url.isNotEmpty) {
-        spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
-          url, width: size, height: size, fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => SizedBox(width: size, height: size),
+        spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1),
+          child: Image.network(url, width: size, height: size, fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => SizedBox(width: size, height: size, child: const Icon(Icons.emoji_emotions_outlined, size: 22))),
         )));
       } else {
-        spans.add(TextSpan(text: token, style: style));
+        // Never expose internal pack/item IDs in the visible message if an asset
+        // is temporarily unavailable.
+        spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle,
+          child: SizedBox(width: size, height: size, child: const Center(child: Icon(Icons.auto_awesome, size: 22)))));
       }
       cursor = match.end;
     }
     if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
     return RichText(text: TextSpan(style: style, children: spans));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final needsLookup = _customEmojiToken.allMatches(text).any((m) =>
+      assets[m.group(0)] == null && FormattedInputController.customEmojiUrls[m.group(0)] == null);
+    if (!needsLookup) return _render(const {});
+    return FutureBuilder<Map<String, String>>(
+      future: resolveCustomEmojiAssetsForText(text),
+      builder: (context, snapshot) => _render(snapshot.data ?? const {}),
+    );
   }
 }
 
