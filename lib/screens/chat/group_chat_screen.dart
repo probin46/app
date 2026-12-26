@@ -2782,7 +2782,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       textTop: textTop,
     );
 
-    final noBubble = (const ['image', 'video', 'gif', 'location', 'live_location'].contains(type) ||
+    final noBubble = (const ['image', 'video', 'gif', 'sticker', 'custom_emoji', 'location', 'live_location'].contains(type) ||
         (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     Widget bubble;
@@ -2834,7 +2834,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       kids.addAll(contents);
       if (!bareMedia && !inlineMeta) {
         kids.add(Padding(
-          padding: const EdgeInsets.fromLTRB(12, 5, 12, 7),
+          padding: const EdgeInsets.fromLTRB(14, 7, 14, 9),
           child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 76), child: Align(alignment: Alignment.centerRight, child: metaRow())),
         ));
       }
@@ -4596,6 +4596,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           ));
         }
         break;
+      case 'custom_emoji':
+        if (url != null) out.add(Center(child: CachedNetworkImage(imageUrl: url, width: 144, height: 144, fit: BoxFit.contain, errorWidget: (_, __, ___) => const SizedBox(width: 144, height: 144, child: Icon(Icons.broken_image_outlined)))));
+        break;
       case 'sticker':
         if (url != null) {
           out.add(GestureDetector(
@@ -4605,7 +4608,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               height: 250,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 380, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 420, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
