@@ -11091,10 +11091,3 @@ class _GiphyPanelState extends State<_GiphyPanel> {
     );
   }
 }
-).hasMatch(text.trim()) ? 68 : 28,height: RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*))));
-      last = m.end;
-    }
-    if (last < text.length) spans.add(TextSpan(text:text.substring(last),style:style));
-    return RichText(text:TextSpan(style:style,children:spans));
-  }
-}
