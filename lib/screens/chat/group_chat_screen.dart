@@ -158,6 +158,10 @@ String _previewOf(Map<String, dynamic>? m) {
       return 'GIF';
     case 'sticker':
       return 'Sticker';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
     case 'file':
       return '📎 ${m['file_name'] ?? 'File'}';
     case 'location':
@@ -1154,6 +1158,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     setState(() => _replyingTo = null);
 
     final emojiAssets = await resolveCustomEmojiAssetsForText(text);
+    if (isCustomEmojiOnlyText(text)) {
+      final token = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').firstMatch(text)?.group(0);
+      final url = token == null ? null : emojiAssets[token];
+      if (token != null && url != null && url.isNotEmpty) {
+        await _postMessage({'type': 'custom_emoji', 'media_type': 'custom_emoji', 'media_url': url, 'custom_emoji_token': token});
+        return;
+      }
+    }
     await _postMessage({
       'text': text,
       'type': 'text',
@@ -4593,7 +4605,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               height: 250,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 320, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 380, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
