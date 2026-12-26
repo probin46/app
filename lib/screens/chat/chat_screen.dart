@@ -305,7 +305,7 @@ class _CustomEmojiMessageText extends StatelessWidget {
     final spans = <InlineSpan>[];
     final tokenPattern = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
     final onlyEmoji = RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text.trim());
-    final size = onlyEmoji ? 68.0 : 28.0;
+    final size = onlyEmoji ? 84.0 : 30.0;
     var last = 0;
     for (final match in tokenPattern.allMatches(text)) {
       if (match.start > last) spans.add(TextSpan(text: text.substring(last, match.start), style: style));
@@ -3175,7 +3175,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (selected) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.3), baseColor);
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
-    final maxW = MediaQuery.of(context).size.width * 0.82;
+    final maxW = MediaQuery.of(context).size.width * 0.86;
     final metaColor = theme.colorScheme.onSurface.withOpacity(0.5);
     final reactions = m['reactions'];
     final hasReactions = reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
@@ -3248,7 +3248,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(16, 10, 16, 10)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(17, 11, 17, 11)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3440,7 +3440,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 210, loops: 5)
+                  ? StickerGif(url: url, size: 250, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
