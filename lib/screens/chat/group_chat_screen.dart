@@ -1110,7 +1110,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   if (!system) {
     // 2. Update chat preview & unread counts
     final updates = <Object, Object?>{
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     };
@@ -1152,11 +1152,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     _stopTyping();
     setState(() => _replyingTo = null);
 
+    final emojiAssets = await resolveCustomEmojiAssetsForText(text);
     await _postMessage({
       'text': text,
       'type': 'text',
       'media_type': 'text',
-      if ((await resolveCustomEmojiAssetsForText(text)).isNotEmpty) 'custom_emoji_assets': await resolveCustomEmojiAssetsForText(text),
+      if (emojiAssets.isNotEmpty) 'custom_emoji_assets': emojiAssets,
       if (replyId != null) 'reply_to': replyId,
       if (reply != null) 'reply_to_content': _stripFormatting(_previewOf(reply)),
       if (reply != null) 'reply_to_sender': _nameOf(reply['sender_id']?.toString()),
@@ -4591,7 +4592,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               height: 120,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 150, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 190, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
