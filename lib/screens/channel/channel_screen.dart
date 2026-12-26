@@ -649,7 +649,7 @@ class _FormatController extends TextEditingController {
   @override
   TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
     final t = text;
-    if (spans.isEmpty || t.isEmpty) {
+    if (t.isEmpty) {
       return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
     }
     final base = style ?? const TextStyle();
@@ -3322,7 +3322,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final forwarded = m['forwarded_from'] != null;
     final screenW = MediaQuery.of(context).size.width;
     final sideW = 52 + (_multiSelectMode ? 30 : 0);
-    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 280.0 : 300.0);
+    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 320.0 : 300.0);
 
     Widget media;
     if (type == 'sticker') {
