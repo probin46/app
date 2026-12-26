@@ -3818,7 +3818,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         if (url != null) out.add(_buildAudioBubble(m, theme));
         break;
       case 'custom_emoji':
-        if (url != null) out.add(Center(child: CachedNetworkImage(imageUrl: url, width: 112, height: 112, fit: BoxFit.contain, errorWidget: (_, __, ___) => const SizedBox(width: 112, height: 112, child: Icon(Icons.broken_image_outlined)))));
+        if (url != null) out.add(Center(child: CachedNetworkImage(imageUrl: url, width: 144, height: 144, fit: BoxFit.contain, errorWidget: (_, __, ___) => const SizedBox(width: 144, height: 144, child: Icon(Icons.broken_image_outlined)))));
         break;
       case 'sticker':
         if (url != null) {
@@ -3826,7 +3826,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             child: CachedNetworkImage(
               key: ValueKey('$url#${_mediaRetry[url] ?? 0}'),
               imageUrl: url,
-              width: 220,
+              width: 260,
               fit: BoxFit.contain,
               errorWidget: (_, __, ___) => _failedMedia(url, height: 100),
             ),
