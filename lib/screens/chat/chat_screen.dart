@@ -223,6 +223,8 @@ String _previewOf(Map<String, dynamic>? m) {
       return 'Sticker';
     case 'custom_emoji':
       return '✨ Custom emoji';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
     case 'file':
       return '📎 ${m['file_name'] ?? 'File'}';
     case 'location':
@@ -3213,7 +3215,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
-    final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
+    final noBubble = (const ['image', 'video', 'gif', 'sticker', 'custom_emoji', 'location', 'live_location'].contains(type) ||
         (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     if (!noBubble && type == 'text') {
