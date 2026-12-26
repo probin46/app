@@ -4627,7 +4627,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
       final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
       final textStyle = TextStyle(color: textColor, fontSize: 15.5, height: 1.25);
-      final rich = emojiAssets.isEmpty
+      final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').hasMatch(text);
+      final rich = !hasCustomEmoji
           ? _RichMessageText(text: text, style: textStyle, mentionNames: names, mentionColor: _kAccent, linkColor: _kAccent, trailingSpace: inlineMeta != null ? metaW : 0)
           : CustomEmojiMessageText(text: text, assets: emojiAssets, style: textStyle);
       out.add(Padding(
