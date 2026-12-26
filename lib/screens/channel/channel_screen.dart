@@ -163,7 +163,7 @@ String _previewOf(Map<String, dynamic>? m) {
       return (m['content'] ?? m['text'] ?? '').toString();
     default:
       final t = (m['text'] ?? '').toString();
-      return t.isEmpty ? 'Message' : t;
+      return t.isEmpty ? 'Message' : t.replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), 'Custom emoji');
   }
 }
 
@@ -3321,7 +3321,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final forwarded = m['forwarded_from'] != null;
     final screenW = MediaQuery.of(context).size.width;
     final sideW = 52 + (_multiSelectMode ? 30 : 0);
-    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 190.0 : 280.0);
+    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 210.0 : 300.0);
 
     Widget media;
     if (type == 'sticker') {
@@ -5142,22 +5142,20 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
   }
 
   Widget _buildPanelTabs(ThemeData theme, bool isDark) {
-    Widget tab(String label, String key) {
+    Widget tab(IconData icon, String key) {
       final selected = _activePanel == key;
       return GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: () => setState(() => _activePanel = key),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+          width: 54,
+          height: 42,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
             color: selected ? (isDark ? const Color(0xFF2B394A) : const Color(0xFFE9E9EC)) : Colors.transparent,
             borderRadius: BorderRadius.circular(22),
           ),
-          child: Text(label,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurface.withOpacity(0.55),
-              )),
+          child: Icon(icon, size: 22, color: selected ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55)),
         ),
       );
     }
@@ -5174,7 +5172,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
               borderRadius: BorderRadius.circular(26),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker'), tab('Custom', 'custom')]),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [tab(Icons.emoji_emotions_outlined, 'emoji'), tab(Icons.gif, 'gif'), tab(Icons.sticky_note_2_outlined, 'sticker'), tab(Icons.auto_awesome, 'custom')]),
           ),
         ),
       ),
