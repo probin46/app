@@ -4588,11 +4588,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           out.add(GestureDetector(
             onTap: _multiSelectMode ? null : () => _showStickerPack(m),
             child: SizedBox(
-              width: 120,
-              height: 120,
+              width: 160,
+              height: 160,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 190, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 250, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
