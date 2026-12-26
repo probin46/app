@@ -2678,7 +2678,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
     final screenW = MediaQuery.of(context).size.width;
-    final maxW = math.min(screenW * 0.78, 340.0);
+    final maxW = math.min(screenW * 0.84, 360.0);
     final mediaW = math.min(screenW * 0.60, 250.0);
     final nameColor = _colorForUid(senderId);
     final role = senderId != null ? _roleOf(senderId) : 'member';
