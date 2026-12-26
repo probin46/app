@@ -1667,7 +1667,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     final isOnline = isDirect && otherUserId != null && _isUserOnline(_userCache[otherUserId]);
 
     final isSticker = lastMessage.toString().toLowerCase().contains('sticker');
-    final previewText = isBlockedByMe ? 'Blocked' : isSticker ? '🌟 Sticker' : lastMessage.toString().replaceAllMapped(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), (_) => '✨');
+    final previewText = isBlockedByMe ? 'Blocked' : isSticker ? '🌟 Sticker' : lastMessage.toString().replaceAll(RegExp(r'\[\[lumaemoji:[^\]]*\]\]'), '✨');
 
     final tile = InkWell(
       onTap: () {
