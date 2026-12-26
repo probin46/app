@@ -183,6 +183,7 @@ Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
         final url = item['url']?.toString();
         if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
           assets['[[lumaemoji:${entry.key}:$id]]'] = url;
+          FormattedInputController.registerCustomEmoji('[[lumaemoji:${entry.key}:$id]]', url);
         }
       }
     } catch (_) {}
