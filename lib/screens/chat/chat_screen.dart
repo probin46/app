@@ -221,6 +221,10 @@ String _previewOf(Map<String, dynamic>? m) {
       return 'GIF';
     case 'sticker':
       return 'Sticker';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
     case 'file':
       return '📎 ${m['file_name'] ?? 'File'}';
     case 'location':
@@ -1368,6 +1372,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() => _replyingTo = null);
 
     final emojiAssets = await resolveCustomEmojiAssetsForText(text);
+    if (isCustomEmojiOnlyText(text)) {
+      final token = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').firstMatch(text)?.group(0);
+      final url = token == null ? null : emojiAssets[token];
+      if (token != null && url != null && url.isNotEmpty) {
+        await _postMessage({'type': 'custom_emoji', 'media_type': 'custom_emoji', 'media_url': url, 'custom_emoji_token': token});
+        return;
+      }
+    }
     await _postMessage({
       'text': text,
       'type': 'text',
@@ -3144,7 +3156,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final type = (m['type'] ?? m['media_type'] ?? 'text').toString();
     final text = (m['text'] ?? '').toString();
     final hasHeader = m['reply_to'] != null || m['forwarded_from'] != null;
-    final mediaOnly = (type == 'image' || type == 'video' || type == 'gif') && text.isEmpty && !hasHeader && m['view_once'] != true;
+    final mediaOnly = (type == 'image' || type == 'video' || type == 'gif' || type == 'custom_emoji') && text.isEmpty && !hasHeader && m['view_once'] != true;
     final textInline = false;
     final metaW = 34.0 + (isMe ? 18 : 0) + (m['edited'] == true ? 32 : 0) + (m['expires_at'] != null ? 14 : 0);
 
@@ -3203,7 +3215,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
-    final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
+    final noBubble = (const ['image', 'video', 'gif', 'sticker', 'custom_emoji', 'location', 'live_location'].contains(type) ||
         (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     if (!noBubble && type == 'text') {
@@ -3213,7 +3225,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(17, 14, 17, 14)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(19, 15, 19, 13)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3389,6 +3401,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       case 'audio':
         if (url != null) media.add(_buildAudioBubble(m, isMe, theme));
         break;
+      case 'custom_emoji':
+        if (url != null) media.add(Image.network(url, width: 112, height: 112, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox(width: 112, height: 112, child: Icon(Icons.broken_image_outlined))));
+        break;
       case 'sticker':
       case 'gif':
         if (url != null) {
@@ -3405,7 +3420,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 320, loops: 5)
+                  ? StickerGif(url: url, size: 380, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
