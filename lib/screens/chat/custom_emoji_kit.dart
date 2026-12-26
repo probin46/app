@@ -127,7 +127,7 @@ class CustomEmojiMessageText extends StatelessWidget {
   Widget _render(Map<String, dynamic> resolved) {
     final spans = <InlineSpan>[];
     final onlyEmoji = _customEmojiOnly.hasMatch(text);
-    final size = onlyEmoji ? 76.0 : (style.fontSize ?? 15.0) * 1.8;
+    final size = onlyEmoji ? 88.0 : (style.fontSize ?? 15.0) * 1.9;
     var cursor = 0;
     for (final match in _customEmojiToken.allMatches(text)) {
       if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
