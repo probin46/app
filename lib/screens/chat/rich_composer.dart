@@ -68,7 +68,7 @@ class FormattedInputController extends TextEditingController {
       case '__': return base.copyWith(fontStyle: FontStyle.italic);
       case '~~': return base.copyWith(decoration: TextDecoration.lineThrough);
       case '++': return base.copyWith(decoration: TextDecoration.underline);
-      case String.fromCharCode(96): return base.copyWith(fontFamily: 'monospace', backgroundColor: Colors.grey.withOpacity(0.25));
+      case '\u0060': return base.copyWith(fontFamily: 'monospace', backgroundColor: Colors.grey.withOpacity(0.25));
       case '||': return base.copyWith(color: Colors.transparent, backgroundColor: Colors.grey.withOpacity(0.6));
       default: return base;
     }
