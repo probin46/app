@@ -152,6 +152,8 @@ String _previewOf(Map<String, dynamic>? m) {
       return 'GIF';
     case 'sticker':
       return 'Sticker';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
     case 'file':
       return '📎 ${m['file_name'] ?? 'File'}';
     case 'location':
@@ -3812,7 +3814,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             child: CachedNetworkImage(
               key: ValueKey('$url#${_mediaRetry[url] ?? 0}'),
               imageUrl: url,
-              width: 160,
+              width: 220,
               fit: BoxFit.contain,
               errorWidget: (_, __, ___) => _failedMedia(url, height: 100),
             ),
