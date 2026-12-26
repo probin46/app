@@ -204,7 +204,7 @@ String _stripFormatting(String s) {
       .replaceAllMapped(RegExp(r'`(.+?)`', dotAll: true), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'\|\|(.+?)\|\|', dotAll: true), (m) => '▒▒▒')
       .replaceAll('\n', ' ')
-      .replaceAllMapped(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), (_) => '✨');
+      .replaceAllMapped(RegExp(r'\[\[lumaemoji:.*?\]\]'), (_) => '✨');
 }
 
 String _previewOf(Map<String, dynamic>? m) {
@@ -3183,7 +3183,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!textInline && !mediaOnly)
         Align(
           alignment: Alignment.centerRight,
-          child: Padding(padding: const EdgeInsets.only(top: 8, bottom: 2), child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 76), child: Align(alignment: Alignment.centerRight, child: _metaRow(m, isMe, metaColor)))),
+          child: Padding(padding: const EdgeInsets.only(top: 6, bottom: 2), child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 88), child: Align(alignment: Alignment.centerRight, child: Padding(padding: const EdgeInsets.only(top: 2), child: _metaRow(m, isMe, metaColor))))),
         ),
     ];
 
@@ -3225,7 +3225,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(19, 15, 19, 13)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(23, 18, 23, 16)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3402,7 +3402,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (url != null) media.add(_buildAudioBubble(m, isMe, theme));
         break;
       case 'custom_emoji':
-        if (url != null) media.add(Image.network(url, width: 112, height: 112, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox(width: 112, height: 112, child: Icon(Icons.broken_image_outlined))));
+        if (url != null) media.add(Image.network(url, width: 176, height: 176, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox(width: 176, height: 176, child: Icon(Icons.broken_image_outlined))));
         break;
       case 'sticker':
       case 'gif':
@@ -3420,7 +3420,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 380, loops: 5)
+                  ? StickerGif(url: url, size: 440, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
