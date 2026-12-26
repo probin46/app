@@ -1110,7 +1110,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   if (!system) {
     // 2. Update chat preview & unread counts
     final updates = <Object, Object?>{
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     };
@@ -2769,7 +2769,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
 
     final noBubble = (const ['image', 'video', 'gif', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*$').hasMatch(text))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text))) &&
         m['view_once'] != true;
     Widget bubble;
     if (isSticker) {
