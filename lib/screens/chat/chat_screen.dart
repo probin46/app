@@ -3249,7 +3249,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(14, 8, 14, 8)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(16, 10, 16, 10)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3441,7 +3441,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 170, loops: 5)
+                  ? StickerGif(url: url, size: 210, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
@@ -3481,7 +3481,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         mentionColor: _kAccent,
         linkColor: _kAccent,
         trailingPad: inlinePad,
-      ) : _CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 15, height: 1.25));
+      ) : CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 15, height: 1.25));
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
         child: inlineMeta != null ? Stack(children: [tw, Positioned(right: 0, bottom: 0, child: inlineMeta)]) : tw,
