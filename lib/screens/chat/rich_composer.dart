@@ -24,7 +24,7 @@ class FormattedInputController extends TextEditingController {
     );
     final src = text;
     final spans = <InlineSpan>[];
-    final onlyCustomEmoji = RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*
+    final onlyCustomEmoji = RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(src.trim());
     var last = 0;
     for (final m in _re.allMatches(src)) {
       if (m.start > last) addPlain(src.substring(last, m.start));
