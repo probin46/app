@@ -3832,7 +3832,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       final textStyle = TextStyle(color: theme.colorScheme.onSurface, fontSize: 15.5, height: 1.3);
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 6),
-        child: emojiAssets.isEmpty
+        child: !RegExp(r'\[\[lumaemoji:[^\]]+\]\]').hasMatch(text)
             ? _CollapsibleText(
                 text: text,
                 entities: m['entities'] is List ? _spansFromEntities(m['entities'], text.length) : null,
