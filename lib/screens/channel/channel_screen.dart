@@ -5157,7 +5157,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             color: selected ? (isDark ? const Color(0xFF2B394A) : const Color(0xFFE9E9EC)) : Colors.transparent,
             borderRadius: BorderRadius.circular(22),
           ),
-          child: Icon(icon, size: 22, color: selected ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55)),
+          child: Tooltip(message: key == 'gif' ? 'GIF' : key[0].toUpperCase() + key.substring(1), child: Icon(icon, size: 22, color: selected ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55))),
         ),
       );
     }
