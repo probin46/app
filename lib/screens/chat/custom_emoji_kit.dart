@@ -8,6 +8,9 @@ import 'package:uuid/uuid.dart';
 import '../../services/cloudinary_service.dart';
 import 'rich_composer.dart';
 
+final RegExp _customEmojiToken = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+final RegExp _customEmojiOnly = RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$');
+
 class CustomEmojiPanel extends StatefulWidget {
   final String uid, ownerName;
   final void Function(String token, String url) onSelected;
@@ -101,8 +104,8 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
                   children: items.map((e) {
                     final item = Map<String,dynamic>.from(e);
                     final token = '[[lumaemoji:$id:${item['id']}]]'; final url = (item['url'] ?? '').toString();
-                    return GestureDetector(onTap: () => widget.onSelected(token, url),
-                      child: SizedBox(width: 52, height: 52, child: Image.network(url, fit: BoxFit.contain,
+                    return GestureDetector(onTap: () { FormattedInputController.registerCustomEmoji(token, url); widget.onSelected(token, url); },
+                      child: SizedBox(width: 58, height: 58, child: Image.network(url, fit: BoxFit.contain,
                         errorBuilder: (_,__,___) => const Icon(Icons.broken_image))));
                   }).toList())),
                 const Divider(height: 16),
@@ -113,8 +116,8 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
   }
 }
 
-/// Builds the inline text shown in message bubbles, resolving each token from
-/// the message's persisted asset map (works on every recipient device).
+/// Resolves persisted custom emoji tokens into image spans. A token on its own
+/// is rendered as a large, bubble-free emoji; inline tokens remain text-sized.
 class CustomEmojiMessageText extends StatelessWidget {
   final String text;
   final Map<String, dynamic> assets;
@@ -124,17 +127,17 @@ class CustomEmojiMessageText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spans = <InlineSpan>[];
-    final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+    final onlyEmoji = _customEmojiOnly.hasMatch(text);
+    final size = onlyEmoji ? 68.0 : (style.fontSize ?? 15.0) * 1.8;
     var cursor = 0;
-    for (final match in re.allMatches(text)) {
+    for (final match in _customEmojiToken.allMatches(text)) {
       if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
       final token = match.group(0)!;
       final url = (assets[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
       if (url != null && url.isNotEmpty) {
         spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
-          url, width: style.fontSize == null ? 24 : style.fontSize! * 1.55,
-          height: style.fontSize == null ? 24 : style.fontSize! * 1.55, fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+          url, width: size, height: size, fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => SizedBox(width: size, height: size),
         )));
       } else {
         spans.add(TextSpan(text: token, style: style));
@@ -146,12 +149,36 @@ class CustomEmojiMessageText extends StatelessWidget {
   }
 }
 
-/// Captures the image URLs associated with custom emoji tokens for durable
-/// cross-device rendering after the message is sent.
+Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
+  final assets = customEmojiAssetsForText(text);
+  final re = RegExp(r'\[\[lumaemoji:([^:\]]+):([^\]]+)\]\]');
+  final missing = <String, Set<String>>{};
+  for (final match in re.allMatches(text)) {
+    final token = match.group(0)!;
+    if (assets.containsKey(token)) continue;
+    missing.putIfAbsent(match.group(1)!, () => <String>{}).add(match.group(2)!);
+  }
+  for (final entry in missing.entries) {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('custom_emoji_packs').doc(entry.key).get();
+      final items = snap.data()?['items'];
+      if (items is! List) continue;
+      for (final raw in items.whereType<Map>()) {
+        final item = Map<String, dynamic>.from(raw);
+        final id = item['id']?.toString();
+        final url = item['url']?.toString();
+        if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
+          assets['[[lumaemoji:${entry.key}:$id]]'] = url;
+        }
+      }
+    } catch (_) {}
+  }
+  return assets;
+}
+
 Map<String, String> customEmojiAssetsForText(String text) {
   final assets = <String, String>{};
-  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
-  for (final match in re.allMatches(text)) {
+  for (final match in _customEmojiToken.allMatches(text)) {
     final token = match.group(0)!;
     final url = FormattedInputController.customEmojiUrls[token];
     if (url != null && url.isNotEmpty) assets[token] = url;
@@ -161,9 +188,10 @@ Map<String, String> customEmojiAssetsForText(String text) {
 
 List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
   final spans = <InlineSpan>[];
-  final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+  final onlyEmoji = _customEmojiOnly.hasMatch(text);
+  final size = onlyEmoji ? 52.0 : (style.fontSize ?? 15.0) * 1.8;
   var cursor = 0;
-  for (final match in re.allMatches(text)) {
+  for (final match in _customEmojiToken.allMatches(text)) {
     if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
     final token = match.group(0)!;
     final url = FormattedInputController.customEmojiUrls[token];
@@ -171,8 +199,8 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
       spans.add(TextSpan(text: token, style: style));
     } else {
       spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
-        url, width: 24, height: 24, fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const SizedBox(width: 20, height: 20),
+        url, width: size, height: size, fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => SizedBox(width: size, height: size),
       )));
     }
     cursor = match.end;
