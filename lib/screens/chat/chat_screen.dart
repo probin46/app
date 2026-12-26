@@ -295,19 +295,42 @@ class _ChatChoice {
 // SCREEN
 // ═══════════════════════════════════════════════════════════════════════════
 class _CustomEmojiMessageText extends StatelessWidget {
-  final String text; final Map<String,dynamic> assets; final TextStyle style;
+  final String text;
+  final Map<String, dynamic> assets;
+  final TextStyle style;
   const _CustomEmojiMessageText({required this.text, required this.assets, required this.style});
-  @override Widget build(BuildContext context) {
-    final spans = <InlineSpan>[]; final re = RegExp(r'\[\[lumaemoji:[^\]]+\]\]'); var last = 0;
-    for (final m in re.allMatches(text)) {
-      if (m.start > last) spans.add(TextSpan(text:text.substring(last,m.start),style:style));
-      final url = assets[m.group(0)]?.toString();
-      if (url != null && url.isNotEmpty) spans.add(WidgetSpan(alignment:PlaceholderAlignment.middle,
-        child:Padding(padding:const EdgeInsets.symmetric(horizontal:1),child:Image.network(url,width: RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*))));
-      last = m.end;
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = <InlineSpan>[];
+    final tokenPattern = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
+    final onlyEmoji = RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text.trim());
+    final size = onlyEmoji ? 68.0 : 28.0;
+    var last = 0;
+    for (final match in tokenPattern.allMatches(text)) {
+      if (match.start > last) spans.add(TextSpan(text: text.substring(last, match.start), style: style));
+      final url = assets[match.group(0)]?.toString();
+      if (url != null && url.isNotEmpty) {
+        spans.add(WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: Image.network(
+              url,
+              width: size,
+              height: size,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => SizedBox(width: size, height: size),
+            ),
+          ),
+        ));
+      } else {
+        spans.add(TextSpan(text: match.group(0), style: style));
+      }
+      last = match.end;
     }
-    if (last < text.length) spans.add(TextSpan(text:text.substring(last),style:style));
-    return RichText(text:TextSpan(style:style,children:spans));
+    if (last < text.length) spans.add(TextSpan(text: text.substring(last), style: style));
+    return RichText(text: TextSpan(style: style, children: spans));
   }
 }
 
