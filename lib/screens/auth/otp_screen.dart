@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart' show AuraAuthProvider;
 import '../../services/app_localizations.dart';
+import '../../utils/luma_toast.dart';
 import 'email_verification_screen.dart';
 
 class OtpScreen extends StatefulWidget {
