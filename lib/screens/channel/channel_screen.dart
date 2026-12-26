@@ -133,7 +133,7 @@ String _stripFormatting(String s) {
       .replaceAllMapped(RegExp(r'`(.+?)`', dotAll: true), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'\|\|(.+?)\|\|', dotAll: true), (m) => '▒▒▒')
       .replaceAll('\n', ' ')
-      .replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨');
+      .replaceAllMapped(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), (_) => '✨');
 }
 
 String _previewOf(Map<String, dynamic>? m) {
@@ -3322,7 +3322,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final forwarded = m['forwarded_from'] != null;
     final screenW = MediaQuery.of(context).size.width;
     final sideW = 52 + (_multiSelectMode ? 30 : 0);
-    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 240.0 : 300.0);
+    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 280.0 : 300.0);
 
     Widget media;
     if (type == 'sticker') {
@@ -3330,6 +3330,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
         key: ValueKey('$url#${_mediaRetry[url] ?? 0}'),
         imageUrl: url,
         width: maxW,
+        height: maxW,
         fit: BoxFit.contain,
         placeholder: (_, __) => SizedBox(width: maxW, height: maxW, child: const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))),
         errorWidget: (_, __, ___) => SizedBox(width: maxW, child: _failedMedia(url, height: 110)),
