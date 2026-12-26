@@ -32,7 +32,7 @@ class FormattedInputController extends TextEditingController {
         if (match.start > cursor) spans.add(TextSpan(text: value.substring(cursor, match.start), style: paint));
         final url = customEmojiUrls[match.group(0)];
         if (url == null || url.isEmpty) {
-          spans.add(TextSpan(text: match.group(0), style: paint));
+          spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: SizedBox(width: emojiSize, height: emojiSize, child: const Center(child: Icon(Icons.auto_awesome, size: 18)))));
         } else {
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
