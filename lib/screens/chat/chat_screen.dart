@@ -3153,7 +3153,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (selected) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.3), baseColor);
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
-    final maxW = MediaQuery.of(context).size.width * 0.76;
+    final maxW = MediaQuery.of(context).size.width * 0.82;
     final metaColor = theme.colorScheme.onSurface.withOpacity(0.5);
     final reactions = m['reactions'];
     final hasReactions = reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
@@ -3221,12 +3221,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-            (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*$').hasMatch(text))) ||
         m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(12, 7, 12, 7)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(14, 8, 14, 8)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -5420,8 +5420,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(icon, size: 18, color: c),
-              const SizedBox(width: 6),
-              Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c)),
+
             ]),
           ),
         ),
@@ -5429,10 +5428,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     return Row(children: [
-      tab(Icons.emoji_emotions_outlined, 'Emoji', 'emoji'),
-      tab(Icons.gif, 'GIFs', 'gif'),
-      tab(Icons.sticky_note_2_outlined, 'Stickers', 'sticker'),
-      tab(Icons.auto_awesome, 'Custom', 'custom'),
+      tab(Icons.emoji_emotions_outlined, '', 'emoji'),
+      tab(Icons.gif, '', 'gif'),
+      tab(Icons.sticky_note_2_outlined, '', 'sticker'),
+      tab(Icons.auto_awesome, '', 'custom'),
     ]);
   }
 
@@ -7342,7 +7341,7 @@ class _GiphyPanelState extends State<_GiphyPanel> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 120, loops: 5)
+                  ? StickerGif(url: url, size: 170, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
