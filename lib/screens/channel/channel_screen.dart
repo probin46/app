@@ -1560,7 +1560,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     });
     if (scheduleAt == null) {
       _chatRef.update({
-        'last_message': _stripFormatting(_previewOf(payload)),
+        'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨'),
         'last_message_at': FieldValue.serverTimestamp(),
         'last_message_sender_id': me,
       }).catchError((_) {});
@@ -1580,7 +1580,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       return;
     }
     _messageController.clear();
-    final emojiAssets = customEmojiAssetsForText(text);
+    final emojiAssets = await resolveCustomEmojiAssetsForText(text);
     final id = await _postMessage(
       {'text': text, 'type': 'text', 'media_type': 'text', 'entities': ents, if (emojiAssets.isNotEmpty) 'custom_emoji_assets': emojiAssets},
       silent: silent,
@@ -1600,7 +1600,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       await _msgDoc(id).update({'text': text, 'entities': ents, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
       _writeAdminLog(widget.channelId, _me, 'edit_post', target: id);
       if (_visible.isNotEmpty && _visible.first['id'] == id) {
-        _chatRef.update({'last_message': _stripFormatting(text)}).catchError((_) {});
+        _chatRef.update({'last_message': _stripFormatting(text).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨')}).catchError((_) {});
       }
       _syncOlder(id);
     } catch (e) {
@@ -3321,7 +3321,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     final forwarded = m['forwarded_from'] != null;
     final screenW = MediaQuery.of(context).size.width;
     final sideW = 52 + (_multiSelectMode ? 30 : 0);
-    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 210.0 : 300.0);
+    final maxW = math.min(screenW - 16 - sideW, type == 'sticker' ? 240.0 : 300.0);
 
     Widget media;
     if (type == 'sticker') {
