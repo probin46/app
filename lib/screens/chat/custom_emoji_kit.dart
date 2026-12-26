@@ -211,7 +211,7 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
     final token = match.group(0)!;
     final url = FormattedInputController.customEmojiUrls[token];
     if (url == null) {
-      spans.add(TextSpan(text: token, style: style));
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: SizedBox(width: size, height: size, child: Icon(Icons.auto_awesome, size: onlyEmoji ? 30 : 18, color: style.color?.withOpacity(0.55)))));
     } else {
       spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
         url, width: size, height: size, fit: BoxFit.contain,
