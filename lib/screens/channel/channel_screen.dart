@@ -1560,7 +1560,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
     });
     if (scheduleAt == null) {
       _chatRef.update({
-        'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), '✨'),
+        'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨'),
         'last_message_at': FieldValue.serverTimestamp(),
         'last_message_sender_id': me,
       }).catchError((_) {});
@@ -1600,7 +1600,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       await _msgDoc(id).update({'text': text, 'entities': ents, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
       _writeAdminLog(widget.channelId, _me, 'edit_post', target: id);
       if (_visible.isNotEmpty && _visible.first['id'] == id) {
-        _chatRef.update({'last_message': _stripFormatting(text)}).catchError((_) {});
+        _chatRef.update({'last_message': _stripFormatting(text).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨')}).catchError((_) {});
       }
       _syncOlder(id);
     } catch (e) {
