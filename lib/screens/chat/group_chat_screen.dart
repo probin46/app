@@ -4593,7 +4593,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               height: 210,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 290, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 320, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
@@ -11614,7 +11614,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
               height: 210,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 290, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 320, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
