@@ -4591,7 +4591,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               height: 120,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 150, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 190, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
