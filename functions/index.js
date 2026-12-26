@@ -18,7 +18,9 @@ function previewOf(message) {
   if (type === 'file' || type === 'document') return '📎 ' + String(message.file_name || 'File');
   if (type === 'location' || type === 'live_location') return '📍 Location';
   if (type === 'sticker') return 'Sticker';
-  return String(message.text || message.content || 'New message').replace(/\*\*|__|`|\|\|/g, '').slice(0, 120);
+  return String(message.text || message.content || 'New message')
+    .replace(/\[\[lumaemoji:[^\]]*\]\]/g, '✨')
+    .replace(/\*\*|__|`|\|\|/g, '').slice(0, 120);
 }
 
 async function sendMessagePush(chatId, messageId, message) {
