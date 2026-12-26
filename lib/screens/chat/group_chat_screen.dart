@@ -2679,7 +2679,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
     final screenW = MediaQuery.of(context).size.width;
-    final maxW = math.min(screenW * 0.84, 360.0);
+    final maxW = math.min(screenW * 0.88, 380.0);
     final mediaW = math.min(screenW * 0.60, 250.0);
     final nameColor = _colorForUid(senderId);
     final role = senderId != null ? _roleOf(senderId) : 'member';
@@ -2823,7 +2823,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       if (!bareMedia && !inlineMeta) {
         kids.add(Padding(
           padding: const EdgeInsets.fromLTRB(12, 5, 12, 7),
-          child: Align(alignment: Alignment.centerRight, child: metaRow()),
+          child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 76), child: Align(alignment: Alignment.centerRight, child: metaRow())),
         ));
       }
       if (hasReactions) kids.add(Padding(padding: const EdgeInsets.fromLTRB(10, 0, 10, 6), child: _reactionsRow(m)));
@@ -4593,7 +4593,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               height: 210,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 290, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 320, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
@@ -11614,7 +11614,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
               height: 210,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 290, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 320, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
