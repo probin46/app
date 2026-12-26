@@ -1377,7 +1377,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() => _replyingTo = null);
     }
     _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
@@ -1406,8 +1406,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_chatId != null) _kDrafts.remove(_chatId);
     setState(() => _replyingTo = null);
 
-    final emojiAssets = <String, String>{};
-    for (final match in RegExp(r'\[\[lumaemoji:[^\]]+\]\]').allMatches(text)) { final token = match.group(0)!; final url = FormattedInputController.customEmojiUrls[token]; if (url != null) emojiAssets[token] = url; }
+    final emojiAssets = await resolveCustomEmojiAssetsForText(text);
     await _postMessage({
       'text': text,
       'type': 'text',
@@ -1428,7 +1427,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await _msgDoc(id).update({'text': text, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
       final last = _visible.isNotEmpty ? _visible.first : null;
       if (last != null && last['id'] == id) {
-        _chatRef.update({'last_message': _stripFormatting(text)}).catchError((_) {});
+        _chatRef.update({'last_message': _stripFormatting(text).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨')}).catchError((_) {});
       }
       _syncOlder(id);
     } catch (e) {
@@ -3249,7 +3248,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(14, 8, 14, 8)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(16, 10, 16, 10)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3441,7 +3440,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 170, loops: 5)
+                  ? StickerGif(url: url, size: 210, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
@@ -3481,7 +3480,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         mentionColor: _kAccent,
         linkColor: _kAccent,
         trailingPad: inlinePad,
-      ) : _CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 15, height: 1.25));
+      ) : CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 15, height: 1.25));
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
         child: inlineMeta != null ? Stack(children: [tw, Positioned(right: 0, bottom: 0, child: inlineMeta)]) : tw,
