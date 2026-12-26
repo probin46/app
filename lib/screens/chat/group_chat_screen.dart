@@ -2677,7 +2677,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
     final screenW = MediaQuery.of(context).size.width;
-    final maxW = math.min(screenW * 0.70, 320.0);
+    final maxW = math.min(screenW * 0.78, 340.0);
     final mediaW = math.min(screenW * 0.60, 250.0);
     final nameColor = _colorForUid(senderId);
     final role = senderId != null ? _roleOf(senderId) : 'member';
@@ -2769,7 +2769,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
 
     final noBubble = (const ['image', 'video', 'gif', 'location', 'live_location'].contains(type) ||
-            (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*$').hasMatch(text))) &&
         m['view_once'] != true;
     Widget bubble;
     if (isSticker) {
@@ -4279,22 +4279,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   }
 
   Widget _buildPanelTabs(ThemeData theme, bool isDark) {
-    Widget tab(String label, String key) {
+    Widget tabIcon(IconData icon, String key) {
       final selected = _activePanel == key;
       return GestureDetector(
         onTap: () => setState(() => _activePanel = key),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
           decoration: BoxDecoration(
             color: selected ? (isDark ? const Color(0xFF2B394A) : const Color(0xFFE9E9EC)) : Colors.transparent,
             borderRadius: BorderRadius.circular(22),
           ),
-          child: Text(label,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurface.withOpacity(0.55),
-              )),
+          child: Icon(icon, size: 21, color: selected ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55)),
         ),
       );
     }
@@ -4311,7 +4306,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
               borderRadius: BorderRadius.circular(26),
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8, offset: const Offset(0, 2))],
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [tab('Emoji', 'emoji'), tab('GIFs', 'gif'), tab('Stickers', 'sticker'), tab('Custom', 'custom')]),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [tabIcon(Icons.emoji_emotions_outlined, 'emoji'), tabIcon(Icons.gif, 'gif'), tabIcon(Icons.sticky_note_2_outlined, 'sticker'), tabIcon(Icons.auto_awesome, 'custom')]),
           ),
         ),
       ),
@@ -11621,7 +11616,7 @@ class _MediaEditorScreenState extends State<_MediaEditorScreen> {
               height: 120,
               child: Stack(
                 children: [
-                  Positioned.fill(child: StickerGif(url: url, size: 120, loops: 5)),
+                  Positioned.fill(child: StickerGif(url: url, size: 150, loops: 5)),
                   Positioned(right: 2, bottom: 2, child: overlayMeta),
                 ],
               ),
