@@ -306,7 +306,7 @@ class _CustomEmojiMessageText extends StatelessWidget {
     final spans = <InlineSpan>[];
     final tokenPattern = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
     final onlyEmoji = RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+;
-    final size = onlyEmoji ? 84.0 : 30.0;
+    final size = onlyEmoji ? 88.0 : 34.0;
     var last = 0;
     for (final match in tokenPattern.allMatches(text)) {
       if (match.start > last) spans.add(TextSpan(text: text.substring(last, match.start), style: style));
@@ -3246,6 +3246,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
         (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text)))) &&
         m['view_once'] != true;
+    if (!noBubble && type == 'text') {
+      inner = ConstrainedBox(constraints: const BoxConstraints(minWidth: 68), child: inner);
+    }
+
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
@@ -10074,7 +10078,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!textInline && !mediaOnly)
         Align(
           alignment: Alignment.centerRight,
-          child: Padding(padding: const EdgeInsets.only(top: 2), child: _metaRow(m, isMe, metaColor)),
+          child: Padding(padding: const EdgeInsets.only(top: 5), child: _metaRow(m, isMe, metaColor)),
         ),
     ];
 
