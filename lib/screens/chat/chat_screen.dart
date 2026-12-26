@@ -3244,7 +3244,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     if (!noBubble && type == 'text') {
       inner = ConstrainedBox(constraints: const BoxConstraints(minWidth: 68), child: inner);
@@ -10111,7 +10111,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text)))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
@@ -20902,7 +20902,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
