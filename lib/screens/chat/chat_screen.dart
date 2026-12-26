@@ -1377,7 +1377,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() => _replyingTo = null);
     }
     _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
@@ -1406,8 +1406,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_chatId != null) _kDrafts.remove(_chatId);
     setState(() => _replyingTo = null);
 
-    final emojiAssets = <String, String>{};
-    for (final match in RegExp(r'\[\[lumaemoji:[^\]]+\]\]').allMatches(text)) { final token = match.group(0)!; final url = FormattedInputController.customEmojiUrls[token]; if (url != null) emojiAssets[token] = url; }
+    final emojiAssets = await resolveCustomEmojiAssetsForText(text);
     await _postMessage({
       'text': text,
       'type': 'text',
@@ -1428,7 +1427,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await _msgDoc(id).update({'text': text, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
       final last = _visible.isNotEmpty ? _visible.first : null;
       if (last != null && last['id'] == id) {
-        _chatRef.update({'last_message': _stripFormatting(text)}).catchError((_) {});
+        _chatRef.update({'last_message': _stripFormatting(text).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨')}).catchError((_) {});
       }
       _syncOlder(id);
     } catch (e) {
