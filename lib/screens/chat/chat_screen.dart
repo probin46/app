@@ -203,7 +203,8 @@ String _stripFormatting(String s) {
       .replaceAllMapped(RegExp(r'\+\+(.+?)\+\+', dotAll: true), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'`(.+?)`', dotAll: true), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'\|\|(.+?)\|\|', dotAll: true), (m) => '▒▒▒')
-      .replaceAll('\n', ' ');
+      .replaceAll('\n', ' ')
+      .replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨');
 }
 
 String _previewOf(Map<String, dynamic>? m) {
@@ -3248,7 +3249,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(17, 11, 17, 11)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.fromLTRB(19, 13, 19, 13)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3440,7 +3441,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: type == 'sticker'
-                  ? StickerGif(url: url, size: 250, loops: 5)
+                  ? StickerGif(url: url, size: 290, loops: 5)
                   : CachedNetworkImage(imageUrl: url, width: 220, fit: BoxFit.contain),
             ),
           ));
@@ -3469,7 +3470,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!hideText && text.isNotEmpty && type == 'text' && isSingleEmoji(text)) {
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
-        child: EmojiEffect(emoji: text.trim(), size: 40),
+        child: EmojiEffect(emoji: text.trim(), size: 44),
       ));
     } else if (!hideText && text.isNotEmpty) {
       final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
