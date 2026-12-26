@@ -211,7 +211,7 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
     final token = match.group(0)!;
     final url = FormattedInputController.customEmojiUrls[token];
     if (url == null) {
-      spans.add(TextSpan(text: token, style: style));
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: SizedBox(width: size, height: size, child: Icon(Icons.auto_awesome, size: onlyEmoji ? 30 : 18, color: style.color?.withOpacity(0.55)))));
     } else {
       spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
         url, width: size, height: size, fit: BoxFit.contain,
@@ -222,8 +222,7 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
   }
   if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
   return spans;
-}
-);
+});
 
 class CustomEmojiPanel extends StatefulWidget {
   final String uid, ownerName;
@@ -417,7 +416,7 @@ Map<String, String> customEmojiAssetsForText(String text) {
 
 List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
   final spans = <InlineSpan>[];
-  final onlyEmoji = _customEmojiOnly.hasMatch(text);
+  final onlyEmoji = _customEmojiOnly.hasMatch(text.trim());
   final size = onlyEmoji ? 52.0 : (style.fontSize ?? 15.0) * 1.8;
   var cursor = 0;
   for (final match in _customEmojiToken.allMatches(text)) {
@@ -425,7 +424,7 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
     final token = match.group(0)!;
     final url = FormattedInputController.customEmojiUrls[token];
     if (url == null) {
-      spans.add(TextSpan(text: token, style: style));
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: SizedBox(width: size, height: size, child: Icon(Icons.auto_awesome, size: onlyEmoji ? 30 : 18, color: style.color?.withOpacity(0.55)))));
     } else {
       spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Image.network(
         url, width: size, height: size, fit: BoxFit.contain,
