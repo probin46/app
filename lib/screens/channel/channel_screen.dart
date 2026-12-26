@@ -163,7 +163,7 @@ String _previewOf(Map<String, dynamic>? m) {
       return (m['content'] ?? m['text'] ?? '').toString();
     default:
       final t = (m['text'] ?? '').toString();
-      return t.isEmpty ? 'Message' : t.replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), 'Custom emoji');
+      return t.isEmpty ? 'Message' : t.replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji');
   }
 }
 
