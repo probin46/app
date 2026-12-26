@@ -4291,7 +4291,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
             color: selected ? (isDark ? const Color(0xFF2B394A) : const Color(0xFFE9E9EC)) : Colors.transparent,
             borderRadius: BorderRadius.circular(22),
           ),
-          child: Icon(icon, size: 21, color: selected ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55)),
+          child: Tooltip(message: key == 'gif' ? 'GIF' : key[0].toUpperCase() + key.substring(1), child: Icon(icon, size: 21, color: selected ? _kAccent : theme.colorScheme.onSurface.withOpacity(0.55))),
         ),
       );
     }
@@ -4589,8 +4589,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           out.add(GestureDetector(
             onTap: _multiSelectMode ? null : () => _showStickerPack(m),
             child: SizedBox(
-              width: 210,
-              height: 210,
+              width: 250,
+              height: 250,
               child: Stack(
                 children: [
                   Positioned.fill(child: StickerGif(url: url, size: 320, loops: 5)),
