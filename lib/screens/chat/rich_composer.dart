@@ -23,7 +23,7 @@ class FormattedInputController extends TextEditingController {
     final hidden = base.copyWith(color: Colors.transparent, fontSize: 0.01, letterSpacing: 0, backgroundColor: Colors.transparent);
     final source = text;
     final onlyEmoji = RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(source.trim());
-    final emojiSize = onlyEmoji ? 54.0 : 30.0;
+    final emojiSize = onlyEmoji ? 62.0 : 32.0;
     final spans = <InlineSpan>[];
 
     void addPlain(String value, TextStyle paint) {
