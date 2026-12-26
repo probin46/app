@@ -2771,7 +2771,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     );
 
     final noBubble = (const ['image', 'video', 'gif', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$').hasMatch(text)))) &&
         m['view_once'] != true;
     Widget bubble;
     if (isSticker) {
