@@ -137,6 +137,7 @@ class CustomEmojiMessageText extends StatelessWidget {
         spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 1),
           child: Image.network(url, width: size, height: size, fit: BoxFit.contain,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) => wasSynchronouslyLoaded || frame != null ? child : SizedBox(width: size, height: size, child: const Center(child: CircularProgressIndicator(strokeWidth: 1.5))),
             errorBuilder: (_, __, ___) => SizedBox(width: size, height: size, child: const Icon(Icons.emoji_emotions_outlined, size: 22))),
         )));
       } else {
