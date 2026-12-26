@@ -215,10 +215,10 @@ class _CustomEmojiPickerState extends State<CustomEmojiPicker> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                _buildBottomTab('emoji', Icons.emoji_emotions_outlined, 'Emoji'),
-                _buildBottomTab('gif', Icons.gif_box_outlined, 'GIFs'),
-                _buildBottomTab('sticker', Icons.sticky_note_2_outlined, 'Stickers'),
-                _buildBottomTab('meme', Icons.face_retouching_natural_outlined, 'Memes'),
+                _buildBottomTab('emoji', Icons.emoji_emotions_outlined),
+                _buildBottomTab('sticker', Icons.sticky_note_2_outlined),
+                _buildBottomTab('gif', Icons.gif_box_outlined),
+                _buildBottomTab('custom', Icons.auto_awesome),
               ],
             ),
           ),
@@ -284,7 +284,7 @@ class _CustomEmojiPickerState extends State<CustomEmojiPicker> {
     );
   }
 
-  Widget _buildBottomTab(String tab, IconData icon, String label) {
+  Widget _buildBottomTab(String tab, IconData icon) {
     final isActive = _activeTab == tab;
     return GestureDetector(
       onTap: () => setState(() => _activeTab = tab),
@@ -298,14 +298,6 @@ class _CustomEmojiPickerState extends State<CustomEmojiPicker> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 20, color: isActive ? const Color(0xFF8B5CF6) : Colors.white.withOpacity(0.4)),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10,
-                color: isActive ? const Color(0xFF8B5CF6) : Colors.white.withOpacity(0.4),
-              ),
-            ),
           ],
         ),
       ),
