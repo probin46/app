@@ -57,6 +57,7 @@ jobs:
           s = p.read_text()
           s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
+s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
           p.write_text(s)
           PY
 
