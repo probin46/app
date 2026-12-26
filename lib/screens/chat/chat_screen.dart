@@ -1354,7 +1354,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() => _replyingTo = null);
     }
     _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
@@ -3221,7 +3221,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*$').hasMatch(text))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text))) &&
         m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
@@ -12119,7 +12119,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() => _replyingTo = null);
     }
     _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
@@ -13986,7 +13986,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*$').hasMatch(text))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text))) &&
         m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
@@ -22884,7 +22884,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() => _replyingTo = null);
     }
     _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\\[\\[lumaemoji:[^\\]]+\\]\\]'), 'Custom emoji'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), 'Custom emoji'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
@@ -24751,7 +24751,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
 
     final noBubble = (const ['image', 'video', 'gif', 'sticker', 'location', 'live_location'].contains(type) ||
-        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\\s*\\[\\[lumaemoji:[^\\]]+\\]\\]\\s*$').hasMatch(text))) &&
+        (type == 'text' && (isSingleEmoji(text) || RegExp(r'^\s*\[\[lumaemoji:[^\]]+\]\]\s*$').hasMatch(text))) &&
         m['view_once'] != true;
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
