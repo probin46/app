@@ -132,7 +132,8 @@ String _stripFormatting(String s) {
       .replaceAllMapped(RegExp(r'__(.+?)__', dotAll: true), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'`(.+?)`', dotAll: true), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'\|\|(.+?)\|\|', dotAll: true), (m) => '▒▒▒')
-      .replaceAll('\n', ' ');
+      .replaceAll('\n', ' ')
+      .replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨');
 }
 
 String _previewOf(Map<String, dynamic>? m) {
