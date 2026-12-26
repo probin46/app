@@ -160,6 +160,8 @@ String _previewOf(Map<String, dynamic>? m) {
       return 'Sticker';
     case 'custom_emoji':
       return '✨ Custom emoji';
+    case 'custom_emoji':
+      return '✨ Custom emoji';
     case 'file':
       return '📎 ${m['file_name'] ?? 'File'}';
     case 'location':
