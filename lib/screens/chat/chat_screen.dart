@@ -1342,7 +1342,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       setState(() => _replyingTo = null);
     }
     _chatRef.update({
-      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨'),
+      'last_message': _stripFormatting(_previewOf(payload)).replaceAll(RegExp(r'\[\[lumaemoji:[\s\S]*?\]\]'), '✨'),
       'last_message_at': FieldValue.serverTimestamp(),
       'last_message_sender_id': me,
     }).catchError((_) {});
@@ -1373,7 +1373,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final emojiAssets = await resolveCustomEmojiAssetsForText(text);
     if (isCustomEmojiOnlyText(text)) {
-      final token = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').firstMatch(text)?.group(0);
+      final token = RegExp(r'\[\[lumaemoji:[\s\S]*?\]\]').firstMatch(text)?.group(0);
       final url = token == null ? null : emojiAssets[token];
       if (token != null && url != null && url.isNotEmpty) {
         await _postMessage({'type': 'custom_emoji', 'media_type': 'custom_emoji', 'media_url': url, 'custom_emoji_token': token});
@@ -1400,7 +1400,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await _msgDoc(id).update({'text': text, 'edited': true, 'edited_at': FieldValue.serverTimestamp()});
       final last = _visible.isNotEmpty ? _visible.first : null;
       if (last != null && last['id'] == id) {
-        _chatRef.update({'last_message': _stripFormatting(text).replaceAll(RegExp(r'\[\[lumaemoji:[^\]]+\]\]'), '✨')}).catchError((_) {});
+        _chatRef.update({'last_message': _stripFormatting(text).replaceAll(RegExp(r'\[\[lumaemoji:[\s\S]*?\]\]'), '✨')}).catchError((_) {});
       }
       _syncOlder(id);
     } catch (e) {
@@ -3453,7 +3453,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ));
     } else if (!hideText && text.isNotEmpty) {
       final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
-      final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').hasMatch(text);
+      final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[\s\S]*?\]\]').hasMatch(text);
       final tw = !hasCustomEmoji ? _RichMessageText(
         text: text,
         style: TextStyle(color: textColor, fontSize: 15, height: 1.25),
