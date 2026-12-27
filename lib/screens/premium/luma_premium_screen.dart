@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../services/premium_access.dart';
 
 class LumaPremiumScreen extends StatefulWidget {
   const LumaPremiumScreen({super.key});
@@ -14,6 +16,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   bool _isPremium = false;
   bool _isLoading = true;
   int _selectedPlanIndex = 0; // 0 = Monthly, 1 = Yearly
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _premiumSubscription;
 
   @override
   void initState() {
@@ -22,18 +25,34 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   }
 
   void _checkPremiumStatus() {
-    final uid = Provider.of<LumaAuthProvider>(context, listen: false).user?.uid ??
-        Provider.of<LumaAuthProvider>(context, listen: false).mockUserId;
-    if (uid == null) return;
+    final uid = Provider.of<LumaAuthProvider>(context, listen: false).user?.uid;
+    if (uid == null || uid.isEmpty) {
+      setState(() => _isLoading = false);
+      return;
+    }
 
-    FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) {
-      if (mounted && doc.exists) {
-        setState(() {
-          _isPremium = doc.data()?['is_premium'] == true;
-          _isLoading = false;
-        });
-      }
+    _premiumSubscription = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .snapshots()
+        .listen((doc) => _refreshPremiumStatus(doc.data()), onError: (_) {
+      if (mounted) setState(() => _isLoading = false);
     });
+  }
+
+  Future<void> _refreshPremiumStatus(Map<String, dynamic>? data) async {
+    final verified = await hasVerifiedPremiumForCurrentUser(data);
+    if (!mounted) return;
+    setState(() {
+      _isPremium = verified;
+      _isLoading = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _premiumSubscription?.cancel();
+    super.dispose();
   }
 
   @override
