@@ -49,16 +49,24 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
           p = next((candidate for candidate in candidates if candidate.exists()), None)
           if p is None:
               raise SystemExit("Android app Gradle file was not generated")
           s = p.read_text()
-          s = s.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 35")
+          s = s.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 36")
           s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
-          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
+          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 36")
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
           p.write_text(s)
+          # agora_rtc_engine hard-codes an old compileSdk in its plugin module.
+          cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
+          for plugin_file in cache.glob("agora_rtc_engine-*/android/build.gradle*"):
+              plugin_source = plugin_file.read_text()
+              plugin_source = re.sub(r"(compileSdkVersion\\s*)31", r"\\g<1>36", plugin_source)
+              plugin_source = re.sub(r"(compileSdk\\s*=\\s*)31", r"\\g<1>36", plugin_source)
+              plugin_file.write_text(plugin_source)
           PY
       - name: Build Android debug APK
         run: flutter build apk --debug
