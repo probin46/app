@@ -723,6 +723,21 @@ class _MainAppScreenState extends State<MainAppScreen> {
     if (chats.isEmpty) return;
     final provider = context.read<ChatProvider>();
     final allPinned = chats.every((c) => c['is_pinned'] == true);
+    if (!allPinned) {
+      final uid = _myUid;
+      final userDoc = uid.isEmpty
+          ? null
+          : await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final premium = await hasVerifiedPremiumForCurrentUser(userDoc?.data());
+      final limit = premium ? 10 : 5;
+      final currentlyPinned = _allChats().where((c) => c['is_pinned'] == true).length;
+      final adding = chats.where((c) => c['is_pinned'] != true).length;
+      if (currentlyPinned + adding > limit) {
+        if (mounted) LumaToast.warning(context,
+          premium ? 'Premium allows up to 10 pinned chats.' : 'Free accounts can pin 5 chats. Upgrade to Premium for 10.');
+        return;
+      }
+    }
     for (final c in chats) {
       final pinned = c['is_pinned'] == true;
       // togglePinChat flips the state, so only call it for chats that need to change.
