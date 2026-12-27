@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/premium_access.dart';
+import 'premium_features_screen.dart';
 
 class LumaPremiumScreen extends StatefulWidget {
   const LumaPremiumScreen({super.key});
@@ -110,6 +111,14 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                     ),
                   ),
                   const SizedBox(height: 32),
+
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const PremiumFeaturesScreen())),
+                    icon: const Icon(Icons.grid_view_rounded),
+                    label: const Text('Open Premium features'),
+                  ),
+                  const SizedBox(height: 12),
 
                   // PREMIUM ROADMAP BENEFITS
                   _buildCategoryTitle(theme, 'AI features'),
