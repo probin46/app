@@ -205,78 +205,24 @@ jobs:
       # ═══════════════════════════════════════════════════════════════════════
       # STEP 4 — app/build.gradle
       # ═══════════════════════════════════════════════════════════════════════
-      - name: Fix app build.gradle for ALL phones
+      - name: Configure Android app Gradle build
         run: |
-          python3 << 'PYEOF'
-          import re
-
-          with open('android/app/build.gradle', 'r') as f:
-              content = f.read()
-
-          content = re.sub(r'namespace\s+"[^"]*"', 'namespace "com.lumachat.app"', content)
-          content = re.sub(r'applicationId\s+"[^"]*"', 'applicationId "com.lumachat.app"', content)
-
-          content = re.sub(r'compileSdk\s*=?\s*flutter\.compileSdkVersion', 'compileSdk = 36', content)
-          content = re.sub(r'compileSdkVersion\s+.*', 'compileSdkVersion 36', content)
-          content = re.sub(r'compileSdk\s*=?\s*\d+', 'compileSdk = 36', content)
-          content = re.sub(r'targetSdk\s*=?\s*flutter\.targetSdkVersion', 'targetSdk = 34', content)
-          content = re.sub(r'targetSdkVersion\s+.*', 'targetSdkVersion 34', content)
-          content = re.sub(r'targetSdk\s*=?\s*\d+', 'targetSdk = 34', content)
-          content = re.sub(r'minSdk\s*=?\s*flutter\.minSdkVersion', 'minSdk = 21', content)
-          content = re.sub(r'minSdkVersion\s+.*', 'minSdkVersion 21', content)
-
-          if 'com.google.gms.google-services' not in content:
-              content = content.replace(
-                  'plugins {',
-                  'plugins {\n    id "com.google.gms.google-services"'
-              )
-
-          signing_block = """
-              def keystoreProperties = new Properties()
-              def keystorePropertiesFile = rootProject.file('key.properties')
-              if (keystorePropertiesFile.exists()) {
-                  keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-              }
-
-              signingConfigs {
-                  release {
-                      if (keystorePropertiesFile.exists()) {
-                          keyAlias keystoreProperties['keyAlias']
-                          keyPassword keystoreProperties['keyPassword']
-                          storeFile file(keystoreProperties['storeFile'])
-                          storePassword keystoreProperties['storePassword']
-                      }
-                  }
-              }
-
-              buildTypes {
-                  release {
-                      if (keystorePropertiesFile.exists()) {
-                          signingConfig signingConfigs.release
-                      } else {
-                          signingConfig signingConfigs.debug
-                      }
-                      minifyEnabled false
-                      shrinkResources false
-                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-                  }
-              }
-          """
-
-          content = re.sub(
-              r'buildTypes\s*\{[^}]*release\s*\{[^}]*\}[^}]*\}',
-              signing_block,
-              content,
-              flags=re.DOTALL
-          )
-
-          with open('android/app/build.gradle', 'w') as f:
-              f.write(content)
+          python3 <<'PYEOF'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          if p.exists():
+              source = p.read_text()
+              source = source.replace('namespace = "com.example.app"', 'namespace = "com.lumachat.app"')
+              source = source.replace('applicationId = "com.example.app"', 'applicationId = "com.lumachat.app"')
+              source = source.replace('compileSdk = flutter.compileSdkVersion', 'compileSdk = 36')
+              source = source.replace('minSdk = flutter.minSdkVersion', 'minSdk = 21')
+              source = source.replace('targetSdk = flutter.targetSdkVersion', 'targetSdk = 34')
+              source = source.replace('id("dev.flutter.flutter-gradle-plugin")', 'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")')
+              p.write_text(source)
+          else:
+              raise SystemExit("Flutter Android Gradle file was not generated")
           PYEOF
 
-      # ═══════════════════════════════════════════════════════════════════════
-      # STEP 5 — MainActivity with native recorder
-      # ═══════════════════════════════════════════════════════════════════════
       - name: Restore MainActivity with native recorder, ringtone picker and PiP
         run: |
           mkdir -p android/app/src/main/kotlin/com/lumachat/app
