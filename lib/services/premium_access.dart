@@ -1,0 +1,51 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+DateTime? _dateValue(dynamic value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  return null;
+}
+
+/// Premium is active only for a time-limited verified purchase or a separate
+/// server-issued admin grant.
+bool hasVerifiedPremium(Map<String, dynamic>? data, {DateTime? now}) {
+  if (data == null) return false;
+  final current = now ?? DateTime.now();
+  final paidExpiry = _dateValue(data['premium_expires_at']);
+  final paid = data['is_premium'] == true &&
+      data['premium_verified'] == true &&
+      paidExpiry != null &&
+      paidExpiry.isAfter(current);
+  final adminExpiry = _dateValue(data['admin_premium_expires_at']);
+  final adminGrant = data['admin_premium_grant_source'] == 'admin_grant' &&
+      adminExpiry != null &&
+      adminExpiry.isAfter(current);
+  return paid || adminGrant;
+}
+
+/// A Firestore flag alone never unlocks Premium. A server-issued custom claim
+/// with a future expiry is also required. Mock/local accounts have no Firebase
+/// user and therefore cannot qualify.
+Future<bool> hasVerifiedPremiumForCurrentUser(
+  Map<String, dynamic>? data, {
+  bool forceRefresh = false,
+}) async {
+  if (!hasVerifiedPremium(data)) return false;
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) return false;
+  try {
+    final token = await user.getIdTokenResult(forceRefresh);
+    final claims = token.claims ?? const <String, dynamic>{};
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final paidExpiry = claims['luma_premium_expires_at'];
+    final adminExpiry = claims['luma_admin_premium_expires_at'];
+    final paidValid = claims['luma_premium'] == true &&
+        paidExpiry is num &&
+        paidExpiry.toInt() > now;
+    final adminValid = adminExpiry is num && adminExpiry.toInt() > now;
+    return paidValid || adminValid;
+  } catch (_) {
+    return false;
+  }
+}
