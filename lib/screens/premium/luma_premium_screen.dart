@@ -41,7 +41,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
 
   void _checkPremiumStatus() {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-    final uid = auth.user?.uid ?? auth.mockUserId;
+    final uid = auth.user?.uid;
     if (uid == null || uid.isEmpty) {
       _isLoading = false;
       return;
@@ -52,13 +52,21 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .snapshots()
         .listen((doc) {
       if (!mounted) return;
-      setState(() {
-        _isPremium = hasVerifiedPremium(doc.data());
-        _isLoading = false;
-      });
+      _refreshPremiumStatus(doc.data());
     }, onError: (error) {
       debugPrint('Premium status load failed: $error');
       if (mounted) setState(() => _isLoading = false);
+    });
+  }
+
+  Future<void> _refreshPremiumStatus(Map<String, dynamic>? data) async {
+    // Never trust a client-editable Firestore flag or a mock account for Premium.
+    // The entitlement must also be present in a server-issued Firebase claim.
+    final verified = await hasVerifiedPremiumForCurrentUser(data);
+    if (!mounted) return;
+    setState(() {
+      _isPremium = verified;
+      _isLoading = false;
     });
   }
 
