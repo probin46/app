@@ -111,8 +111,8 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     if (mounted) setState(() => _loading = true);
     try {
       final answer = await AiGenerationService.generate(
-        feature: feature,
         '$instruction\n\nAdditional instructions: ${details.text.trim()}\n\nInput:\n${input.text.trim()}',
+        feature: feature,
         systemInstruction: 'You are Luma AI, a reliable assistant inside Luma Chat. Follow the requested task accurately and do not invent facts.',
       );
       await _save({
