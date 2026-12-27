@@ -336,6 +336,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _redirected = false;
   String? _loadError;
   bool _isMePremium = false;
+  List<String> get _quickReactions => _isMePremium
+      ? [..._kQuickReactions, '💎', '👑', '🚀', '🪄']
+      : _kQuickReactions;
   bool _appResumed = true;
   String? _wallpaper;
   Map<String, dynamic>? _myData;
@@ -2033,6 +2036,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pinMessage(Map<String, dynamic> m) async {
+    final pinLimit = _isMePremium ? 10 : 5;
+    if (_pins.length >= pinLimit) {
+      _showSnack(_isMePremium
+          ? 'Premium allows up to 10 pinned messages in this chat.'
+          : 'Free accounts can pin 5 messages. Upgrade to Premium for 10.',
+          icon: Icons.workspace_premium);
+      return;
+    }
     final id = m['id'].toString();
     try {
       await _pinsRef.doc(id).set({
@@ -3984,7 +3995,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          for (final e in _kQuickReactions)
+                          for (final e in _quickReactions)
                             GestureDetector(
                               onTap: () {
                                 close();
@@ -5586,6 +5597,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _uploadAndSendFile(File file, String name) async {
+    final size = await file.length();
+    final maxBytes = _isMePremium ? 100 * 1024 * 1024 : 25 * 1024 * 1024;
+    if (size > maxBytes) {
+      _showSnack(_isMePremium
+          ? 'This file exceeds the 100MB upload limit.'
+          : 'Free accounts can send files up to 25MB. Upgrade to Premium for larger files.',
+          icon: Icons.workspace_premium);
+      return;
+    }
     final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
     if (!remote.featureAllowed('media_uploads_enabled')) {
       _showSnack('Media uploads are temporarily disabled by Luma.', icon: Icons.block);
