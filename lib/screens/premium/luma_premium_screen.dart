@@ -156,7 +156,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Monthly',
-                            price: '\$4.99',
+                            price: '\$2.00',
                             subtitle: 'per month',
                             isSelected: _selectedPlanIndex == 0,
                             onTap: () => setState(() => _selectedPlanIndex = 0),
@@ -166,7 +166,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Yearly',
-                            price: '\$39.99',
+                            price: '\$20.00',
                             subtitle: 'Save 33%',
                             isSelected: _selectedPlanIndex == 1,
                             onTap: () => setState(() => _selectedPlanIndex = 1),
