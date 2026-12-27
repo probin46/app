@@ -67,7 +67,18 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
   }
 
   Future<bool> _guard() async {
-    if (_premium) return true;
+    final ref = _userRef;
+    if (ref != null) {
+      try {
+        final snapshot = await ref.get();
+        final verified = await hasVerifiedPremiumForCurrentUser(
+          snapshot.data(),
+          forceRefresh: true,
+        );
+        if (mounted) setState(() => _premium = verified);
+        if (verified) return true;
+      } catch (_) {}
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This feature requires verified Luma Premium.')),
