@@ -18,6 +18,7 @@ import 'luma_premium_screen.dart';
 import 'user_qr_screen.dart';
 import '../../utils/luma_toast.dart';
 import '../../services/account_manager.dart';
+import '../../services/premium_access.dart';
 
 const String _cloudName = 'dn2mwp1lc';
 const String _uploadPreset = 'aura_chat';
@@ -554,7 +555,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final data = doc.data();
       if (!mounted) return;
       setState(() {
-        _isPremium = data?['is_premium'] == true;
+        _isPremium = await hasVerifiedPremiumForCurrentUser(data);
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
       });
     } catch (_) {}
@@ -566,6 +567,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // =========================================================================
   Future<void> _loadAccounts() async {
     try {
+      await _loadUserFlags();
       final auth = Provider.of<LumaAuthProvider>(context, listen: false);
       final uid = auth.user?.uid ?? auth.mockUserId;
       if (uid == null) return;
@@ -574,7 +576,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         name: auth.displayName ?? auth.userName ?? 'Account',
         email: auth.email ?? '',
         photoUrl: auth.userPhotoUrl,
-      ));
+      ), premium: _isPremium);
       final list = await AccountManager.load();
       if (!mounted) return;
       setState(() {
@@ -585,8 +587,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _addAccount() async {
-    if (_accounts.length >= AccountManager.maxAccounts) {
-      _toast('You can only have ${AccountManager.maxAccounts} accounts');
+    final limit = _isPremium ? AccountManager.premiumAccountLimit : AccountManager.freeAccountLimit;
+    if (!_isPremium || _accounts.length >= limit) {
+      _toast(_isPremium ? 'Premium allows up to $limit accounts' : 'Multiple accounts require Luma Premium');
       return;
     }
     await _loadAccounts(); // make sure the current account is saved first
@@ -628,7 +631,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: const Icon(Icons.swap_horiz),
             onTap: () => _switchAccount(a),
           )),
-      if (_accounts.length < AccountManager.maxAccounts)
+      if (_accounts.length < (_isPremium ? AccountManager.premiumAccountLimit : AccountManager.freeAccountLimit))
         _tile(
           theme,
           icon: Icons.person_add_alt_1_outlined,
