@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/cloudinary_service.dart';
+import '../../services/premium_access.dart';
 import '../../services/app_remote_config_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
@@ -116,7 +117,9 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
       }
 
       final now = DateTime.now();
-      final expiresAt = now.add(const Duration(hours: 24));
+      final userDoc = await FirebaseFirestore.instance.collection('users').doc(userId).get();
+      final premium = await hasVerifiedPremiumForCurrentUser(userDoc.data());
+      final expiresAt = now.add(Duration(hours: premium ? 48 : 24));
 
       await FirebaseFirestore.instance.collection('statuses').add({
         'user_id': userId,
@@ -127,6 +130,7 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
         'gradient_index': _gradientIndex,
         'created_at': Timestamp.fromDate(now),
         'expires_at': Timestamp.fromDate(expiresAt),
+        'premium_story': premium,
         'view_count': 0,
         'likes': [],
       });
