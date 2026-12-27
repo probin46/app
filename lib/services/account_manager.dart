@@ -29,6 +29,7 @@ class SavedAccount {
 class AccountManager {
   AccountManager._();
   static const int premiumAccountLimit = 5;
+  static const int maxAccounts = premiumAccountLimit;
   static const int freeAccountLimit = 1;
   static const String _key = 'saved_accounts';
 
