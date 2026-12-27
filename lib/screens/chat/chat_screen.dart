@@ -2208,7 +2208,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final model = GenerativeModel(model: _kGeminiModel, apiKey: ApiConfig.geminiApiKey);
       final prompt = action == 'summarize'
           ? 'Summarize this message: "$text"'
-          : 'Translate this to English: "$text"';
+          : action == 'translate'
+              ? 'Translate this message into clear natural English: "$text"'
+              : 'Write three short, natural, context-aware reply suggestions to this message. Return only the three suggestions, each on its own line: "$text"';
       final response = await model.generateContent([Content.text(prompt)]);
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
@@ -4065,6 +4067,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             _menuTile(Icons.translate, 'Translate (AI)', () {
                               close();
                               _processAiAction('translate', text);
+                            }),
+                            _menuTile(Icons.reply, 'Smart replies (Premium)', () {
+                              close();
+                              _processAiAction('smart_reply', text);
                             }),
                             _menuTile(Icons.record_voice_over, 'Voice auto-reply', () {
                               close();
