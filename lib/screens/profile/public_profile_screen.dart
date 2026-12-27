@@ -24,8 +24,9 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_profileViewLogged) return;
-    final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-    final targetUid = args?['userId'] as String?;
+    final routeArgs = ModalRoute.of(context)?.settings.arguments;
+    final args = routeArgs is Map ? routeArgs : null;
+    final targetUid = args?['userId']?.toString();
     final viewerUid = context.read<LumaAuthProvider>().user?.uid;
     if (targetUid == null || viewerUid == null || targetUid == viewerUid) return;
     _profileViewLogged = true;
