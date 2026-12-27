@@ -44,12 +44,12 @@ jobs:
       - name: Ensure release keystore exists
         run: |
           mkdir -p /tmp/backup/native
+          if [ -f android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt ]; then
+            cp android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt /tmp/backup/native/MainActivity.kt
+          fi
           if [ -f android/app/luma-release.jks ] && [ -f android/key.properties ]; then
             cp android/app/luma-release.jks /tmp/backup/luma-release.jks
             cp android/key.properties /tmp/backup/key.properties
-            if [ -f android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt ]; then
-              cp android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt /tmp/backup/native/MainActivity.kt
-            fi
           else
             mkdir -p android/app
             keytool -genkeypair -v \
