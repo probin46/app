@@ -36,7 +36,6 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.22.0'
           channel: 'stable'
 
       # ═══════════════════════════════════════════════════════════════════════
@@ -120,8 +119,8 @@ jobs:
 
           plugins {
               id "dev.flutter.flutter-plugin-loader" version "1.0.0"
-              id "com.android.application" version "8.1.4" apply false
-              id "org.jetbrains.kotlin.android" version "2.0.0" apply false
+              id "com.android.application" version "8.11.1" apply false
+              id "org.jetbrains.kotlin.android" version "2.2.20" apply false
               id "com.google.gms.google-services" version "4.4.2" apply false
           }
 
@@ -159,7 +158,7 @@ jobs:
           distributionPath=wrapper/dists
           zipStoreBase=GRADLE_USER_HOME
           zipStorePath=wrapper/dists
-          distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-all.zip
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.13-all.zip
           EOF
 
       - name: Fix gradle.properties
@@ -217,9 +216,9 @@ jobs:
           content = re.sub(r'namespace\s+"[^"]*"', 'namespace "com.lumachat.app"', content)
           content = re.sub(r'applicationId\s+"[^"]*"', 'applicationId "com.lumachat.app"', content)
 
-          content = re.sub(r'compileSdk\s*=?\s*flutter\.compileSdkVersion', 'compileSdk = 35', content)
-          content = re.sub(r'compileSdkVersion\s+.*', 'compileSdkVersion 35', content)
-          content = re.sub(r'compileSdk\s*=?\s*\d+', 'compileSdk = 35', content)
+          content = re.sub(r'compileSdk\s*=?\s*flutter\.compileSdkVersion', 'compileSdk = 36', content)
+          content = re.sub(r'compileSdkVersion\s+.*', 'compileSdkVersion 36', content)
+          content = re.sub(r'compileSdk\s*=?\s*\d+', 'compileSdk = 36', content)
           content = re.sub(r'targetSdk\s*=?\s*flutter\.targetSdkVersion', 'targetSdk = 34', content)
           content = re.sub(r'targetSdkVersion\s+.*', 'targetSdkVersion 34', content)
           content = re.sub(r'targetSdk\s*=?\s*\d+', 'targetSdk = 34', content)
