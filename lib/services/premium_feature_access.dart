@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'premium_access.dart';
 
 /// Stable feature identifiers shared by Android and Flutter Web.
