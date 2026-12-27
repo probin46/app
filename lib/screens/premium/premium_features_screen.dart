@@ -83,7 +83,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     setState(() => _user.addAll(values));
   }
 
-  Future<void> _aiTool(String title, String instruction) async {
+  Future<void> _aiTool(String title, String instruction, {required String feature}) async {
     if (!await _guard()) return;
     final input = TextEditingController();
     final details = TextEditingController();
@@ -111,6 +111,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     if (mounted) setState(() => _loading = true);
     try {
       final answer = await AiGenerationService.generate(
+        feature: feature,
         '$instruction\n\nAdditional instructions: ${details.text.trim()}\n\nInput:\n${input.text.trim()}',
         systemInstruction: 'You are Luma AI, a reliable assistant inside Luma Chat. Follow the requested task accurately and do not invent facts.',
       );
@@ -314,10 +315,10 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         }
         return;
       case 'Voice transcription': return _transcribe();
-      case 'Message translation': return _aiTool(name, 'Translate the input into the requested target language. Preserve meaning and tone.');
-      case 'AI chat summaries': return _aiTool(name, 'Summarise the supplied conversation. Highlight key decisions, tasks and important details.');
-      case 'Smart replies': return _aiTool(name, 'Write three short, natural reply suggestions to the supplied message. Return only the suggestions.');
-      case 'AI wallpaper creator': return _aiTool(name, 'Create a detailed, original wallpaper design prompt for a messaging chat background. Include palette, mood, composition and subtle pattern. Return the design prompt only.');
+      case 'Message translation': return _aiTool(name, 'Translate the input into the requested target language. Preserve meaning and tone.', feature: 'message_translation');
+      case 'AI chat summaries': return _aiTool(name, 'Summarise the supplied conversation. Highlight key decisions, tasks and important details.', feature: 'ai_chat_summaries');
+      case 'Smart replies': return _aiTool(name, 'Write three short, natural reply suggestions to the supplied message. Return only the suggestions.', feature: 'smart_replies');
+      case 'AI wallpaper creator': return _aiTool(name, 'Create a detailed, original wallpaper design prompt for a messaging chat background. Include palette, mood, composition and subtle pattern. Return the design prompt only.', feature: 'ai_wallpaper_creator');
       case 'Animated profiles': return _toggle('animated_profile_enabled', name);
       case 'Exclusive themes': return _chooseTheme();
       case 'Profile analytics': return _analytics();
@@ -332,7 +333,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         return;
       case 'Advanced privacy': return _advancedPrivacy();
       case 'Luma Memories': return _memory();
-      case 'Advanced search': return _aiTool(name, 'Search the supplied exported chat text or pasted messages. Return the most relevant matches and explain why they match the query.');
+      case 'Advanced search': return _aiTool(name, 'Search the supplied exported chat text or pasted messages. Return the most relevant matches and explain why they match the query.', feature: 'advanced_search');
       case 'Priority support': return _prioritySupport();
     }
   }
