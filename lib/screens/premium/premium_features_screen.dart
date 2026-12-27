@@ -115,6 +115,17 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         feature: feature,
         systemInstruction: 'You are Luma AI, a reliable assistant inside Luma Chat. Follow the requested task accurately and do not invent facts.',
       );
+      if (feature == 'ai_wallpaper_creator') {
+        final match = RegExp(r'grad:[0-9A-Fa-f]{8},[0-9A-Fa-f]{8}').firstMatch(answer);
+        final uid = _auth.currentUser?.uid;
+        if (match == null || uid == null) {
+          throw const AiGenerationException('Luma AI could not create a valid wallpaper gradient. Try another description.');
+        }
+        await FirebaseFirestore.instance.collection('user_settings').doc(uid).set({
+          'default_wallpaper': match.group(0),
+          'ai_wallpaper_created_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
       await _save({
         'premium_last_tool': title,
         'premium_last_tool_at': FieldValue.serverTimestamp(),
@@ -185,6 +196,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
   Future<void> _chooseTheme() async {
     if (!await _guard()) return;
     const themes = {'Midnight Gold': 'midnight_gold', 'Ocean Glass': 'ocean_glass', 'Aurora': 'aurora', 'Rose Quartz': 'rose_quartz'};
+    const wallpapers = {'midnight_gold': 'grad:FF15110A,FF302514', 'ocean_glass': 'grad:FF0B2330,FF145064', 'aurora': 'grad:FF14252C,FF45305C', 'rose_quartz': 'grad:FF351F2B,FF694052'};
     final selected = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -194,7 +206,16 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         )).toList(),
       ),
     );
-    if (selected != null) await _save({'premium_theme_id': selected});
+    if (selected != null) {
+      final uid = _auth.currentUser?.uid;
+      if (uid != null) {
+        await FirebaseFirestore.instance.collection('user_settings').doc(uid).set({
+          'premium_theme_id': selected,
+          'default_wallpaper': wallpapers[selected],
+        }, SetOptions(merge: true));
+      }
+      await _save({'premium_theme_id': selected});
+    }
   }
 
   Future<void> _identity() async {
@@ -318,7 +339,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       case 'Message translation': return _aiTool(name, 'Translate the input into the requested target language. Preserve meaning and tone.', feature: 'message_translation');
       case 'AI chat summaries': return _aiTool(name, 'Summarise the supplied conversation. Highlight key decisions, tasks and important details.', feature: 'ai_chat_summaries');
       case 'Smart replies': return _aiTool(name, 'Write three short, natural reply suggestions to the supplied message. Return only the suggestions.', feature: 'smart_replies');
-      case 'AI wallpaper creator': return _aiTool(name, 'Create a detailed, original wallpaper design prompt for a messaging chat background. Include palette, mood, composition and subtle pattern. Return the design prompt only.', feature: 'ai_wallpaper_creator');
+      case 'AI wallpaper creator': return _aiTool(name, 'Create a tasteful two-colour chat wallpaper gradient inspired by the description. Return exactly one line in this format, using two 8-digit ARGB hex colours: grad:FF112233,FF445566. Do not include any other text.', feature: 'ai_wallpaper_creator');
       case 'Animated profiles': return _toggle('animated_profile_enabled', name);
       case 'Exclusive themes': return _chooseTheme();
       case 'Profile analytics': return _analytics();
