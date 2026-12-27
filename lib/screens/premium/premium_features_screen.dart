@@ -239,7 +239,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Use 3–24 letters, numbers, dots or underscores.')));
       return;
     }
-    await _save({'luma_identity': value});
+    await _save({'luma_identity': value, 'username': value});
   }
 
   Future<void> _memory() async {
