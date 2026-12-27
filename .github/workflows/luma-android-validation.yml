@@ -49,7 +49,6 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
           candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
           p = next((candidate for candidate in candidates if candidate.exists()), None)
           if p is None:
@@ -64,8 +63,8 @@ jobs:
           cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
           for plugin_file in cache.glob("agora_rtc_engine-*/android/build.gradle*"):
               plugin_source = plugin_file.read_text()
-              plugin_source = re.sub(r"(compileSdkVersion\\s*)31", r"\\g<1>36", plugin_source)
-              plugin_source = re.sub(r"(compileSdk\\s*=\\s*)31", r"\\g<1>36", plugin_source)
+              plugin_source = plugin_source.replace("compileSdkVersion 31", "compileSdkVersion 36")
+              plugin_source = plugin_source.replace("compileSdk = 31", "compileSdk = 36")
               plugin_file.write_text(plugin_source)
           PY
       - name: Build Android debug APK
