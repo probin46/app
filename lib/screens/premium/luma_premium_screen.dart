@@ -52,7 +52,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .doc(uid)
         .snapshots()
         .listen((doc) async {
-      final verified = await hasVerifiedPremiumForCurrentUser(doc.data());
+      final verified = await hasVerifiedPremiumForCurrentUser(doc.data(), forceRefresh: true);
       if (!mounted) return;
       setState(() {
         _isPremium = verified;
