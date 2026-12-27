@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
+import '../../services/premium_access.dart';
+import 'premium_features_screen.dart';
 
 class LumaPremiumScreen extends StatefulWidget {
   const LumaPremiumScreen({super.key});
@@ -14,6 +17,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   bool _isPremium = false;
   bool _isLoading = true;
   int _selectedPlanIndex = 0; // 0 = Monthly, 1 = Yearly
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _premiumSubscription;
 
   @override
   void initState() {
@@ -22,18 +26,31 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   }
 
   void _checkPremiumStatus() {
-    final uid = Provider.of<LumaAuthProvider>(context, listen: false).user?.uid ??
-        Provider.of<LumaAuthProvider>(context, listen: false).mockUserId;
-    if (uid == null) return;
-
-    FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) {
-      if (mounted && doc.exists) {
-        setState(() {
-          _isPremium = doc.data()?['is_premium'] == true;
-          _isLoading = false;
-        });
-      }
+    final uid = Provider.of<LumaAuthProvider>(context, listen: false).user?.uid;
+    if (uid == null || uid.isEmpty) {
+      setState(() => _isLoading = false);
+      return;
+    }
+    _premiumSubscription = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .snapshots()
+        .listen((doc) async {
+      final verified = await hasVerifiedPremiumForCurrentUser(doc.data(), forceRefresh: true);
+      if (!mounted) return;
+      setState(() {
+        _isPremium = verified;
+        _isLoading = false;
+      });
+    }, onError: (_) {
+      if (mounted) setState(() => _isLoading = false);
     });
+  }
+
+  @override
+  void dispose() {
+    _premiumSubscription?.cancel();
+    super.dispose();
   }
 
   @override
@@ -95,30 +112,36 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                   ),
                   const SizedBox(height: 32),
 
-                  // 🚀 BENEFITS LIST (GROUPED)
-                  _buildCategoryTitle(theme, 'Customization & Identity'),
-                  _buildBenefitRow(Icons.badge, 'Golden Premium Badge', 'Stand out in chats with a golden star.'),
-                  _buildBenefitRow(Icons.phonelink_setup, 'Custom App Icons', 'Change the Luma Chat logo on your home screen.'),
-                  _buildBenefitRow(Icons.gif_box, 'Animated Profile Picture', 'Make your avatar a GIF instead of a static image.'),
-                  _buildBenefitRow(Icons.palette, 'Premium Themes', 'Exclusive chat backgrounds, bubble colors, and fonts.'),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const PremiumFeaturesScreen())),
+                    icon: const Icon(Icons.grid_view_rounded),
+                    label: const Text('Open Premium features'),
+                  ),
+                  const SizedBox(height: 12),
 
-                  _buildCategoryTitle(theme, 'Speed & Limits'),
-                  _buildBenefitRow(Icons.cloud_upload, '2GB File Uploads', 'Send massive files without compression.'),
-                  _buildBenefitRow(Icons.speed, 'Faster Downloads', 'No speed limits when downloading media.'),
-                  _buildBenefitRow(Icons.video_settings, '4K Video Quality', 'Upload videos in 4K instead of 720p.'),
-
-                  _buildCategoryTitle(theme, 'AI & Smart Tools'),
-                  _buildBenefitRow(Icons.auto_awesome, 'AI Message Summarizer', 'Tap a long message to get an instant AI summary.'),
-                  _buildBenefitRow(Icons.record_voice_over, 'Voice Auto-Reply', 'Reads messages aloud and records your reply.'),
-                  _buildBenefitRow(Icons.translate, 'AI Translation', 'Instantly translate any message into your language.'),
-                  _buildBenefitRow(Icons.mic, 'Voice-to-Text', 'Convert incoming voice notes to text instantly.'),
-
-                  _buildCategoryTitle(theme, 'Chat & Reactions'),
-                  _buildBenefitRow(Icons.emoji_emotions, 'Unlimited Reactions', 'Access to 100+ custom emojis and reactions.'),
-                  _buildBenefitRow(Icons.folder_special, 'Unlimited Chat Folders', 'Create unlimited custom folders.'),
-                  _buildBenefitRow(Icons.schedule, 'Schedule Messages', 'Schedule messages to be sent at a specific time.'),
-                  _buildBenefitRow(Icons.push_pin, 'Pin up to 10 Chats', 'Pin more chats to the top of your list.'),
-
+                  // PREMIUM ROADMAP BENEFITS
+                  _buildCategoryTitle(theme, 'AI features'),
+                  _buildBenefitRow(Icons.auto_awesome, 'AI Assistant', 'Get help and answers inside Luma Chat.'),
+                  _buildBenefitRow(Icons.mic, 'Voice transcription', 'Turn voice messages into readable text.'),
+                  _buildBenefitRow(Icons.translate, 'Message translation', 'Translate messages into your preferred language.'),
+                  _buildBenefitRow(Icons.summarize, 'AI chat summaries', 'Catch up on long conversations.'),
+                  _buildBenefitRow(Icons.reply, 'Smart replies', 'Get context-aware reply suggestions.'),
+                  _buildBenefitRow(Icons.wallpaper, 'AI wallpaper creator', 'Create personalised chat wallpapers.'),
+                  _buildCategoryTitle(theme, 'Social & personalisation'),
+                  _buildBenefitRow(Icons.animation, 'Animated profiles', 'Bring your profile to life.'),
+                  _buildBenefitRow(Icons.palette, 'Exclusive themes', 'Unlock premium visual styles.'),
+                  _buildBenefitRow(Icons.analytics, 'Profile analytics', 'Understand profile engagement.'),
+                  _buildBenefitRow(Icons.badge, 'Luma Identity', 'Create a richer personal profile.'),
+                  _buildBenefitRow(Icons.celebration, 'Exclusive reactions', 'Use premium reaction effects.'),
+                  _buildBenefitRow(Icons.auto_awesome_motion, 'Premium Stories', 'Unlock extended story tools.'),
+                  _buildCategoryTitle(theme, 'Power features'),
+                  _buildBenefitRow(Icons.cloud_upload, 'Larger file limits', 'Share larger files where storage allows.'),
+                  _buildBenefitRow(Icons.devices, 'Multiple accounts', 'Manage more than one Luma account.'),
+                  _buildBenefitRow(Icons.shield, 'Advanced privacy', 'Get additional privacy controls.'),
+                  _buildBenefitRow(Icons.photo_library, 'Luma Memories', 'Keep and revisit meaningful moments.'),
+                  _buildBenefitRow(Icons.search, 'Advanced search', 'Find messages and media faster.'),
+                  _buildBenefitRow(Icons.support_agent, 'Priority support', 'Get priority help from Luma support.'),
                   const SizedBox(height: 32),
 
                   // 💳 SUBSCRIPTION PLANS
@@ -133,7 +156,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Monthly',
-                            price: '\$4.99',
+                            price: '\$2.00',
                             subtitle: 'per month',
                             isSelected: _selectedPlanIndex == 0,
                             onTap: () => setState(() => _selectedPlanIndex = 0),
@@ -143,7 +166,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         Expanded(
                           child: _buildPlanCard(
                             title: 'Yearly',
-                            price: '\$39.99',
+                            price: '\$20.00',
                             subtitle: 'Save 33%',
                             isSelected: _selectedPlanIndex == 1,
                             onTap: () => setState(() => _selectedPlanIndex = 1),

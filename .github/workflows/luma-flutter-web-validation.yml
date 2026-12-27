@@ -1,0 +1,37 @@
+name: Validate Luma Chat Flutter Web
+
+on:
+  push:
+    branches:
+      - flutter-web-port
+      - premium-18-implementation-web
+    paths:
+      - "lib/**"
+      - "web/**"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+      - ".github/workflows/luma-flutter-web-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: luma-flutter-web-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Analyze Premium integration
+        run: flutter analyze --no-fatal-infos lib/screens/premium lib/services/premium_access.dart lib/services/premium_feature_access.dart
+      - name: Build Flutter Web
+        run: flutter build web --release

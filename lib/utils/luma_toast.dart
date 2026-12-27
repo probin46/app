@@ -17,11 +17,36 @@ class LumaToast {
   static void success(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
       show(c, m, type: LumaToastType.success, actionLabel: actionLabel, onAction: onAction);
   static void error(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
-      show(c, m, type: LumaToastType.error, actionLabel: actionLabel, onAction: onAction);
+      show(c, friendlyError(m), type: LumaToastType.error, actionLabel: actionLabel, onAction: onAction);
   static void warning(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
       show(c, m, type: LumaToastType.warning, actionLabel: actionLabel, onAction: onAction);
   static void info(BuildContext c, String m, {String? actionLabel, VoidCallback? onAction}) =>
       show(c, m, type: LumaToastType.info, actionLabel: actionLabel, onAction: onAction);
+
+  /// Converts SDK/internal exception text into a short, user-safe message.
+  /// Error details belong in diagnostic logs, never in user-facing toasts.
+  static String friendlyError(String raw) {
+    final value = raw.trim();
+    final lower = value.toLowerCase();
+    if (lower.contains('permission-denied') || lower.contains('permission_denied')) {
+      return 'You don’t have permission to do that.';
+    }
+    if (lower.contains('unauthenticated') || lower.contains('user-not-found') || lower.contains('requires-recent-login')) {
+      return 'Please sign in again and try once more.';
+    }
+    if (lower.contains('network-request-failed') || lower.contains('unavailable') || lower.contains('socketexception') || lower.contains('failed host lookup')) {
+      return 'Connection problem. Check your internet and try again.';
+    }
+    if (lower.contains('deadline-exceeded') || lower.contains('timeout')) {
+      return 'That took too long. Please try again.';
+    }
+    if (lower.contains('firebaseexception') || lower.contains('firebase error:') ||
+        lower.contains('cloud_firestore/') || lower.contains('firebase_auth/') ||
+        lower.contains('firebase_storage/') || lower.contains('firebase_')) {
+      return 'Something went wrong. Please try again.';
+    }
+    return value.isEmpty ? 'Something went wrong. Please try again.' : value;
+  }
 
   static void show(
     BuildContext context,
@@ -44,7 +69,7 @@ class LumaToast {
     late OverlayEntry entry;
     entry = OverlayEntry(
       builder: (_) => _ToastView(
-        message: message,
+        message: type == LumaToastType.error ? friendlyError(message) : message,
         type: type,
         duration: duration,
         actionLabel: actionLabel,

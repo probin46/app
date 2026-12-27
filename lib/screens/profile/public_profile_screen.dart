@@ -16,6 +16,28 @@ class PublicProfileScreen extends StatefulWidget {
 class _PublicProfileScreenState extends State<PublicProfileScreen> {
   bool _isBlocking = false;
   bool _isAddingContact = false;
+  bool _profileViewLogged = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_profileViewLogged) return;
+    final routeArgs = ModalRoute.of(context)?.settings.arguments;
+    final args = routeArgs is Map ? routeArgs : null;
+    final targetUid = args?['userId']?.toString();
+    final viewerUid = context.read<LumaAuthProvider>().user?.uid;
+    if (targetUid == null || viewerUid == null || targetUid == viewerUid) return;
+    _profileViewLogged = true;
+    FirebaseFirestore.instance
+        .collection('users')
+        .doc(targetUid)
+        .collection('profile_views')
+        .doc(viewerUid)
+        .set({
+          'viewer_uid': viewerUid,
+          'viewed_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true)).catchError((_) {});
+  }
 
   void _toast(String msg, {bool error = false}) {
     if (!mounted) return;
