@@ -241,6 +241,16 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Use 3–24 letters, numbers, dots or underscores.')));
       return;
     }
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    final matches = await FirebaseFirestore.instance.collection('users')
+        .where('username', isEqualTo: value).limit(3).get();
+    if (matches.docs.any((doc) => doc.id != uid)) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('That Luma Identity is already taken.')),
+      );
+      return;
+    }
     await _save({'luma_identity': value, 'username': value});
   }
 
