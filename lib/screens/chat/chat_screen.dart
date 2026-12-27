@@ -2036,14 +2036,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pinMessage(Map<String, dynamic> m) async {
-    final pinLimit = _isMePremium ? 10 : 5;
-    if (_pins.length >= pinLimit) {
-      _showSnack(_isMePremium
-          ? 'Premium allows up to 10 pinned messages in this chat.'
-          : 'Free accounts can pin 5 messages. Upgrade to Premium for 10.',
-          icon: Icons.workspace_premium);
-      return;
-    }
     final id = m['id'].toString();
     try {
       await _pinsRef.doc(id).set({
