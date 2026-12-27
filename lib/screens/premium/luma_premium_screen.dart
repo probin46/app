@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/premium_access.dart';
+import 'premium_features_screen.dart';
 import '../../services/premium_billing_service.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
@@ -41,7 +42,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
 
   void _checkPremiumStatus() {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-    final uid = auth.user?.uid ?? auth.mockUserId;
+    final uid = auth.user?.uid;
     if (uid == null || uid.isEmpty) {
       _isLoading = false;
       return;
@@ -50,10 +51,11 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .collection('users')
         .doc(uid)
         .snapshots()
-        .listen((doc) {
+        .listen((doc) async {
+      final verified = await hasVerifiedPremiumForCurrentUser(doc.data(), forceRefresh: true);
       if (!mounted) return;
       setState(() {
-        _isPremium = hasVerifiedPremium(doc.data());
+        _isPremium = verified;
         _isLoading = false;
       });
     }, onError: (error) {
@@ -203,30 +205,36 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                   ),
                   const SizedBox(height: 32),
 
-                  // 🚀 BENEFITS LIST (GROUPED)
-                  _buildCategoryTitle(theme, 'Customization & Identity'),
-                  _buildBenefitRow(Icons.badge, 'Golden Premium Badge', 'Stand out in chats with a golden star.'),
-                  _buildBenefitRow(Icons.phonelink_setup, 'Custom App Icons', 'Change the Luma Chat logo on your home screen.'),
-                  _buildBenefitRow(Icons.gif_box, 'Animated Profile Picture', 'Make your avatar a GIF instead of a static image.'),
-                  _buildBenefitRow(Icons.palette, 'Premium Themes', 'Exclusive chat backgrounds, bubble colors, and fonts.'),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const PremiumFeaturesScreen())),
+                    icon: const Icon(Icons.grid_view_rounded),
+                    label: const Text('Open Premium features'),
+                  ),
+                  const SizedBox(height: 12),
 
-                  _buildCategoryTitle(theme, 'Speed & Limits'),
-                  _buildBenefitRow(Icons.cloud_upload, '2GB File Uploads', 'The app allows up to 2GB; the storage provider account must also support files of this size.'),
-                  _buildBenefitRow(Icons.speed, 'Faster Downloads (coming soon)', 'Download acceleration is not active yet; actual speed also depends on your network and storage provider.'),
-                  _buildBenefitRow(Icons.video_settings, '4K Video Quality', 'Original video quality is preserved when the source and storage provider support 4K.'),
-
-                  _buildCategoryTitle(theme, 'AI & Smart Tools'),
-                  _buildBenefitRow(Icons.auto_awesome, 'AI Message Summarizer', 'Tap a long message to get an instant AI summary.'),
-                  _buildBenefitRow(Icons.record_voice_over, 'Voice Auto-Reply', 'Reads messages aloud and records your reply.'),
-                  _buildBenefitRow(Icons.translate, 'AI Translation', 'Instantly translate any message into your language.'),
-                  _buildBenefitRow(Icons.mic, 'Voice-to-Text', 'Convert incoming voice notes to text instantly.'),
-
-                  _buildCategoryTitle(theme, 'Chat & Reactions'),
-                  _buildBenefitRow(Icons.emoji_emotions, 'Unlimited Reactions', 'Access to 100+ custom emojis and reactions.'),
-                  _buildBenefitRow(Icons.folder_special, 'Premium Chat Folders', 'Create up to 20 custom chat folders.'),
-                  _buildBenefitRow(Icons.schedule, 'Schedule Messages', 'Channel scheduling exists; direct and group scheduled delivery is not active yet.'),
-                  _buildBenefitRow(Icons.push_pin, 'Pin up to 10 Chats', 'Pin more chats to the top of your list.'),
-
+                  // PREMIUM ROADMAP BENEFITS
+                  _buildCategoryTitle(theme, 'AI features'),
+                  _buildBenefitRow(Icons.auto_awesome, 'AI Assistant', 'Get help and answers inside Luma Chat.'),
+                  _buildBenefitRow(Icons.mic, 'Voice transcription', 'Turn voice messages into readable text.'),
+                  _buildBenefitRow(Icons.translate, 'Message translation', 'Translate messages into your preferred language.'),
+                  _buildBenefitRow(Icons.summarize, 'AI chat summaries', 'Catch up on long conversations.'),
+                  _buildBenefitRow(Icons.reply, 'Smart replies', 'Get context-aware reply suggestions.'),
+                  _buildBenefitRow(Icons.wallpaper, 'AI wallpaper creator', 'Create personalised chat wallpapers.'),
+                  _buildCategoryTitle(theme, 'Social & personalisation'),
+                  _buildBenefitRow(Icons.animation, 'Animated profiles', 'Bring your profile to life.'),
+                  _buildBenefitRow(Icons.palette, 'Exclusive themes', 'Unlock premium visual styles.'),
+                  _buildBenefitRow(Icons.analytics, 'Profile analytics', 'Understand profile engagement.'),
+                  _buildBenefitRow(Icons.badge, 'Luma Identity', 'Create a richer personal profile.'),
+                  _buildBenefitRow(Icons.celebration, 'Exclusive reactions', 'Use premium reaction effects.'),
+                  _buildBenefitRow(Icons.auto_awesome_motion, 'Premium Stories', 'Unlock extended story tools.'),
+                  _buildCategoryTitle(theme, 'Power features'),
+                  _buildBenefitRow(Icons.cloud_upload, 'Larger file limits', 'Share larger files where storage allows.'),
+                  _buildBenefitRow(Icons.devices, 'Multiple accounts', 'Manage more than one Luma account.'),
+                  _buildBenefitRow(Icons.shield, 'Advanced privacy', 'Get additional privacy controls.'),
+                  _buildBenefitRow(Icons.photo_library, 'Luma Memories', 'Keep and revisit meaningful moments.'),
+                  _buildBenefitRow(Icons.search, 'Advanced search', 'Find messages and media faster.'),
+                  _buildBenefitRow(Icons.support_agent, 'Priority support', 'Get priority help from Luma support.'),
                   const SizedBox(height: 32),
 
                   // 💳 SUBSCRIPTION PLANS

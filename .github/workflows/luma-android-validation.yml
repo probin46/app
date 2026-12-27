@@ -2,7 +2,11 @@ name: Validate Luma Chat Android
 
 on:
   push:
-    branches: [main, luma-control-web]
+    branches:
+      - main
+      - luma-control-web
+      - premium-18-implementation
+      - premium-18-implementation-web
     paths:
       - "lib/**"
       - "pubspec.yaml"
@@ -23,47 +27,48 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: zulu
           java-version: "17"
-
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.22.0"
           channel: stable
           cache: true
-
       - name: Install Flutter dependencies
         run: flutter pub get
-
-      - name: Analyze changed integration files
-        continue-on-error: true
-        run: flutter analyze lib/main.dart lib/services/app_remote_config_service.dart lib/services/cloudinary_service.dart lib/services/call_service.dart
-
+      - name: Analyze Premium integration
+        run: flutter analyze --no-fatal-infos lib/screens/premium lib/services/premium_access.dart lib/services/premium_feature_access.dart
       - name: Regenerate Android v2 project for validation
         run: |
           rm -rf android
           flutter create . --platforms=android --org com.lumachat --project-name app
-
       - name: Configure Android SDK levels for Firebase plugins
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("android/app/build.gradle")
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          p = next((candidate for candidate in candidates if candidate.exists()), None)
+          if p is None:
+              raise SystemExit("Android app Gradle file was not generated")
           s = p.read_text()
-          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
+          s = s.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 36")
+          s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
+          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 36")
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
-s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
           p.write_text(s)
+          # agora_rtc_engine hard-codes an old compileSdk in its plugin module.
+          cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
+          for plugin_file in cache.glob("agora_rtc_engine-*/android/build.gradle*"):
+              plugin_source = plugin_file.read_text()
+              plugin_source = plugin_source.replace("compileSdkVersion 31", "compileSdkVersion 36")
+              plugin_source = plugin_source.replace("compileSdk = 31", "compileSdk = 36")
+              plugin_file.write_text(plugin_source)
           PY
-
       - name: Build Android debug APK
         run: flutter build apk --debug
-
       - name: Upload validation APK
         uses: actions/upload-artifact@v4
         with:
