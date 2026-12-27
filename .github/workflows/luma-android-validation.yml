@@ -49,11 +49,15 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("android/app/build.gradle")
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          p = next((candidate for candidate in candidates if candidate.exists()), None)
+          if p is None:
+              raise SystemExit("Android app Gradle file was not generated")
           s = p.read_text()
+          s = s.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 35")
+          s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
           s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
-          s = s.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
           p.write_text(s)
           PY
       - name: Build Android debug APK
