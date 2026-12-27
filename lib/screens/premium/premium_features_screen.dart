@@ -396,19 +396,69 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
 
   Future<void> _advancedPrivacy() async {
     if (!await _guard()) return;
-    final current = _user['premium_privacy_mode'] == true;
-    final enabled = await showDialog<bool>(
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    final ref = FirebaseFirestore.instance.collection('user_settings').doc(uid);
+    final snapshot = await ref.get();
+    final data = snapshot.data() ?? <String, dynamic>{};
+    bool hideLastSeen = data['last_seen_visible'] == false;
+    bool hidePhone = data['phone_number_visible'] == false;
+    bool hideProfilePhoto = data['profile_photo_visible'] == false;
+    bool disableForwarding = data['forwarded_messages'] == false;
+    if (!mounted) return;
+    await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Advanced privacy'),
-        content: const Text('Enable the additional privacy preference for your account.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, !current), child: Text(current ? 'Disable' : 'Enable')),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Advanced privacy shield'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Hide last seen'),
+              value: hideLastSeen,
+              onChanged: (value) => setDialogState(() => hideLastSeen = value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Hide phone number'),
+              value: hidePhone,
+              onChanged: (value) => setDialogState(() => hidePhone = value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Hide profile photo'),
+              value: hideProfilePhoto,
+              onChanged: (value) => setDialogState(() => hideProfilePhoto = value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Disable message forwarding'),
+              value: disableForwarding,
+              onChanged: (value) => setDialogState(() => disableForwarding = value),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                await ref.set({
+                  'last_seen_visible': !hideLastSeen,
+                  'phone_number_visible': !hidePhone,
+                  'profile_photo_visible': !hideProfilePhoto,
+                  'forwarded_messages': !disableForwarding,
+                  'premium_privacy_mode': true,
+                }, SetOptions(merge: true));
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Advanced privacy preferences saved.')),
+                );
+              },
+              child: const Text('Save privacy settings'),
+            ),
+          ],
+        ),
       ),
     );
-    if (enabled != null) await _save({'premium_privacy_mode': enabled});
   }
 
   Future<void> _run(String name) async {
