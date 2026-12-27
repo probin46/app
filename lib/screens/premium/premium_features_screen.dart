@@ -3,7 +3,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../services/ai_generation_service.dart';
-import '../../services/account_manager.dart';
 import '../../services/premium_access.dart';
 import '../ai/ai_chatbot_screen.dart';
 import '../settings/settings_screen.dart';
