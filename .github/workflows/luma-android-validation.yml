@@ -59,14 +59,9 @@ jobs:
           s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 36")
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
           p.write_text(s)
-          # agora_rtc_engine hard-codes an old compileSdk in its plugin module.
-          cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
-          for plugin_file in cache.glob("agora_rtc_engine-*/android/build.gradle*"):
-              plugin_source = plugin_file.read_text()
-              plugin_source = plugin_source.replace("compileSdkVersion 31", "compileSdkVersion 36")
-              plugin_source = plugin_source.replace("compileSdk = 31", "compileSdk = 36")
-              plugin_file.write_text(plugin_source)
           PY
+          find "${HOME}/.pub-cache" -type f -path '*agora_rtc_engine*/android/build.gradle*' -exec sed -i -e 's/compileSdkVersion 31/compileSdkVersion 36/g' -e 's/compileSdk = 31/compileSdk = 36/g' {} +
+          find "${HOME}/.pub-cache" -type f -path '*agora_rtc_engine*/android/build.gradle*' -exec grep -n 'compileSdk' {} \;
       - name: Build Android debug APK
         run: flutter build apk --debug
       - name: Upload validation APK
