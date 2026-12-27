@@ -43,12 +43,13 @@ jobs:
       # ═══════════════════════════════════════════════════════════════════════
       - name: Ensure release keystore exists
         run: |
-          mkdir -p /tmp/backup
+          mkdir -p /tmp/backup/native
           if [ -f android/app/luma-release.jks ] && [ -f android/key.properties ]; then
             cp android/app/luma-release.jks /tmp/backup/luma-release.jks
             cp android/key.properties /tmp/backup/key.properties
-          mkdir -p /tmp/backup/native
-          cp android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt /tmp/backup/native/MainActivity.kt
+            if [ -f android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt ]; then
+              cp android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt /tmp/backup/native/MainActivity.kt
+            fi
           else
             mkdir -p android/app
             keytool -genkeypair -v \
@@ -67,7 +68,6 @@ jobs:
             cp /tmp/backup/luma-release.jks android/app/luma-release.jks
             cp /tmp/backup/key.properties android/key.properties
           mkdir -p android/app/src/main/kotlin/com/lumachat/app
-          cp /tmp/backup/native/MainActivity.kt android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt
             git config user.name "Luma Chat CI"
             git config user.email "actions@github.com"
             git add -f android/app/luma-release.jks android/key.properties
@@ -280,7 +280,11 @@ jobs:
       - name: Restore MainActivity with native recorder, ringtone picker and PiP
         run: |
           mkdir -p android/app/src/main/kotlin/com/lumachat/app
-          cp /tmp/backup/native/MainActivity.kt android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt
+          if [ -f /tmp/backup/native/MainActivity.kt ]; then
+            cp /tmp/backup/native/MainActivity.kt android/app/src/main/kotlin/com/lumachat/app/MainActivity.kt
+          else
+            echo "Using generated Flutter v2 MainActivity"
+          fi
 
       - name: Create ProGuard rules
         run: |
