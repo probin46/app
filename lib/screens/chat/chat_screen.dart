@@ -2205,20 +2205,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
     try {
-      final model = GenerativeModel(model: _kGeminiModel, apiKey: ApiConfig.geminiApiKey);
       final prompt = action == 'summarize'
           ? 'Summarize this message: "$text"'
           : action == 'translate'
               ? 'Translate this message into clear natural English: "$text"'
               : 'Write three short, natural, context-aware reply suggestions to this message. Return only the three suggestions, each on its own line: "$text"';
-      final response = await model.generateContent([Content.text(prompt)]);
+      final feature = action == 'summarize'
+          ? 'ai_chat_summaries'
+          : action == 'translate' ? 'message_translation' : 'smart_replies';
+      final answer = await AiGenerationService.generate(prompt, feature: feature);
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
         showDialog(
           context: context,
           builder: (_) => AlertDialog(
             title: Text(action.toUpperCase()),
-            content: Text(response.text ?? 'No response'),
+            content: Text(answer),
             actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
           ),
         );
@@ -2250,17 +2252,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     _showSnack('Catching you up…', loading: true);
     try {
-      final model = GenerativeModel(model: _kGeminiModel, apiKey: ApiConfig.geminiApiKey);
-      final response = await model.generateContent([
-        Content.text('Summarize this chat in 3-5 short bullet points. Mention any plans, times or decisions:\n\n${texts.join('\n')}')
-      ]);
+      final summary = await AiGenerationService.generate(
+        'Summarize this chat in 3-5 short bullet points. Mention any plans, times or decisions:\n\n${texts.join('\n')}',
+        feature: 'ai_chat_summaries',
+      );
       LumaToast.hide();
       if (!mounted) return;
       showDialog(
         context: context,
         builder: (_) => AlertDialog(
           title: const Text('Catch me up'),
-          content: SingleChildScrollView(child: Text(response.text ?? 'No response')),
+          content: SingleChildScrollView(child: Text(summary)),
           actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
         ),
       );
