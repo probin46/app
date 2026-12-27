@@ -361,15 +361,8 @@ jobs:
 
       - name: Raise Agora plugin compile SDK for AndroidX dependencies
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          cache = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
-          for plugin_file in cache.glob("agora_rtc_engine-*/android/build.gradle*"):
-              source = plugin_file.read_text()
-              source = source.replace("compileSdkVersion 31", "compileSdkVersion 36")
-              source = source.replace("compileSdk = 31", "compileSdk = 36")
-              plugin_file.write_text(source)
-          PY
+          find "${HOME}/.pub-cache" -type f -path '*agora_rtc_engine*/android/build.gradle*' -exec sed -i -e 's/compileSdkVersion 31/compileSdkVersion 36/g' -e 's/compileSdk = 31/compileSdk = 36/g' {} +
+          find "${HOME}/.pub-cache" -type f -path '*agora_rtc_engine*/android/build.gradle*' -exec grep -n 'compileSdk' {} \;
 
       - name: Generate app icons
         run: flutter pub run flutter_launcher_icons
