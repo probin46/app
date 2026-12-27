@@ -1114,6 +1114,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String avatarType,
     bool isVideo = false,
   }) async {
+    if ((avatarType == 'gif' || isVideo) && !_isPremium) {
+      _toast('Animated profile photos and videos require Luma Premium');
+      return;
+    }
     setState(() => _isUploading = true);
     try {
       final authProvider =
