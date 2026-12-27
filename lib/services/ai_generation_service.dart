@@ -22,22 +22,12 @@ class AiGenerationService {
     if (prompt.trim().isEmpty) {
       throw const AiGenerationException('Please enter a prompt.');
     }
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      throw const AiGenerationException('Sign in to use Luma Premium AI.');
-    }
-    final token = await user.getIdToken();
-    if (token == null || token.isEmpty) {
-      throw const AiGenerationException('Your Luma session expired. Sign in again.');
-    }
+    final token = await _getToken();
     late final http.Response response;
     try {
       response = await http.post(
         Uri.parse(_endpoint),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
         body: jsonEncode({
           'feature': feature,
           'prompt': prompt.trim(),
@@ -50,40 +40,24 @@ class AiGenerationService {
     }
     final payload = _decode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AiGenerationException(
-        (payload['error'] ?? 'Luma AI request failed (${response.statusCode}).').toString(),
-      );
+      throw AiGenerationException((payload['error'] ?? 'Luma AI request failed (${response.statusCode}).').toString());
     }
     final answer = (payload['text'] ?? '').toString().trim();
-    if (answer.isEmpty) {
-      throw const AiGenerationException('Luma AI could not generate an answer for that request.');
-    }
+    if (answer.isEmpty) throw const AiGenerationException('Luma AI could not generate an answer for that request.');
     return answer;
   }
 
-  static Future<String> transcribeAudio(
-    List<int> audioBytes, {
-    String mimeType = 'audio/mp4',
-  }) async {
-    if (audioBytes.isEmpty) {
-      throw const AiGenerationException('This voice message is empty.');
+  static Future<String> transcribeAudio(List<int> audioBytes, {String mimeType = 'audio/mp4'}) async {
+    if (audioBytes.isEmpty) throw const AiGenerationException('This voice message is empty.');
+    if (audioBytes.length > 2900000) {
+      throw const AiGenerationException('For online transcription, choose an audio file smaller than 3MB.');
     }
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      throw const AiGenerationException('Sign in to use voice transcription.');
-    }
-    final token = await user.getIdToken();
-    if (token == null || token.isEmpty) {
-      throw const AiGenerationException('Your Luma session expired. Sign in again.');
-    }
+    final token = await _getToken();
     late final http.Response response;
     try {
       response = await http.post(
         Uri.parse(_endpoint),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
         body: jsonEncode({
           'feature': 'voice_transcription',
           'mimeType': mimeType,
@@ -95,15 +69,19 @@ class AiGenerationService {
     }
     final payload = _decode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AiGenerationException(
-        (payload['error'] ?? 'Voice transcription failed (${response.statusCode}).').toString(),
-      );
+      throw AiGenerationException((payload['error'] ?? 'Voice transcription failed (${response.statusCode}).').toString());
     }
     final transcript = (payload['text'] ?? '').toString().trim();
-    if (transcript.isEmpty) {
-      throw const AiGenerationException('No transcript was returned for this voice message.');
-    }
+    if (transcript.isEmpty) throw const AiGenerationException('No transcript was returned for this voice message.');
     return transcript;
+  }
+
+  static Future<String> _getToken() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw const AiGenerationException('Sign in to use Luma Premium AI.');
+    final token = await user.getIdToken();
+    if (token == null || token.isEmpty) throw const AiGenerationException('Your Luma session expired. Sign in again.');
+    return token;
   }
 
   static Map<String, dynamic> _decode(String body) {
