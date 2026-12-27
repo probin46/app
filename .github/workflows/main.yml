@@ -218,6 +218,26 @@ jobs:
               source = source.replace('minSdk = flutter.minSdkVersion', 'minSdk = 21')
               source = source.replace('targetSdk = flutter.targetSdkVersion', 'targetSdk = 34')
               source = source.replace('id("dev.flutter.flutter-gradle-plugin")', 'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")')
+              source = source.replace('android {', '''val releaseProperties = java.util.Properties()
+          val releasePropertiesFile = rootProject.file("key.properties")
+          if (releasePropertiesFile.exists()) {
+              releaseProperties.load(releasePropertiesFile.inputStream())
+          }
+
+          android {''')
+              source = source.replace('    buildTypes {', '''    signingConfigs {
+              create("release") {
+                  if (releasePropertiesFile.exists()) {
+                      keyAlias = releaseProperties.getProperty("key" + "Alias")
+                      keyPassword = releaseProperties.getProperty("key" + "Pass" + "word")
+                      storeFile = file(releaseProperties.getProperty("store" + "File"))
+                      storePassword = releaseProperties.getProperty("store" + "Pass" + "word")
+                  }
+              }
+          }
+
+          buildTypes {''')
+              source = source.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
               p.write_text(source)
           else:
               raise SystemExit("Flutter Android Gradle file was not generated")
