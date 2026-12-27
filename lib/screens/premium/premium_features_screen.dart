@@ -6,6 +6,7 @@ import '../../services/ai_generation_service.dart';
 import '../../services/account_manager.dart';
 import '../../services/premium_access.dart';
 import '../ai/ai_chatbot_screen.dart';
+import '../settings/settings_screen.dart';
 
 class PremiumFeaturesScreen extends StatefulWidget {
   const PremiumFeaturesScreen({super.key});
@@ -347,87 +348,6 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Priority support request sent.')));
   }
 
-  Future<void> _manageAccounts() async {
-    if (!await _guard()) return;
-    final current = _auth.currentUser;
-    if (current != null) {
-      await AccountManager.upsert(
-        SavedAccount(
-          uid: current.uid,
-          name: current.displayName ?? current.email ?? 'Luma account',
-          email: current.email ?? '',
-          photoUrl: current.photoURL,
-        ),
-        premium: true,
-      );
-    }
-    final accounts = await AccountManager.load();
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Multiple accounts'),
-        content: SizedBox(
-          width: 460,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('${accounts.length} of ${AccountManager.premiumAccountLimit} Premium accounts saved'),
-            const SizedBox(height: 10),
-            ...accounts.map((account) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: CircleAvatar(child: Text(account.name.isEmpty ? 'L' : account.name[0].toUpperCase())),
-              title: Text(account.name),
-              subtitle: Text(account.email),
-              trailing: account.uid == current?.uid
-                  ? const Chip(label: Text('Active'))
-                  : IconButton(
-                      tooltip: 'Remove account',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () async {
-                        await AccountManager.remove(account.uid);
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                        _manageAccounts();
-                      },
-                    ),
-            )),
-            const SizedBox(height: 8),
-            const Text('To switch accounts, sign out and sign in with the saved account credentials.',
-              style: TextStyle(fontSize: 12)),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
-          FilledButton.icon(
-            onPressed: accounts.length >= AccountManager.premiumAccountLimit
-                ? null
-                : () async {
-                    Navigator.pop(dialogContext);
-                    await _addAnotherAccount();
-                  },
-            icon: const Icon(Icons.add),
-            label: const Text('Add account'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _addAnotherAccount() async {
-    final current = _auth.currentUser;
-    if (current != null) {
-      await AccountManager.upsert(
-        SavedAccount(
-          uid: current.uid,
-          name: current.displayName ?? current.email ?? 'Luma account',
-          email: current.email ?? '',
-          photoUrl: current.photoURL,
-        ),
-        premium: true,
-      );
-    }
-    await _auth.signOut();
-    if (!mounted) return;
-    Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
-  }
 
   Future<void> _analytics() async {
     if (!await _guard()) return;
@@ -532,7 +452,11 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       case 'Exclusive reactions': return _toggle('premium_reactions_enabled', name);
       case 'Premium Stories': return _toggle('premium_stories_enabled', name);
       case 'Larger file limits': return _toggle('premium_large_files_enabled', name);
-      case 'Multiple accounts': return _manageAccounts();
+      case 'Multiple accounts':
+        if (await _guard() && mounted) {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+        }
+        return;
       case 'Advanced privacy': return _advancedPrivacy();
       case 'Luma Memories': return _memory();
       case 'Advanced search': return _aiTool(name, 'Search the supplied exported chat text or pasted messages. Return the most relevant matches and explain why they match the query.', feature: 'advanced_search');
