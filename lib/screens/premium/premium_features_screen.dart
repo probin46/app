@@ -298,7 +298,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         title: const Text('Advanced privacy'),
         content: const Text('Enable the additional privacy preference for your account.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(context, !current), child: Text(current ? 'Disable' : 'Enable')),
         ],
       ),
