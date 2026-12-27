@@ -247,6 +247,58 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     if (!await _guard()) return;
     final uid = _auth.currentUser?.uid;
     if (uid == null) return;
+    final memories = FirebaseFirestore.instance.collection('users').doc(uid)
+        .collection('luma_memories');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Luma Memories'),
+        content: SizedBox(
+          width: 480,
+          height: 340,
+          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: memories.orderBy('created_at', descending: true).limit(40).snapshots(),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return const Center(child: Text('Could not load memories.'));
+              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+              final docs = snapshot.data!.docs;
+              if (docs.isEmpty) return const Center(child: Text('Your saved memories will appear here.'));
+              return ListView.builder(
+                itemCount: docs.length,
+                itemBuilder: (context, index) {
+                  final doc = docs[index];
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text((doc.data()['text'] ?? '').toString()),
+                    trailing: IconButton(
+                      tooltip: 'Delete memory',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => doc.reference.delete(),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _addMemory();
+            },
+            icon: const Icon(Icons.add),
+            label: const Text('Save memory'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addMemory() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
     final controller = TextEditingController();
     final value = await showDialog<String>(
       context: context,
