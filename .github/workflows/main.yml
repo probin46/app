@@ -241,7 +241,7 @@ jobs:
                   if (releasePropertiesFile.exists()) {
                       keyAlias = releaseProperties["keyAlias"]
                       keyPassword = releaseProperties["keyPassword"]
-                      storeFile = file(releaseProperties["storeFile"])
+                      storeFile = file(releaseProperties.getValue("storeFile"))
                       storePassword = releaseProperties["storePassword"]
                   }
               }
