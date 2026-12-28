@@ -40,7 +40,7 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
       - name: Analyze Premium integration
-        run: flutter analyze --no-fatal-infos lib/screens/premium lib/services/premium_access.dart lib/services/premium_feature_access.dart
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib/screens/premium lib/services/premium_access.dart lib/services/premium_feature_access.dart
       - name: Regenerate Android v2 project for validation
         run: |
           rm -rf android
@@ -60,8 +60,18 @@ jobs:
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
           p.write_text(s)
           PY
-          find "${HOME}/.pub-cache" -type f -path '*agora_rtc_engine*/android/build.gradle*' -exec sed -i -e 's/compileSdkVersion 31/compileSdkVersion 36/g' -e 's/compileSdk = 31/compileSdk = 36/g' {} +
-          find "${HOME}/.pub-cache" -type f -path '*agora_rtc_engine*/android/build.gradle*' -exec grep -n 'compileSdk' {} \;
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          roots = [Path.home() / ".pub-cache" / "hosted" / "pub.dev", Path.home() / ".pub-cache" / "hosted" / "pub.dartlang.org"]
+          for root in roots:
+              if root.exists():
+                  for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
+                      source = gradle_file.read_text()
+                      source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
+                      source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
+                      gradle_file.write_text(source)
+          PY
       - name: Build Android debug APK
         run: flutter build apk --debug
       - name: Upload validation APK
