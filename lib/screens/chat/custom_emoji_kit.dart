@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../../services/cloudinary_service.dart';
 import 'rich_composer.dart';
+import '../../widgets/custom_emoji_picker.dart' show kLumaCustomEmojiPacks;
 
 final RegExp _customEmojiToken = RegExp(r'\[\[lumaemoji:[^\]]+\]\]');
 final RegExp _customEmojiOnly = RegExp(r'^(?:\s*\[\[lumaemoji:[^\]]+\]\]\s*)+$');
@@ -21,6 +22,7 @@ class CustomEmojiPanel extends StatefulWidget {
 class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
   final _search = TextEditingController();
   bool _busy = false;
+  String _selectedBuiltInPack = 'TikTok Vibes';
   @override void dispose() { _search.dispose(); super.dispose(); }
 
   Future<void> _addPack() async {
@@ -104,9 +106,56 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
             IconButton(onPressed: _createPack, icon: const Icon(Icons.add_circle_outline)),
           ])),
           if (_busy) const LinearProgressIndicator(),
-          Expanded(child: ids.isEmpty
-            ? Center(child: TextButton.icon(onPressed: _createPack, icon: const Icon(Icons.add), label: const Text('Create your first custom emoji pack')))
-            : ListView(children: ids.map((id) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          Expanded(child: ListView(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: Row(children: [
+                const Expanded(child: Text('LUMA EMOJI PACKS', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8))),
+                Text('FREE', style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 10, fontWeight: FontWeight.w800)),
+              ]),
+            ),
+            SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                children: kLumaCustomEmojiPacks.keys.map((name) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    label: Text(name),
+                    selected: _selectedBuiltInPack == name,
+                    onSelected: (_) => setState(() => _selectedBuiltInPack = name),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                )).toList(),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 7, childAspectRatio: 1),
+                itemCount: (kLumaCustomEmojiPacks[_selectedBuiltInPack] ?? const <String>[]).length,
+                itemBuilder: (context, index) {
+                  final emoji = kLumaCustomEmojiPacks[_selectedBuiltInPack]![index];
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => widget.onSelected(emoji, ''),
+                    child: Center(child: Text(emoji, style: const TextStyle(fontSize: 27))),
+                  );
+                },
+              ),
+            ),
+            const Divider(height: 20),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: const Text('COMMUNITY PACKS', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+            ),
+            if (ids.isEmpty)
+              Center(child: TextButton.icon(onPressed: _createPack, icon: const Icon(Icons.add), label: const Text('Create your first custom emoji pack')))
+            else
+              ...ids.map((id) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                 stream: FirebaseFirestore.instance.collection('custom_emoji_packs').doc(id).snapshots(),
                 builder: (context, snap) {
                   final d = snap.data?.data();
@@ -139,8 +188,8 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
                     const Divider(height: 16),
                   ]);
                 },
-              )).toList(),
-          )),
+              )),
+          ])),
         ]);
       },
     );
