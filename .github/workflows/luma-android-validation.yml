@@ -72,6 +72,15 @@ jobs:
                       source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
                       gradle_file.write_text(source)
           PY
+          cat >> android/build.gradle <<'EOF'
+          subprojects {
+              afterEvaluate { module ->
+                  if (module.name == 'agora_rtc_engine' && module.hasProperty('android')) {
+                      module.android.compileSdkVersion 36
+                  }
+              }
+          }
+          EOF
       - name: Build Android debug APK
         run: flutter build apk --debug
       - name: Upload validation APK
