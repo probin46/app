@@ -70,6 +70,46 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
     await _addEmoji(id);
   }
 
+  Future<void> _showBuiltInEmojiActions(String emoji) async {
+    if (!mounted) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(emoji, style: const TextStyle(fontSize: 48)),
+            const SizedBox(height: 10),
+            ListTile(
+              leading: const Icon(Icons.send_rounded),
+              title: const Text('Send custom emoji'),
+              onTap: () => Navigator.pop(ctx, 'send'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.bookmark_add_outlined),
+              title: const Text('Save to favourites'),
+              onTap: () => Navigator.pop(ctx, 'save'),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'send') {
+      widget.onSelected(emoji, '');
+    } else if (action == 'save') {
+      await FirebaseFirestore.instance.collection('user_settings').doc(widget.uid)
+        .set({'custom_emoji_favorites': FieldValue.arrayUnion([emoji])}, SetOptions(merge: true));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Added to custom emoji favourites')),
+      );
+    }
+  }
+
   Future<void> _showCommunityEmojiActions({
     required String token,
     required String url,
@@ -192,7 +232,7 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
                   final emoji = kLumaCustomEmojiPacks[_selectedBuiltInPack]![index];
                   return InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => widget.onSelected(emoji, ''),
+                    onTap: () => _showBuiltInEmojiActions(emoji),
                     child: Center(child: Text(emoji, style: const TextStyle(fontSize: 27))),
                   );
                 },
