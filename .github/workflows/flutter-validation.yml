@@ -39,7 +39,7 @@ jobs:
           from pathlib import Path
           p = Path("android/app/build.gradle")
           s = p.read_text()
-          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 35")
+          s = s.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 36")
           s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
           p.write_text(s)
           PY
@@ -54,8 +54,8 @@ jobs:
               if root.exists():
                   for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
                       source = gradle_file.read_text()
-                      source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 35', source)
-                      source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 35', source)
+                      source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
+                      source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
                       gradle_file.write_text(source)
           PY
 
