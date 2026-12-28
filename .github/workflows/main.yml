@@ -235,7 +235,7 @@ jobs:
           if (releasePropertiesFile.exists()) {
           }
 
-          android {''')
+          extensions.configure<com.android.build.api.dsl.ApplicationExtension> {''')
               source = source.replace('    buildTypes {', '''    signingConfigs {
               create("release") {
                   if (releasePropertiesFile.exists()) {
