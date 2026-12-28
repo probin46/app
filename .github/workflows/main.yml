@@ -229,7 +229,7 @@ jobs:
               source = source.replace('id("kotlin-android")', '')
               source = source.replace('id("org.jetbrains.kotlin.android")', '')
               source = source.replace('id("dev.flutter.flutter-gradle-plugin")', 'id("dev.flutter.flutter-gradle-plugin")\n    id("com.google.gms.google-services")')
-              source = source.replace('android {', '''val releaseProperties = java.util.Properties()
+              source = source.replace('android {', '''val releaseProperties = Properties()
           val releasePropertiesFile = rootProject.file("key.properties")
           if (releasePropertiesFile.exists()) {
               releaseProperties.load(releasePropertiesFile.inputStream())
