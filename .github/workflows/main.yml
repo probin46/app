@@ -176,7 +176,7 @@ jobs:
           android.enableJetifier=true
           android.enableR8.fullMode=false
           android.builtInKotlin=false
-          android.newDsl=false
+          android.newDsl=true
           kotlin.jvm.target.validation.mode=warning
           EOF
 
