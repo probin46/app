@@ -124,7 +124,9 @@ export default function Home() {
     return adminRequest<T>(data);
   }
 
-  async function loadAnalytics() {\n    setBusy(true); setError(""); setNotice("");\n    try { const data = await adminRequest<Analytics>({ action: "analytics" }); setAnalytics(data); setNotice("Analytics refreshed from Firebase."); }\n    catch (e) { setError(errorText(e)); } finally { setBusy(false); }\n  }\n\n  async function refreshDashboard() {
+  async function loadAnalytics() {\n    setBusy(true); setError(""); setNotice("");\n    try { const data = await adminRequest<Analytics>({ action: "analytics" }); setAnalytics(data); setNotice("Analytics refreshed from Firebase."); }\n    catch (e) { setError(errorText(e)); } finally { setBusy(false); }\n  }\n\n  useEffect(() => { if (user && tab === "Analytics") void loadAnalytics(); }, [user, tab]);
+
+  async function refreshDashboard() {
     if (!auth.currentUser) return;
     setBusy(true); setError(""); setNotice("");
     try {
