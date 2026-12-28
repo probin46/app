@@ -145,13 +145,6 @@ jobs:
               project.evaluationDependsOn(':app')
           }
 
-          subprojects {
-              afterEvaluate { module ->
-                  if (module.name == 'agora_rtc_engine' && module.hasProperty('android')) {
-                      module.android.compileSdkVersion 36
-                  }
-              }
-          }
 
           tasks.register("clean", Delete) {
               delete rootProject.buildDir
