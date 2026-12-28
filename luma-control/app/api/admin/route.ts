@@ -79,6 +79,34 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await audit(db, actor, "dashboard_view");
     return { users: counts[0].data().count, active: counts[0].data().count - counts[4].data().count, premium: counts[1].data().count, communities: counts[2].data().count, reports: counts[3].data().count, banned: counts[4].data().count, tickets: counts[5].data().count, admins: counts[6].data().count, activity: activityDays, recent_activity: recent };
   }
+  if (action === "analytics") {
+    if (!allowed(role, ["owner","admin","analyst"])) fail("Analytics permission required.",403);
+    const now = Date.now();
+    const thirtyDaysAgo = Timestamp.fromMillis(now - 30 * 86400000);
+    const ninetyDaysAgo = Timestamp.fromMillis(now - 90 * 86400000);
+    const [totalSnap,premiumSnap,thirtySnap,ninetySnap] = await Promise.all([
+      db.collection("users").count().get(),
+      db.collection("users").where("luma_premium","==",true).count().get(),
+      db.collection("users").where("created_at",">=",thirtyDaysAgo).get(),
+      db.collection("users").where("created_at",">=",ninetyDaysAgo).get()
+    ]);
+    const days = Array.from({length:30},(_,i)=>{ const date=new Date(now); date.setHours(0,0,0,0); date.setDate(date.getDate()-(29-i)); return {day:date.toLocaleDateString("en-US",{month:"short",day:"numeric"}),key:date.toISOString().slice(0,10),count:0}; });
+    for (const doc of thirtySnap.docs) {
+      const value=doc.data().created_at;
+      const date=value?.toDate?.() || (value instanceof Date ? value : typeof value==="string" ? new Date(value) : null);
+      if (date && !Number.isNaN(date.getTime())) { const item=days.find(d=>d.key===date.toISOString().slice(0,10)); if(item)item.count++; }
+    }
+    await audit(db,actor,"analytics_view");
+    return {
+      totalUsers:totalSnap.data().count,
+      newUsers30d:thirtySnap.size,
+      newUsers90d:ninetySnap.size,
+      premiumUsers:premiumSnap.data().count,
+      premiumConversion:totalSnap.data().count ? premiumSnap.data().count/totalSnap.data().count*100 : 0,
+      dailySignups:days,
+      revenue:{available:false,currency:"USD",total:0,note:"No verified payment transaction collection is connected. Premium admin grants are excluded."}
+    };
+  }
   if (action === "users_list") {
     if (!allowed(role, ["owner","admin","support","moderator"])) fail("Not permitted.",403);
     const limit = Math.min(100, Math.max(1, Number(data.limit) || 50));
