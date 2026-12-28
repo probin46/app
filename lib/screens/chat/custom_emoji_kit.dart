@@ -22,7 +22,7 @@ class CustomEmojiPanel extends StatefulWidget {
 class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
   final _search = TextEditingController();
   bool _busy = false;
-  String _selectedBuiltInPack = 'TikTok Vibes';
+  String _selectedBuiltInPack = 'Viral Reactions';
   @override void dispose() { _search.dispose(); super.dispose(); }
 
   Future<void> _addPack() async {
@@ -68,6 +68,57 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
     await FirebaseFirestore.instance.collection('user_settings').doc(widget.uid)
       .set({'custom_emoji_pack_ids': FieldValue.arrayUnion([id])}, SetOptions(merge: true));
     await _addEmoji(id);
+  }
+
+  Future<void> _showCommunityEmojiActions({
+    required String token,
+    required String url,
+    required String packId,
+    required String packTitle,
+  }) async {
+    if (!mounted) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(width: 64, height: 64,
+              child: Image.network(url, fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Icon(Icons.emoji_emotions_outlined, size: 36))),
+            const SizedBox(height: 8),
+            Text(packTitle, style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            ListTile(
+              leading: const Icon(Icons.send_rounded),
+              title: const Text('Send custom emoji'),
+              onTap: () => Navigator.pop(ctx, 'send'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link_rounded),
+              title: const Text('Copy emoji pack link'),
+              onTap: () => Navigator.pop(ctx, 'copy'),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'send') {
+      FormattedInputController.registerCustomEmoji(token, url);
+      widget.onSelected(token, url);
+    } else if (action == 'copy') {
+      await Clipboard.setData(ClipboardData(
+        text: 'https://luma-chat-web-git-flutter-web-port-telex5.vercel.app/emoji-pack/' + packId,
+      ));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Emoji pack link copied')),
+      );
+    }
   }
 
   Future<void> _addEmoji(String packId) async {
@@ -176,10 +227,9 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
                         final token = '[[lumaemoji:' + id + ':' + item['id'].toString() + ']]';
                         final url = (item['url'] ?? '').toString();
                         return GestureDetector(
-                          onTap: () {
-                            FormattedInputController.registerCustomEmoji(token, url);
-                            widget.onSelected(token, url);
-                          },
+                          onTap: () => _showCommunityEmojiActions(
+                            token: token, url: url, packId: id, packTitle: title,
+                          ),
                           child: SizedBox(width: 58, height: 58, child: Image.network(url, fit: BoxFit.contain,
                             errorBuilder: (_, __, ___) => const Icon(Icons.broken_image))),
                         );
