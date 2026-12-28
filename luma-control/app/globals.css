@@ -53,3 +53,30 @@ footer{padding:18px 0 0;border-top:1px solid #242019;color:#766f62;font-size:10p
 @media(max-width:390px){.main-panel{padding-left:10px;padding-right:10px}.metric-grid{gap:7px}.metric-card{padding:11px 9px}.metric-top{font-size:8px}.metric-card strong{font-size:22px}.section-heading{align-items:flex-start;flex-direction:column}.live-label{align-self:flex-start}}
 
 .activity-overview{margin-top:15px}.activity-bars{display:flex;align-items:flex-end;gap:12px;height:145px;padding:10px 5px 0}.activity-bar{display:flex;flex:1;min-width:0;height:100%;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px}.activity-track{display:flex;align-items:flex-end;justify-content:center;width:100%;height:100%;max-width:38px;border-radius:8px 8px 3px 3px;background:#242016;overflow:hidden}.activity-track i{display:block;width:100%;min-height:4px;border-radius:8px 8px 0 0;background:linear-gradient(180deg,#f1d27b,#a77b2b);box-shadow:0 0 15px #d6ad5030}.activity-bar b{font-size:10px;color:#e9d08a}.activity-bar small{font-size:9px;color:#8f8879}.recent-item{display:flex;align-items:flex-start;gap:10px;padding:11px 0;border-bottom:1px solid #29251e}.recent-item:last-child{border-bottom:0}.recent-dot{flex:0 0 7px;width:7px;height:7px;margin-top:5px;border-radius:50%;background:var(--gold);box-shadow:0 0 9px #d6ad5066}.recent-item b,.recent-item small{display:block}.recent-item b{font-size:10px;color:#e9dfc9}.recent-item small{font-size:9px;color:#8e887c;margin-top:4px;overflow-wrap:anywhere}
+
+
+/* Luma Control — market-style growth analytics */
+.analytics-workspace { max-width: 1500px; }
+.analytics-toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:26px 0 18px; color:#999; font-size:10px; letter-spacing:1.4px; font-weight:800; }
+.analytics-toolbar > span { display:flex; align-items:center; gap:9px; }
+.analytics-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:13px; }
+.analytics-card { min-height:145px; padding:20px; border:1px solid rgba(214,173,80,.15); border-radius:15px; background:linear-gradient(145deg,#1b1b1b,#111); display:flex; flex-direction:column; gap:11px; overflow:hidden; }
+.analytics-card.featured { background:linear-gradient(145deg,rgba(214,173,80,.17),#171717 65%); border-color:rgba(214,173,80,.4); }
+.analytics-card small { color:#a99a77; font-size:9px; letter-spacing:1.35px; font-weight:850; }
+.analytics-card strong { color:#fff; font-size:clamp(25px,3vw,36px); letter-spacing:-1.4px; line-height:1.1; }
+.analytics-card span { color:#929292; font-size:11px; line-height:1.5; }
+.revenue-card { border-color:rgba(214,173,80,.32); }
+.revenue-card strong { font-size:clamp(20px,2.4vw,29px); color:#d6ad50; }
+.analytics-chart { margin-top:16px; padding:22px; }
+.analytics-chart .panel-head p { margin:5px 0 0; color:#858585; font-size:11px; }
+.growth-chart { height:230px; display:flex; align-items:stretch; gap:7px; padding:22px 3px 0; }
+.growth-column { flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:9px; }
+.growth-track { width:100%; flex:1; display:flex; align-items:flex-end; background:rgba(255,255,255,.025); border-radius:5px 5px 2px 2px; overflow:hidden; }
+.growth-track i { display:block; width:100%; min-height:2px; background:linear-gradient(180deg,#f0d58a,#a77b25); border-radius:5px 5px 0 0; box-shadow:0 0 15px rgba(214,173,80,.13); }
+.growth-column small { height:12px; color:#777; font-size:9px; white-space:nowrap; }
+.chart-empty { height:180px; display:grid; place-items:center; color:#777; font-size:12px; }
+.analytics-footnote { display:flex; gap:15px; align-items:flex-start; margin-top:14px; padding:16px 18px; border:1px solid rgba(214,173,80,.16); border-radius:12px; background:#121212; }
+.analytics-footnote b { flex:0 0 auto; color:#d6ad50; font-size:11px; }
+.analytics-footnote span { color:#888; font-size:11px; line-height:1.6; }
+@media (max-width:1100px) { .analytics-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:680px) { .analytics-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; } .analytics-card { min-height:125px; padding:14px; } .analytics-toolbar { align-items:flex-start; flex-direction:column; } .growth-chart { gap:3px; height:190px; } .analytics-footnote { flex-direction:column; gap:7px; } }
