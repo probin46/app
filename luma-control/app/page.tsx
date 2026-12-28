@@ -17,12 +17,14 @@ const auth = getAuth(app);
 const OWNER_EMAIL = "nextechince@gmail.com";
 
 type Metrics = { users: number; active: number; premium: number; communities: number; reports: number; banned: number; tickets: number; admins: number; activity: {day:string;count:number}[]; recent_activity: RecordRow[] };
-type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles";
+type Analytics = { totalUsers:number; newUsers30d:number; newUsers90d:number; premiumUsers:number; premiumConversion:number; dailySignups:{day:string;count:number}[]; revenue:{available:boolean; currency:string; total:number; note:string} };
+type Tab = "Overview" | "Analytics" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles";
 type RecordRow = Record<string, unknown>;
 
-const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Audit Log", "Admin Roles"];
+const nav: Tab[] = ["Overview", "Analytics", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Audit Log", "Admin Roles"];
 const moduleCopy: Record<Tab, string> = {
   Overview: "Live platform metrics and service health.",
+  Analytics: "Growth, engagement signals, Premium conversion and verified revenue.",
   Users: "Find accounts, inspect profiles, and apply account controls.",
   Premium: "Grant or revoke time-limited administrative Premium access.",
   Moderation: "Review reports and enforce account restrictions.",
@@ -65,6 +67,7 @@ export default function Home() {
   const [authProvisioning, setAuthProvisioning] = useState(false);
   const [tab, setTab] = useState<Tab>("Overview");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [query, setQuery] = useState("");
   const [uid, setUid] = useState("");
   const [reason, setReason] = useState("");
@@ -121,7 +124,7 @@ export default function Home() {
     return adminRequest<T>(data);
   }
 
-  async function refreshDashboard() {
+  async function loadAnalytics() {\n    setBusy(true); setError(""); setNotice("");\n    try { const data = await adminRequest<Analytics>({ action: "analytics" }); setAnalytics(data); setNotice("Analytics refreshed from Firebase."); }\n    catch (e) { setError(errorText(e)); } finally { setBusy(false); }\n  }\n\n  async function refreshDashboard() {
     if (!auth.currentUser) return;
     setBusy(true); setError(""); setNotice("");
     try {
@@ -273,7 +276,7 @@ export default function Home() {
         {error && <div className="error banner" role="alert">{error}</div>}
         {notice && <div className="notice banner" role="status">{notice}</div>}
 
-        {tab === "Overview" ? <>
+        {tab === "Analytics" ? <section className="workspace panel analytics-workspace">\n          <div className="eyebrow">LUMA INTELLIGENCE / GROWTH</div><h1>Platform analytics</h1><p>Market-style view of user growth and monetisation. Values are sourced from Firebase; unavailable payment data is never estimated.</p>\n          <div className="analytics-toolbar"><span><i className="status-dot" /> LIVE FIREBASE SNAPSHOT</span><button className="refresh" disabled={busy} onClick={loadAnalytics}>↻ Refresh analytics</button></div>\n          <div className="analytics-grid">\n            <article className="analytics-card featured"><small>REGISTERED USERS</small><strong>{analytics?.totalUsers?.toLocaleString() ?? "—"}</strong><span>All accounts currently in Firebase</span></article>\n            <article className="analytics-card"><small>NEW USERS · 30D</small><strong>{analytics?.newUsers30d?.toLocaleString() ?? "—"}</strong><span>Sign-ups in the last 30 days</span></article>\n            <article className="analytics-card"><small>NEW USERS · 90D</small><strong>{analytics?.newUsers90d?.toLocaleString() ?? "—"}</strong><span>Sign-ups in the last 90 days</span></article>\n            <article className="analytics-card"><small>PREMIUM MEMBERS</small><strong>{analytics?.premiumUsers?.toLocaleString() ?? "—"}</strong><span>{analytics ? `${analytics.premiumConversion.toFixed(1)}% of registered users` : "Conversion unavailable"}</span></article>\n            <article className="analytics-card revenue-card"><small>VERIFIED REVENUE</small><strong>{analytics?.revenue.available ? `${analytics.revenue.currency} ${analytics.revenue.total.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}` : "Not connected"}</strong><span>{analytics?.revenue.note || "No verified payment ledger is connected yet."}</span></article>\n          </div>\n          <article className="analytics-chart panel"><div className="panel-head"><div><h3>User acquisition</h3><p>Daily new accounts · last 30 days</p></div><span className="good">SIGN-UPS</span></div>\n            {analytics?.dailySignups?.length ? <div className="growth-chart">{analytics.dailySignups.map((item,index) => { const max=Math.max(1,...analytics.dailySignups.map(x=>x.count)); return <div className="growth-column" key={`${item.day}-${index}`} title={`${item.day}: ${item.count} new users`}><div className="growth-track"><i style={{height:`${Math.max(item.count?4:1,item.count/max*100)}%`}} /></div><small>{index%5===0?item.day:""}</small></div>; })}</div> : <div className="chart-empty">{busy ? "Loading growth data…" : "Refresh analytics to load growth data."}</div>}\n          </article>\n          <div className="analytics-footnote"><b>Revenue integrity</b><span>Revenue, MRR and ARR stay unavailable until a verified payment or subscription transaction source is connected. Admin-granted Premium access is not counted as paid revenue.</span></div>\n        </section> : tab === "Overview" ? <>
           <section className="welcome"><div><div className="eyebrow">PLATFORM OVERVIEW</div><h1>Welcome back, Owner.</h1><p>{moduleCopy.Overview}</p></div><div className="welcome-orb">L</div></section>
           <div className="section-heading"><div><h3>Platform metrics</h3><p>Counts are returned by the protected Firebase admin service.</p></div><span className="live-label"><span className="status-dot" /> {metrics ? "CONNECTED" : "AWAITING REFRESH"}</span></div>
           <section className="metric-grid">{cards.map(([label, value, desc]) => <article className="metric-card" key={label}><div className="metric-top"><span>{label}</span><span className="metric-symbol">↗</span></div><strong>{value === undefined ? "—" : value.toLocaleString()}</strong><small>{desc}</small></article>)}</section>
