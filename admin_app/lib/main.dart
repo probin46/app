@@ -273,24 +273,26 @@ class _AdminHomeState extends State<AdminHome> {
         Text(key,style:const TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
         const SizedBox(height:12), Text(descriptions[key] ?? 'Administration module'),
         const SizedBox(height:18),
-        if (key == 'Users' || key == 'Premium' || key == 'Moderation' || key == 'Admin Accounts' || key == 'Devices & Sessions')
+        if (key == 'Users' || key == 'Premium' || key == 'Moderation' || key == 'Admin Accounts' || key == 'Devices & Sessions' || key == 'Promotions' || key == 'App Control')
           TextField(controller:target,decoration:const InputDecoration(labelText:'Target user UID / report ID',border:OutlineInputBorder())),
         if (key == 'Users' || key == 'Moderation' || key == 'Support' || key == 'Broadcast' || key == 'Official Status' || key == 'Emergency Mode')
           Padding(padding:const EdgeInsets.only(top:10),child:TextField(controller:detail,maxLines:3,decoration:InputDecoration(labelText:key == 'Broadcast' || key == 'Official Status' ? 'Message / content' : 'Reason / details',border:const OutlineInputBorder()))),
         if (key == 'Users') const SizedBox(height:10),
         if (key == 'Users') Wrap(spacing:8,runSpacing:8,children:[
           FilledButton(onPressed:()=>action('user_lookup',{'query':target.text.trim()}),child:const Text('Search')),
+          OutlinedButton(onPressed:()=>action('users_list',{'limit':100}),child:const Text('Load users')),
           OutlinedButton(onPressed:()=>action('user_ban',{'uid':target.text.trim(),'reason':detail.text}),child:const Text('Ban')),
           OutlinedButton(onPressed:()=>action('user_unban',{'uid':target.text.trim(),'reason':detail.text}),child:const Text('Unban')),
-          OutlinedButton(onPressed:()=>action('user_restrict',{'uid':target.text.trim(),'messaging':true,'calling':true,'reason':detail.text}),child:const Text('Restrict messaging & calls')),
+          OutlinedButton(onPressed:()=>action('user_restrict',{'uid':target.text.trim(),'messaging':true,'calling':true,'groups':true,'reason':detail.text}),child:const Text('Restrict')),
+          OutlinedButton(onPressed:()=>action('user_restrict',{'uid':target.text.trim(),'messaging':false,'calling':false,'groups':false,'reason':'Restrictions cleared'}),child:const Text('Clear restrictions')),
         ]),
         if (key == 'Premium') Wrap(spacing:8,runSpacing:8,children:[7,30,90,365].map((d)=>ActionChip(label:Text('Grant $d days'),onPressed:()=>action('premium_grant',{'uid':target.text.trim(),'days':d}))).toList()..add(ActionChip(label:const Text('Revoke admin grant'),onPressed:()=>action('premium_revoke_admin_grant',{'uid':target.text.trim()})))),
-        if (key == 'Official Status') FilledButton(onPressed:()=>action('official_status_draft',{'placement':'stories_and_official_chat','publisher':'Luma Official','interaction':'view_only','body':detail.text}),child:const Text('Create official status draft')),
-        if (key == 'Moderation') FilledButton(onPressed:()=>action('report_resolve',{'reportId':target.text.trim(),'resolution':detail.text}),child:const Text('Resolve report')),
-        if (key == 'App Control') FilledButton(onPressed:()=>action('app_flag_set',{'key':target.text.trim(),'enabled':true}),child:const Text('Enable feature flag')),
-        if (key == 'Broadcast') FilledButton(onPressed:()=>action('broadcast_draft',{'audience':'all','title':'Luma Official','body':detail.text}),child:const Text('Create broadcast draft')),
-        if (key == 'Support') FilledButton(onPressed:()=>action('support_ticket_update',{'ticketId':target.text.trim(),'status':'in_progress'}),child:const Text('Assign ticket to me')),
-        if (key == 'Emergency Mode') FilledButton(onPressed:()=>action('emergency_draft',{'body':detail.text}),child:const Text('Prepare emergency notice')),
+        if (key == 'Official Status') Wrap(spacing:8,children:[FilledButton(onPressed:()=>action('official_status_draft',{'body':detail.text}),child:const Text('Save draft')),FilledButton(onPressed:()=>action('official_status_publish',{'body':detail.text}),child:const Text('Publish status')),OutlinedButton(onPressed:()=>action('official_status_list',{}),child:const Text('View statuses'))]),
+        if (key == 'Moderation') Wrap(spacing:8,children:[FilledButton(onPressed:()=>action('reports_list',{}),child:const Text('Load reports')),FilledButton(onPressed:()=>action('report_resolve',{'reportId':target.text.trim(),'resolution':detail.text}),child:const Text('Resolve report'))]),
+        if (key == 'App Control') Wrap(spacing:8,children:[FilledButton(onPressed:()=>action('app_flag_set',{'key':target.text.trim(),'enabled':true}),child:const Text('Enable')),OutlinedButton(onPressed:()=>action('app_flag_set',{'key':target.text.trim(),'enabled':false}),child:const Text('Disable')),OutlinedButton(onPressed:()=>action('app_flags_list',{}),child:const Text('Load flags'))]),
+        if (key == 'Broadcast') Wrap(spacing:8,children:[FilledButton(onPressed:()=>action('broadcast_draft',{'audience':'all','title':'Luma Official','body':detail.text}),child:const Text('Save draft')),FilledButton(onPressed:()=>action('broadcast_publish',{'audience':'all','title':'Luma Official','body':detail.text}),child:const Text('Publish now'))]),
+        if (key == 'Support') Wrap(spacing:8,children:[FilledButton(onPressed:()=>action('support_tickets_list',{}),child:const Text('Load tickets')),FilledButton(onPressed:()=>action('support_ticket_update',{'ticketId':target.text.trim(),'status':'in_progress'}),child:const Text('Assign to me')),OutlinedButton(onPressed:()=>action('support_ticket_update',{'ticketId':target.text.trim(),'status':'resolved'}),child:const Text('Resolve'))]),
+        if (key == 'Emergency Mode') Wrap(spacing:8,children:[FilledButton(onPressed:()=>action('emergency_draft',{'body':detail.text}),child:const Text('Save draft')),FilledButton(onPressed:()=>action('emergency_publish',{'body':detail.text}),child:const Text('Publish notice'))]),
         if (key == 'Admin Accounts' && role == 'owner') Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           FilledButton(onPressed:()=>action('admin_management_open',{}),child:const Text('Open administrator management')),
           const SizedBox(height:8),
@@ -300,8 +302,19 @@ class _AdminHomeState extends State<AdminHome> {
           OutlinedButton(onPressed:()=>action('admin_suspend',{'uid':target.text.trim()}),child:const Text('Suspend administrator')),
           OutlinedButton(onPressed:()=>action('admin_remove',{'uid':target.text.trim()}),child:const Text('Remove administrator')),
         ]),
+        if (key == 'Analytics' || key == 'Live Monitor') FilledButton(onPressed:()=>action('analytics_summary',{}),child:const Text('Load live analytics')),
+        if (key == 'Promotions') Wrap(spacing:8,children:[
+          FilledButton(onPressed:()=>action('promotion_create',{'code':target.text.trim(),'days':30,'max_uses':1}),child:const Text('Create 30-day code')),
+          OutlinedButton(onPressed:()=>action('promotion_list',{}),child:const Text('Load promotion codes')),
+          OutlinedButton(onPressed:()=>action('promotion_set_status',{'code':target.text.trim(),'status':'disabled'}),child:const Text('Disable code')),
+        ]),
+        if (key == 'Devices & Sessions') Wrap(spacing:8,children:[
+          FilledButton(onPressed:()=>action('device_sessions_list',{'uid':target.text.trim()}),child:const Text('Load devices')),
+          OutlinedButton(onPressed:()=>action('device_sessions_revoke',{'uid':target.text.trim()}),child:const Text('Revoke all sessions')),
+        ]),
+        if (key == 'Audit Log') FilledButton(onPressed:()=>action('audit_list',{}),child:const Text('Load audit log')),
         const SizedBox(height:10),
-        const Text('Sensitive changes are executed and validated by trusted server functions, not by the APK.',style:TextStyle(color:Colors.white38,fontSize:11)),
+        const Text('Sensitive changes are executed and validated by the authenticated Luma Control server.',style:TextStyle(color:Colors.white38,fontSize:11)),
       ]),
     ));
   }
