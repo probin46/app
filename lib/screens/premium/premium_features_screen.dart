@@ -119,7 +119,11 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         ],
       ),
     );
-    if (accepted != true || input.text.trim().isEmpty) return;
+    if (accepted != true || input.text.trim().isEmpty) {
+      input.dispose();
+      details.dispose();
+      return;
+    }
     if (mounted) setState(() => _loading = true);
     try {
       final answer = await AiGenerationService.generate(
@@ -374,13 +378,44 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     final uid = _auth.currentUser?.uid;
     if (uid == null) return;
     final snap = await FirebaseFirestore.instance.collection('users').doc(uid)
-        .collection('profile_views').get();
+        .collection('profile_views')
+        .orderBy('viewed_at', descending: true)
+        .limit(20)
+        .get();
     if (!mounted) return;
+    final recentViews = snap.docs.map((doc) {
+      final data = doc.data();
+      final viewedAt = data['viewed_at'];
+      final when = viewedAt is Timestamp
+          ? viewedAt.toDate().toLocal().toString().substring(0, 16)
+          : 'Recently';
+      return ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: const CircleAvatar(child: Icon(Icons.visibility_outlined, size: 18)),
+        title: Text((data['viewer_name'] ?? data['viewer_username'] ?? 'Luma user').toString()),
+        subtitle: Text(when),
+      );
+    }).toList();
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Profile analytics'),
-        content: Text('Recorded profile views: ${snap.size}\n\nAnalytics will grow as profile-view tracking is enabled across Luma.'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Recent recorded profile views: ${snap.size}'),
+              const SizedBox(height: 8),
+              if (recentViews.isEmpty)
+                const Text('Your profile views will appear here when someone opens your public profile.')
+              else
+                Flexible(child: ListView(shrinkWrap: true, children: recentViews)),
+            ],
+          ),
+        ),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
       ),
     );
