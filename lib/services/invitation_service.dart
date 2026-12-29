@@ -7,7 +7,15 @@ class InvitationService {
   static const String _chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   static final Random _random = Random();
 
-  static const String _baseUrl = 'https://aurachat-85f54.web.app';
+  static const String _baseUrl = 'https://luma-chat-web-telex5.vercel.app';
+
+  /// Stable public profile URL. User IDs do not change when usernames change.
+  static String userProfileLink(String userId) => '$_baseUrl/user/$userId';
+
+  static String _chatLink(String chatType, String code) {
+    final segment = chatType.toLowerCase() == 'channel' ? 'channel' : 'group';
+    return '$_baseUrl/$segment/$code';
+  }
 
   /// Generate a custom invitation link for a group or channel
   static Future<Map<String, dynamic>> createInvitation({
@@ -36,7 +44,7 @@ class InvitationService {
     }
 
     final invitationId = _firestore.collection('invitations').doc().id;
-    final link = '$_baseUrl/join/$code';
+    final link = _chatLink(chatType, code);
 
     await _firestore.collection('invitations').doc(invitationId).set({
       'id': invitationId,
@@ -282,12 +290,16 @@ class InvitationService {
     final invitation = data['invitation'] as Map<String, dynamic>?;
     if (invitation == null || invitation['enabled'] != true) return null;
 
+    final chatType = (data['type'] ?? 'group').toString();
+    final code = invitation['code'] as String?;
     return {
       'chat_name': data['name'],
-      'chat_type': data['type'],
+      'chat_type': chatType,
       'member_count': data['member_count'] ?? 0,
-      'code': invitation['code'],
-      'link': invitation['link'],
+      'code': code,
+      // Rebuild legacy stored URLs on read so existing groups/channels also
+      // share the current Luma web domain and the correct route.
+      'link': code == null ? invitation['link'] : _chatLink(chatType, code),
     };
   }
 
@@ -341,7 +353,7 @@ class InvitationService {
 
     // Create new invitation
     final newCode = _generateRandomCode(8);
-    final newLink = '$_baseUrl/join/$newCode';
+    final newLink = _chatLink(chatType, newCode);
     final invitationId = _firestore.collection('invitations').doc().id;
 
     await _firestore.collection('invitations').doc(invitationId).set({
