@@ -2225,7 +2225,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         content: SingleChildScrollView(child: SelectableText(translation)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
-          TextButton(onPressed: () { Navigator.pop(context); _sendMessage(translation); }, child: const Text('Reply with translation')),
+          TextButton(onPressed: () { Navigator.pop(context); _messageController.text = translation; _sendText(); }, child: const Text('Reply with translation')),
         ],
       ));
     } catch (error) {
