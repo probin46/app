@@ -168,6 +168,93 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
   }
 
 
+
+  Future<void> _summarizeChatHistory() async {
+    if (!await _guard()) return;
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final chats = await FirebaseFirestore.instance.collection('chats')
+          .where('participants', arrayContains: uid).limit(80).get();
+      if (!mounted) return;
+      if (chats.docs.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No chats were found to summarize.')));
+        return;
+      }
+      final selected = await showDialog<QueryDocumentSnapshot<Map<String, dynamic>>>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Choose a conversation'),
+          content: SizedBox(
+            width: 420,
+            height: 420,
+            child: ListView.builder(
+              itemCount: chats.docs.length,
+              itemBuilder: (context, index) {
+                final chat = chats.docs[index];
+                final data = chat.data();
+                final title = (data['name'] ?? data['title'] ?? data['chat_name'] ?? 'Chat').toString();
+                return ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.forum_outlined)),
+                  title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${(data['participants'] as List?)?.length ?? 0} participants'),
+                  onTap: () => Navigator.pop(dialogContext, chat),
+                );
+              },
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel'))],
+        ),
+      );
+      if (selected == null) return;
+      final messages = await selected.reference.collection('messages')
+          .orderBy('created_at', descending: true).limit(150).get();
+      final ordered = messages.docs.reversed.toList();
+      final transcript = ordered.map((doc) {
+        final data = doc.data();
+        final sender = (data['sender_name'] ?? data['senderName'] ?? data['sender_id'] ?? 'Member').toString();
+        final body = (data['text'] ?? data['content'] ?? data['message'] ?? data['caption'] ?? '').toString().trim();
+        final kind = (data['type'] ?? data['media_type'] ?? 'text').toString();
+        if (body.isEmpty) return '$sender: [$kind attachment]';
+        return '$sender: $body';
+      }).join('\n');
+      if (transcript.trim().isEmpty) throw const AiGenerationException('This conversation has no messages to summarize.');
+      if (mounted) setState(() => _loading = true);
+      final summary = await AiGenerationService.generate(
+        'Summarize this real Luma Chat conversation from oldest to newest. Include the main topics, decisions, plans, unresolved questions, action items and important dates. Distinguish confirmed facts from suggestions. Do not invent details.\n\nConversation:\n$transcript',
+        feature: 'ai_chat_summaries',
+        systemInstruction: 'You are Luma AI. Summarize only the conversation provided, using clear headings and concise bullet points.',
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Conversation summary'),
+          content: SizedBox(width: 480, child: SingleChildScrollView(child: SelectableText(summary))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            FilledButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: summary));
+                Navigator.pop(context);
+                ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('Summary copied.')));
+              },
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy summary'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error is AiGenerationException ? error.message : 'Could not summarize this conversation.')),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _createAiWallpaper() async {
     if (!await _guard()) return;
     final controller = TextEditingController();
@@ -674,7 +761,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         return;
       case 'Voice transcription': return _transcribe();
       case 'Message translation': return _aiTool(name, 'Translate the input into the requested target language. Preserve meaning and tone.', feature: 'message_translation');
-      case 'AI chat summaries': return _aiTool(name, 'Summarise the supplied conversation. Highlight key decisions, tasks and important details.', feature: 'ai_chat_summaries');
+      case 'AI chat summaries': return _summarizeChatHistory();
       case 'Smart replies': return _aiTool(name, 'Write three short, natural reply suggestions to the supplied message. Return only the suggestions.', feature: 'smart_replies');
       case 'AI wallpaper creator': return _createAiWallpaper();
       case 'Animated profiles': return _toggle('animated_profile_enabled', name);
