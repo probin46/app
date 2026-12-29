@@ -38,6 +38,7 @@ import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/api_config.dart';
 import '../../services/cloudinary_service.dart';
 import '../../services/notification_api_service.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1534,6 +1535,19 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       {DateTime? scheduleAt, bool silent = false, bool system = false}) async {
     final me = _me;
     if (me == null) return null;
+    if (!system) {
+      final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+      if (remote.isBanned || remote.messagingRestricted || !remote.featureAllowed('messaging_enabled')) {
+        _showSnack(remote.isBanned ? 'This account is currently banned.' : remote.messagingRestricted ? 'Messaging is restricted for this account.' : 'Messaging is temporarily disabled by Luma.');
+        return null;
+      }
+      final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
+      if (!remote.featureAllowed('media_uploads_enabled') &&
+          const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
+        _showSnack('Media uploads are temporarily disabled by Luma.');
+        return null;
+      }
+    }
     if (!system && !_can('post')) {
       _showSnack(_isAdmin ? 'You do not have permission to post' : 'Only admins can post in this channel');
       return null;
