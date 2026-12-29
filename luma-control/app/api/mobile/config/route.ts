@@ -36,7 +36,9 @@ export async function GET(request: NextRequest) {
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     if (!token) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     const { auth, db } = services();
-    const decoded = await auth.verifyIdToken(token, true);
+    // Do not reject revoked tokens here: banned users still need to receive
+    // their account_status control so the app can render the ban gate.
+    const decoded = await auth.verifyIdToken(token);
     const [flagsSnap, userSnap, broadcastsSnap, statusesSnap, emergenciesSnap] = await Promise.all([
       db.collection("app_remote_config").get(),
       db.collection("users").doc(decoded.uid).get(),
