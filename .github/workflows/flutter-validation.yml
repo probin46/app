@@ -59,8 +59,7 @@ jobs:
               if root.exists():
                   for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
                       source = gradle_file.read_text()
-                      source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
-                      source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
+                      source = re.sub(r'(?m)^(\s*compileSdkVersion\s+).+
                       gradle_file.write_text(source)
           PY
 
@@ -82,6 +81,121 @@ jobs:
                       source = gradle_file.read_text()
                       source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
                       source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
+                      gradle_file.write_text(source)
+                      patched += 1
+          if patched == 0:
+              raise SystemExit("Agora Android Gradle module was not found in the pub cache")
+          PY
+
+      - name: Analyze Dart source
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Build debug Android APK
+        run: flutter build apk --debug --no-pub
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-chat-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+, r'\g<1>36', source)
+                      source = re.sub(r'(?m)^(\s*compileSdk\s*=\s*).+
+                      gradle_file.write_text(source)
+          PY
+
+      - name: Remove generated placeholder widget test
+        run: rm -f test/widget_test.dart
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+      - name: Patch Agora AndroidX compile SDK after dependency install
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          roots = [Path.home() / ".pub-cache" / "hosted" / "pub.dev", Path.home() / ".pub-cache" / "hosted" / "pub.dartlang.org"]
+          patched = 0
+          for root in roots:
+              if root.exists():
+                  for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
+                      source = gradle_file.read_text()
+                      source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
+                      source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
+                      gradle_file.write_text(source)
+                      patched += 1
+          if patched == 0:
+              raise SystemExit("Agora Android Gradle module was not found in the pub cache")
+          PY
+
+      - name: Analyze Dart source
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Build debug Android APK
+        run: flutter build apk --debug --no-pub
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-chat-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+, r'\g<1>36', source)
+                      gradle_file.write_text(source)
+          PY
+
+      - name: Remove generated placeholder widget test
+        run: rm -f test/widget_test.dart
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+      - name: Patch Agora AndroidX compile SDK after dependency install
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          roots = [Path.home() / ".pub-cache" / "hosted" / "pub.dev", Path.home() / ".pub-cache" / "hosted" / "pub.dartlang.org"]
+          patched = 0
+          for root in roots:
+              if root.exists():
+                  for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
+                      source = gradle_file.read_text()
+                      source = re.sub(r'(?m)^(\s*compileSdkVersion\s+).+
+                      gradle_file.write_text(source)
+                      patched += 1
+          if patched == 0:
+              raise SystemExit("Agora Android Gradle module was not found in the pub cache")
+          PY
+
+      - name: Analyze Dart source
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Build debug Android APK
+        run: flutter build apk --debug --no-pub
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-chat-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+, r'\g<1>36', source)
+                      source = re.sub(r'(?m)^(\s*compileSdk\s*=\s*).+
+                      gradle_file.write_text(source)
+                      patched += 1
+          if patched == 0:
+              raise SystemExit("Agora Android Gradle module was not found in the pub cache")
+          PY
+
+      - name: Analyze Dart source
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+      - name: Build debug Android APK
+        run: flutter build apk --debug --no-pub
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-chat-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+, r'\g<1>36', source)
                       gradle_file.write_text(source)
                       patched += 1
           if patched == 0:
