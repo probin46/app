@@ -2161,7 +2161,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _transcribeVoiceMessage(Map<String, dynamic> message) async {
-    if (!_isMePremium) return;
     final url = (message['media_url'] ?? message['file_url'] ?? message['url'] ?? '').toString();
     if (url.isEmpty) {
       _showSnack('This voice message has no audio file', icon: Icons.error_outline);
@@ -2186,9 +2185,60 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _translateVoiceMessage(Map<String, dynamic> message) async {
+    final url = (message['media_url'] ?? message['file_url'] ?? message['url'] ?? '').toString();
+    if (url.isEmpty) {
+      _showSnack('This voice message has no audio file', icon: Icons.error_outline);
+      return;
+    }
+    final languageController = TextEditingController(text: 'English');
+    final language = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Translate voice message'),
+        content: TextField(
+          controller: languageController,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Translate into', hintText: 'e.g. Arabic, French, Spanish'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, languageController.text.trim()), child: const Text('Translate')),
+        ],
+      ),
+    );
+    languageController.dispose();
+    if (language == null || language.trim().isEmpty) return;
+    showDialog(context: context, barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()));
+    try {
+      final transcript = await AiGenerationService.transcribeAudioUrl(url);
+      final translation = await AiGenerationService.generate(
+        'Translate the following spoken message into ${language.trim()}. Preserve its meaning and tone. Return only the translation:\n\n$transcript',
+        feature: 'message_translation',
+      );
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      showDialog(context: context, builder: (_) => AlertDialog(
+        title: Text('Voice message · ${language.trim()}'),
+        content: SingleChildScrollView(child: SelectableText(translation)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+          TextButton(onPressed: () { Navigator.pop(context); _sendMessage(translation); }, child: const Text('Reply with translation')),
+        ],
+      ));
+    } catch (error) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        _showSnack('Voice translation failed: $error', icon: Icons.error_outline);
+      }
+    }
+  }
+
   Future<void> _processAiAction(String action, String text) async {
-    if (!_isMePremium) {
-      _showSnack('Upgrade to Premium to use AI tools!', icon: Icons.workspace_premium);
+    if (!_isMePremium && action != 'translate') {
+      _showSnack('This AI tool requires Premium.', icon: Icons.workspace_premium);
       return;
     }
 
@@ -4137,17 +4187,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               close();
                               _openMedia(m);
                             }),
-                          if (_isMePremium && ['audio', 'voice'].contains((m['type'] ?? '').toString().toLowerCase()))
-                            _menuTile(Icons.text_snippet, 'Transcribe voice note', () {
+                          if (['audio', 'voice'].contains((m['type'] ?? '').toString().toLowerCase())) ...[
+                            _menuTile(Icons.text_snippet, 'Transcribe voice note · Free', () {
                               close();
                               _transcribeVoiceMessage(m);
                             }),
-                          if (_isMePremium && isTextual) ...[
+                            _menuTile(Icons.translate, 'Translate voice message · Free', () {
+                              close();
+                              _translateVoiceMessage(m);
+                            }),
+                          ],
+                          if (isTextual) ...[
                             _menuTile(Icons.summarize, 'Summarize (AI)', () {
                               close();
                               _processAiAction('summarize', text);
                             }),
-                            _menuTile(Icons.translate, 'Translate (AI)', () {
+                            _menuTile(Icons.translate, 'Translate · Free', () {
                               close();
                               _processAiAction('translate', text);
                             }),
