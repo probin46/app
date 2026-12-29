@@ -167,12 +167,20 @@ class _CallScreenState extends State<CallScreen>
 
   // ── video UI ──
   bool _controlsVisible = true;
+  bool _remoteCallBlocked = false;
   bool _swapped = false;
   Offset? _pip;
 
   @override
   void initState() {
     super.initState();
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (remote.isBanned || remote.callingRestricted || !remote.featureAllowed('calls_enabled')) {
+      _remoteCallBlocked = true;
+      _callState = CallState.list;
+      _initialized = true;
+      return;
+    }
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _callRoute = ModalRoute.of(context);
@@ -1558,6 +1566,11 @@ class _CallScreenState extends State<CallScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_remoteCallBlocked) {
+      final remote = Provider.of<AppRemoteConfigService>(context);
+      final message = remote.isBanned ? 'This account is currently banned.' : remote.callingRestricted ? 'Calling is restricted for this account.' : 'Calls are temporarily disabled by Luma.';
+      return Scaffold(backgroundColor: _kDarkBg, appBar: AppBar(backgroundColor: _kDarkBg, title: const Text('Calls')), body: Center(child: Padding(padding: const EdgeInsets.all(28), child: Text(message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 16)))));
+    }
     return Scaffold(
       backgroundColor: _kDarkBg,
       body: switch (_callState) {
