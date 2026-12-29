@@ -2174,8 +2174,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('Could not download the voice message');
       }
-      if (response.bodyBytes.length > 20 * 1024 * 1024) {
-        throw Exception('Voice messages over 20MB cannot be transcribed yet');
+      // The Vercel AI endpoint accepts audio payloads below 3MB after
+      // base64 encoding and request overhead. Keep this guard aligned with
+      // AiGenerationService so users get a clear message before the API call.
+      if (response.bodyBytes.length > 2900000) {
+        throw Exception('Voice messages must be smaller than 3MB to transcribe.');
       }
       final lower = url.toLowerCase();
       final mime = lower.contains('.mp3') ? 'audio/mpeg'
