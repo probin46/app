@@ -121,7 +121,11 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         ],
       ),
     );
-    if (accepted != true || input.text.trim().isEmpty) return;
+    if (accepted != true || input.text.trim().isEmpty) {
+      input.dispose();
+      details.dispose();
+      return;
+    }
     if (mounted) setState(() => _loading = true);
     try {
       final answer = await AiGenerationService.generate(
@@ -163,6 +167,8 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+
 
   Future<void> _summarizeChatHistory() async {
     if (!await _guard()) return;
@@ -395,6 +401,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     }
   }
 
+
   Future<void> _identity() async {
     if (!await _guard()) return;
     final controller = TextEditingController(text: (_user['luma_identity'] ?? '').toString());
@@ -584,19 +591,22 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         .limit(20)
         .get();
     if (!mounted) return;
-    final visitors = snap.docs.map((doc) {
+    final recentViews = snap.docs.map((doc) {
       final data = doc.data();
-      final username = (data['viewer_username'] ?? '').toString().trim();
       final viewedAt = data['viewed_at'];
       final when = viewedAt is Timestamp
           ? viewedAt.toDate().toLocal().toString().substring(0, 16)
           : 'Recently';
+      final username = (data['viewer_username'] ?? '').toString().trim();
       return ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
         leading: const CircleAvatar(child: Icon(Icons.visibility_outlined, size: 18)),
         title: Text((data['viewer_name'] ?? (username.isNotEmpty ? username : 'Luma user')).toString()),
-        subtitle: Text([if (username.isNotEmpty) '@$username', when].join(' · ')),
+        subtitle: Text([
+          if (username.isNotEmpty) '@$username',
+          when,
+        ].join(' · ')),
       );
     }).toList();
     await showDialog<void>(
@@ -605,14 +615,18 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         title: const Text('Profile analytics'),
         content: SizedBox(
           width: 420,
-          height: 360,
-          child: visitors.isEmpty
-              ? const Center(child: Text('Your unique profile visitors will appear here.'))
-              : ListView(children: [
-                  Text('Recent unique visitors · ${snap.size} shown'),
-                  const SizedBox(height: 8),
-                  ...visitors,
-                ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Recent unique profile visitors (up to 20 shown):'),
+              const SizedBox(height: 8),
+              if (recentViews.isEmpty)
+                const Text('Your profile views will appear here when someone opens your public profile.')
+              else
+                Flexible(child: ListView(shrinkWrap: true, children: recentViews)),
+            ],
+          ),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
       ),
@@ -686,6 +700,123 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     );
   }
 
+
+  Future<void> _advancedSearch() async {
+    if (!await _guard()) return;
+    final controller = TextEditingController();
+    final query = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Search your Luma chats'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(
+            hintText: 'Search messages, captions or file names',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Search')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (query == null || query.trim().isEmpty) return;
+
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final chats = await FirebaseFirestore.instance
+          .collection('chats')
+          .where('participants', arrayContains: uid)
+          .limit(60)
+          .get();
+      final needle = query.toLowerCase();
+      final matches = <Map<String, dynamic>>[];
+      for (var start = 0; start < chats.docs.length; start += 6) {
+        final batch = chats.docs.skip(start).take(6);
+        final results = await Future.wait(batch.map((chat) async {
+          try {
+            final messages = await chat.reference
+                .collection('messages')
+                .orderBy('created_at', descending: true)
+                .limit(100)
+                .get();
+            final chatData = chat.data();
+            final chatName = (chatData['name'] ?? chatData['title'] ?? 'Chat').toString();
+            return messages.docs.where((message) {
+              final data = message.data();
+              final searchable = [
+                data['text'], data['message'], data['content'],
+                data['caption'], data['file_name'], data['fileName'],
+              ].whereType<Object>().join(' ').toLowerCase();
+              return searchable.contains(needle);
+            }).map((message) {
+              final data = message.data();
+              final text = [
+                data['text'], data['message'], data['content'],
+                data['caption'], data['file_name'], data['fileName'],
+              ].whereType<Object>().join(' ').trim();
+              return <String, dynamic>{
+                'chat': chatName,
+                'text': text.isEmpty ? 'Matching attachment' : text,
+                'created_at': data['created_at'],
+              };
+            }).toList();
+          } catch (_) {
+            return <Map<String, dynamic>>[];
+          }
+        }));
+        for (final group in results) {
+          matches.addAll(group);
+          if (matches.length >= 100) break;
+        }
+        if (matches.length >= 100) break;
+      }
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Search results (${matches.length})'),
+          content: SizedBox(
+            width: 520,
+            height: 420,
+            child: matches.isEmpty
+                ? const Center(child: Text('No matching messages found in your recent chats.'))
+                : ListView.separated(
+                    itemCount: matches.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final item = matches[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(item['chat'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(item['text'].toString(), maxLines: 3, overflow: TextOverflow.ellipsis),
+                        leading: const Icon(Icons.message_outlined),
+                      );
+                    },
+                  ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not search your chats. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _run(String name) async {
     switch (name) {
       case 'AI Assistant':
@@ -712,7 +843,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         return;
       case 'Advanced privacy': return _advancedPrivacy();
       case 'Luma Memories': return _memory();
-      case 'Advanced search': return _aiTool(name, 'Search the supplied exported chat text or pasted messages. Return the most relevant matches and explain why they match the query.', feature: 'advanced_search');
+      case 'Advanced search': return _advancedSearch();
       case 'Priority support': return _prioritySupport();
     }
   }
@@ -765,7 +896,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     const descriptions = {
       'AI Assistant': 'Open Luma AI from the Premium toolkit for help, writing and ideas.',
       'Voice transcription': 'Turn supported audio files and voice messages into selectable text.',
-      'Message translation': 'Translate selected chat messages into a language you choose.',
+      'Message translation': 'Translate selected chat messages into natural English with Luma AI.',
       'AI chat summaries': 'Summarise recent chat messages and catch up on key plans and decisions.',
       'Smart replies': 'Generate three short replies from a selected message in the chat.',
       'AI wallpaper creator': 'Create and apply a custom gradient as your default wallpaper across chats.',
@@ -779,7 +910,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       'Multiple accounts': 'Save and switch between up to five accounts.',
       'Advanced privacy': 'Control last seen, phone number, profile photo and forwarding.',
       'Luma Memories': 'Save personal moments and notes.',
-      'Advanced search': 'Find content in pasted or exported chat text.',
+      'Advanced search': 'Search recent messages, captions and file names across your chats.',
       'Priority support': 'Send a priority support request.',
     };
     return descriptions[name] ?? 'Premium feature';
