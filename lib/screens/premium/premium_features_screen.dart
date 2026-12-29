@@ -3,6 +3,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../services/ai_generation_service.dart';
 import '../../services/premium_access.dart';
 import '../ai/ai_chatbot_screen.dart';
@@ -377,6 +378,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     }
   }
 
+
   Future<void> _identity() async {
     if (!await _guard()) return;
     final controller = TextEditingController(text: (_user['luma_identity'] ?? '').toString());
@@ -384,31 +386,71 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Luma Identity'),
-        content: TextField(controller: controller, maxLength: 24,
-          decoration: const InputDecoration(prefixText: 'luma.me/', hintText: 'youridentity')),
+        content: TextField(
+          controller: controller,
+          maxLength: 24,
+          autocorrect: false,
+          textCapitalization: TextCapitalization.none,
+          decoration: const InputDecoration(prefixText: 'luma.me/', hintText: 'youridentity'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Save')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Claim identity')),
         ],
       ),
     );
     controller.dispose();
-    if (value == null || value.isEmpty) return;
-    if (!RegExp(r'^[a-zA-Z0-9_.]{3,24}$').hasMatch(value)) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Use 3–24 letters, numbers, dots or underscores.')));
+    if (value == null || value.trim().isEmpty) return;
+    final identity = value.trim().toLowerCase();
+    if (!RegExp(r'^[a-z0-9](?:[a-z0-9._]{1,22}[a-z0-9])$').hasMatch(identity)) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Use 3–24 lowercase letters, numbers, dots or underscores.')),
+      );
       return;
     }
     final uid = _auth.currentUser?.uid;
     if (uid == null) return;
-    final matches = await FirebaseFirestore.instance.collection('users')
-        .where('username', isEqualTo: value).limit(3).get();
-    if (matches.docs.any((doc) => doc.id != uid)) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That Luma Identity is already taken.')),
+    final db = FirebaseFirestore.instance;
+    final userRef = db.collection('users').doc(uid);
+    final newClaim = db.collection('luma_identities').doc(identity);
+    final previous = (_user['luma_identity'] ?? '').toString().trim().toLowerCase();
+    final oldClaim = previous.isEmpty ? null : db.collection('luma_identities').doc(previous);
+    try {
+      await db.runTransaction((transaction) async {
+        final claimed = await transaction.get(newClaim);
+        final old = oldClaim == null || previous == identity
+            ? null
+            : await transaction.get(oldClaim);
+        if (claimed.exists && claimed.data()?['uid'] != uid) {
+          throw StateError('That Luma Identity is already taken.');
+        }
+        if (!claimed.exists) {
+          transaction.set(newClaim, {
+            'uid': uid,
+            'identity': identity,
+            'created_at': FieldValue.serverTimestamp(),
+          });
+        }
+        if (old != null && old.exists && old.data()?['uid'] == uid) {
+          transaction.delete(oldClaim!);
+        }
+        transaction.update(userRef, {
+          'luma_identity': identity,
+          'updated_at': FieldValue.serverTimestamp(),
+        });
+      });
+      if (!mounted) return;
+      setState(() => _user['luma_identity'] = identity);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Your identity is now luma.me/$identity')),
       );
-      return;
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is StateError
+          ? error.message
+          : 'Could not claim this identity. Please try again.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
-    await _save({'luma_identity': value, 'username': value});
   }
 
   Future<void> _memory() async {
