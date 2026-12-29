@@ -255,6 +255,78 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     const ref=await db.collection("admin_broadcasts").add({status:"draft",audience:String(data.audience||"all"),title:title.slice(0,120),body:body.slice(0,2000),created_by:actor.uid,created_at:FieldValue.serverTimestamp()});
     await audit(db,actor,"broadcast_draft_created",ref.id); return {success:true,draft_id:ref.id};
   }
+  if (action === "analytics_summary") {
+    if (!allowed(role, ["owner","admin","analyst"])) fail("Analytics permission required.",403);
+    const [users, banned, premium, chats, messages, reports, tickets] = await Promise.all([
+      db.collection("users").count().get(),
+      db.collection("users").where("account_status","==","banned").count().get(),
+      db.collection("users").where("is_premium","==",true).count().get(),
+      db.collection("chats").count().get(),
+      db.collectionGroup("messages").count().get(),
+      db.collection("reports").count().get(),
+      db.collection("support_tickets").count().get()
+    ]);
+    await audit(db,actor,action);
+    return {users:users.data().count,banned:banned.data().count,premium:premium.data().count,chats:chats.data().count,messages:messages.data().count,reports:reports.data().count,tickets:tickets.data().count};
+  }
+  if (action === "emergency_publish") {
+    if (!allowed(role, ["owner","admin"])) fail("Owner or Admin permission required.",403);
+    const body = String(data.body || "").trim().slice(0,2000);
+    if (!body) fail("Emergency notice content is required.");
+    const ref = await db.collection("admin_emergency_notices").add({
+      status:"published", body, publisher:"Luma Official", created_by:actor.uid,
+      created_at:FieldValue.serverTimestamp(), published_at:FieldValue.serverTimestamp(),
+      expires_at:Timestamp.fromMillis(Date.now()+24*60*60*1000)
+    });
+    await audit(db,actor,action,ref.id);
+    return {success:true,notice_id:ref.id,status:"published"};
+  }
+  if (action === "device_sessions_list") {
+    if (!allowed(role, ["owner","admin","support"])) fail("Device management permission required.",403);
+    const uid = String(data.uid || "").trim();
+    if (!uid) fail("Target user UID required.");
+    const snap = await db.collection("users").doc(uid).collection("devices").limit(100).get();
+    await audit(db,actor,action,uid,{count:snap.size});
+    return {devices:snap.docs.map(doc=>({id:doc.id,...doc.data()}))};
+  }
+  if (action === "device_sessions_revoke") {
+    if (!allowed(role, ["owner","admin"])) fail("Device management permission required.",403);
+    const uid = String(data.uid || "").trim();
+    if (!uid) fail("Target user UID required.");
+    await auth.revokeRefreshTokens(uid);
+    await audit(db,actor,action,uid);
+    return {success:true,uid,revoked:true};
+  }
+  if (action === "promotion_create") {
+    if (!allowed(role, ["owner","admin"])) fail("Promotion permission required.",403);
+    const code = String(data.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g,"").slice(0,32);
+    const days = Number(data.days);
+    const maxUses = Math.max(1,Math.min(100000,Number(data.max_uses)||1));
+    if (!code || ![7,30,90,365].includes(days)) fail("A valid code and duration are required.");
+    const ref = db.collection("admin_promotions").doc(code);
+    await db.runTransaction(async tx => {
+      const existing = await tx.get(ref);
+      if (existing.exists) fail("That promotion code already exists.",409);
+      tx.create(ref,{code,days,max_uses:maxUses,used_count:0,status:"active",created_by:actor.uid,created_at:FieldValue.serverTimestamp()});
+    });
+    await audit(db,actor,action,code,{days,max_uses:maxUses});
+    return {success:true,code,days,max_uses:maxUses};
+  }
+  if (action === "promotion_list") {
+    if (!allowed(role, ["owner","admin","analyst"])) fail("Promotion permission required.",403);
+    const snap = await db.collection("admin_promotions").orderBy("created_at","desc").limit(100).get();
+    return {promotions:snap.docs.map(doc=>({id:doc.id,...doc.data()}))};
+  }
+  if (action === "promotion_set_status") {
+    if (!allowed(role, ["owner","admin"])) fail("Promotion permission required.",403);
+    const code=String(data.code||"").trim().toUpperCase();
+    const status=String(data.status||"");
+    if(!code || !["active","disabled"].includes(status)) fail("Promotion code and valid status required.");
+    const ref=db.collection("admin_promotions").doc(code);
+    const snap=await ref.get(); if(!snap.exists) fail("Promotion not found.",404);
+    await ref.set({status,updated_by:actor.uid,updated_at:FieldValue.serverTimestamp()},{merge:true});
+    await audit(db,actor,action,code,{status}); return {success:true,code,status};
+  }
   if (action === "support_ticket_update") {
     if(!allowed(role,["owner","admin","support"])) fail("Support permission required.",403);
     const ticketId=String(data.ticketId||""), status=String(data.status||"");
