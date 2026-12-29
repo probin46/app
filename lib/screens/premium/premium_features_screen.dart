@@ -315,7 +315,6 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
 
 
   Future<void> _transcribe() async {
-    if (!await _guard()) return;
     final picked = await FilePicker.platform.pickFiles(type: FileType.audio, withData: true);
     if (picked == null || picked.files.isEmpty) return;
     final file = picked.files.first;
