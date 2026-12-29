@@ -488,6 +488,123 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     );
   }
 
+
+  Future<void> _advancedSearch() async {
+    if (!await _guard()) return;
+    final controller = TextEditingController();
+    final query = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Search your Luma chats'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(
+            hintText: 'Search messages, captions or file names',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Search')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (query == null || query.trim().isEmpty) return;
+
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final chats = await FirebaseFirestore.instance
+          .collection('chats')
+          .where('participants', arrayContains: uid)
+          .limit(60)
+          .get();
+      final needle = query.toLowerCase();
+      final matches = <Map<String, dynamic>>[];
+      for (var start = 0; start < chats.docs.length; start += 6) {
+        final batch = chats.docs.skip(start).take(6);
+        final results = await Future.wait(batch.map((chat) async {
+          try {
+            final messages = await chat.reference
+                .collection('messages')
+                .orderBy('created_at', descending: true)
+                .limit(100)
+                .get();
+            final chatData = chat.data();
+            final chatName = (chatData['name'] ?? chatData['title'] ?? 'Chat').toString();
+            return messages.docs.where((message) {
+              final data = message.data();
+              final searchable = [
+                data['text'], data['message'], data['content'],
+                data['caption'], data['file_name'], data['fileName'],
+              ].whereType<Object>().join(' ').toLowerCase();
+              return searchable.contains(needle);
+            }).map((message) {
+              final data = message.data();
+              final text = [
+                data['text'], data['message'], data['content'],
+                data['caption'], data['file_name'], data['fileName'],
+              ].whereType<Object>().join(' ').trim();
+              return <String, dynamic>{
+                'chat': chatName,
+                'text': text.isEmpty ? 'Matching attachment' : text,
+                'created_at': data['created_at'],
+              };
+            }).toList();
+          } catch (_) {
+            return <Map<String, dynamic>>[];
+          }
+        }));
+        for (final group in results) {
+          matches.addAll(group);
+          if (matches.length >= 100) break;
+        }
+        if (matches.length >= 100) break;
+      }
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Search results (${matches.length})'),
+          content: SizedBox(
+            width: 520,
+            height: 420,
+            child: matches.isEmpty
+                ? const Center(child: Text('No matching messages found in your recent chats.'))
+                : ListView.separated(
+                    itemCount: matches.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final item = matches[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(item['chat'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(item['text'].toString(), maxLines: 3, overflow: TextOverflow.ellipsis),
+                        leading: const Icon(Icons.message_outlined),
+                      );
+                    },
+                  ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not search your chats. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _run(String name) async {
     switch (name) {
       case 'AI Assistant':
@@ -514,7 +631,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         return;
       case 'Advanced privacy': return _advancedPrivacy();
       case 'Luma Memories': return _memory();
-      case 'Advanced search': return _aiTool(name, 'Search the supplied exported chat text or pasted messages. Return the most relevant matches and explain why they match the query.', feature: 'advanced_search');
+      case 'Advanced search': return _advancedSearch();
       case 'Priority support': return _prioritySupport();
     }
   }
