@@ -2170,25 +2170,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     showDialog(context: context, barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()));
     try {
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception('Could not download the voice message');
-      }
-      // The Vercel AI endpoint accepts audio payloads below 3MB after
-      // base64 encoding and request overhead. Keep this guard aligned with
-      // AiGenerationService so users get a clear message before the API call.
-      if (response.bodyBytes.length > 2900000) {
-        throw Exception('Voice messages must be smaller than 3MB to transcribe.');
-      }
-      final lower = url.toLowerCase();
-      final mime = lower.contains('.mp3') ? 'audio/mpeg'
-          : lower.contains('.wav') ? 'audio/wav'
-          : lower.contains('.ogg') ? 'audio/ogg'
-          : 'audio/mp4';
-      final transcript = await AiGenerationService.transcribeAudio(
-        response.bodyBytes,
-        mimeType: mime,
-      );
+      final transcript = await AiGenerationService.transcribeAudioUrl(url);
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
       showDialog(context: context, builder: (_) => AlertDialog(
