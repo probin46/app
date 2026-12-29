@@ -407,7 +407,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Recent recorded profile views: ${snap.size}'),
+              Text('Recent profile views (up to 20 shown):'),
               const SizedBox(height: 8),
               if (recentViews.isEmpty)
                 const Text('Your profile views will appear here when someone opens your public profile.')
