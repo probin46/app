@@ -175,6 +175,12 @@ class _CallScreenState extends State<CallScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _callRoute = ModalRoute.of(context);
+    });
+    _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))
+      ..repeat();
     final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
     if (remote.isBanned || remote.callingRestricted || !remote.featureAllowed('calls_enabled')) {
       _remoteCallBlocked = true;
@@ -182,12 +188,6 @@ class _CallScreenState extends State<CallScreen>
       _initialized = true;
       return;
     }
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _callRoute = ModalRoute.of(context);
-    });
-    _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))
-      ..repeat();
     CallServer.warmUp();
 
     if (widget.showOptions) {
