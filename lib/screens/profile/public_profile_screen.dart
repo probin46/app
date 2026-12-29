@@ -224,30 +224,26 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
 
                               const SizedBox(height: 4),
 
-                              if (userUsername != null &&
-                                  userUsername.isNotEmpty) ...[
+                              if (userUsername != null && userUsername.isNotEmpty)
                                 Text(
                                   '@$userUsername',
-                                  style: theme.textTheme.bodyMedium
-                                      ?.copyWith(
-                                    color: theme.colorScheme.onSurface
-                                        .withOpacity(0.55),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurface.withOpacity(0.55),
                                     fontSize: 14,
                                   ),
                                 ),
-                                if (liveData?['luma_identity'] is String &&
-                                    (liveData!['luma_identity'] as String).isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 3),
-                                    child: Text(
-                                      'luma.me/${liveData['luma_identity']}',
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: theme.colorScheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                              if (liveData?['luma_identity'] is String &&
+                                  (liveData!['luma_identity'] as String).isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: SelectableText(
+                                    'luma.me/${liveData['luma_identity']}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.primary,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                              ],
+                                ),
 
                               // Phone number
                               if (phoneNumber != null &&
