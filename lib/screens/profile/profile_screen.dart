@@ -10,7 +10,6 @@ import '../../services/premium_access.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
 import '../../utils/luma_toast.dart';
-import '../../widgets/luma_gallery_picker.dart';
 
 // ─── CLOUDINARY CONFIG ───
 const String _cloudName = 'dn2mwp1lc';
