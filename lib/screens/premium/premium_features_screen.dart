@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../services/ai_generation_service.dart';
 import '../../services/premium_access.dart';
 import '../ai/ai_chatbot_screen.dart';
@@ -162,6 +164,150 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     }
   }
 
+  Future<void> _summarizeChatHistory() async {
+    if (!await _guard()) return;
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final chats = await FirebaseFirestore.instance.collection('chats')
+          .where('participants', arrayContains: uid).limit(80).get();
+      if (!mounted) return;
+      if (chats.docs.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No chats were found to summarize.')));
+        return;
+      }
+      final selected = await showDialog<QueryDocumentSnapshot<Map<String, dynamic>>>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Choose a conversation'),
+          content: SizedBox(
+            width: 420,
+            height: 420,
+            child: ListView.builder(
+              itemCount: chats.docs.length,
+              itemBuilder: (context, index) {
+                final chat = chats.docs[index];
+                final data = chat.data();
+                final title = (data['name'] ?? data['title'] ?? data['chat_name'] ?? 'Chat').toString();
+                return ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.forum_outlined)),
+                  title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text('${(data['participants'] as List?)?.length ?? 0} participants'),
+                  onTap: () => Navigator.pop(dialogContext, chat),
+                );
+              },
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel'))],
+        ),
+      );
+      if (selected == null) return;
+      final messages = await selected.reference.collection('messages')
+          .orderBy('created_at', descending: true).limit(150).get();
+      final ordered = messages.docs.reversed.toList();
+      final transcript = ordered.map((doc) {
+        final data = doc.data();
+        final sender = (data['sender_name'] ?? data['senderName'] ?? data['sender_id'] ?? 'Member').toString();
+        final body = (data['text'] ?? data['content'] ?? data['message'] ?? data['caption'] ?? '').toString().trim();
+        final kind = (data['type'] ?? data['media_type'] ?? 'text').toString();
+        if (body.isEmpty) return '$sender: [$kind attachment]';
+        return '$sender: $body';
+      }).join('\n');
+      if (transcript.trim().isEmpty) throw const AiGenerationException('This conversation has no messages to summarize.');
+      final summaryInput = transcript.length > 26000
+          ? transcript.substring(transcript.length - 26000)
+          : transcript;
+      if (mounted) setState(() => _loading = true);
+      final summary = await AiGenerationService.generate(
+        'Summarize this real Luma Chat conversation from oldest to newest. Include the main topics, decisions, plans, unresolved questions, action items and important dates. Distinguish confirmed facts from suggestions. Do not invent details.\n\nConversation:\n$summaryInput',
+        feature: 'ai_chat_summaries',
+        systemInstruction: 'You are Luma AI. Summarize only the conversation provided, using clear headings and concise bullet points.',
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Conversation summary'),
+          content: SizedBox(width: 480, child: SingleChildScrollView(child: SelectableText(summary))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            FilledButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: summary));
+                Navigator.pop(context);
+                ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('Summary copied.')));
+              },
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy summary'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error is AiGenerationException ? error.message : 'Could not summarize this conversation.')),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _createAiWallpaper() async {
+    if (!await _guard()) return;
+    final controller = TextEditingController();
+    final description = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Create an AI wallpaper'),
+        content: TextField(controller: controller, autofocus: true, minLines: 2, maxLines: 5,
+          decoration: const InputDecoration(hintText: 'Describe a calm, beautiful wallpaper for your chats…')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Generate image')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (description == null || description.isEmpty) return;
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final bytes = await AiGenerationService.generateWallpaperImage(description);
+      final ref = FirebaseStorage.instance.ref()
+          .child('users/$uid/premium_wallpapers/${DateTime.now().microsecondsSinceEpoch}.png');
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/png'));
+      final url = await ref.getDownloadURL();
+      await FirebaseFirestore.instance.collection('user_settings').doc(uid).set({
+        'default_wallpaper': url,
+        'premium_ai_wallpaper_url': url,
+        'premium_ai_wallpaper_prompt': description,
+        'premium_ai_wallpaper_created_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await _save({'premium_ai_wallpaper_url': url});
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Your AI wallpaper is ready'),
+          content: SizedBox(width: 320, height: 440,
+            child: ClipRRect(borderRadius: BorderRadius.circular(14),
+              child: Image.network(url, fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const Center(child: Text('Wallpaper saved.'))))),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
+        ),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error is AiGenerationException ? error.message : 'Could not save the generated wallpaper.')),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+
   Future<void> _transcribe() async {
     if (!await _guard()) return;
     final picked = await FilePicker.platform.pickFiles(type: FileType.audio, withData: true);
@@ -174,24 +320,43 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       );
       return;
     }
+    if (bytes.length > 20 * 1024 * 1024) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose an audio file no larger than 20MB.')),
+      );
+      return;
+    }
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
     if (mounted) setState(() => _loading = true);
+    Reference? temporaryAudio;
     try {
-      final mime = file.extension?.toLowerCase() == 'wav' ? 'audio/wav'
-          : file.extension?.toLowerCase() == 'mp3' ? 'audio/mpeg' : 'audio/mp4';
-      final transcript = await AiGenerationService.transcribeAudio(bytes, mimeType: mime);
+      final extension = (file.extension ?? 'm4a').toLowerCase();
+      final mime = extension == 'wav' ? 'audio/wav'
+          : extension == 'mp3' ? 'audio/mpeg'
+          : extension == 'ogg' ? 'audio/ogg' : 'audio/mp4';
+      temporaryAudio = FirebaseStorage.instance.ref()
+          .child('users/$uid/transcription_temp/${DateTime.now().microsecondsSinceEpoch}.$extension');
+      await temporaryAudio.putData(bytes, SettableMetadata(contentType: mime));
+      final url = await temporaryAudio.getDownloadURL();
+      final transcript = await AiGenerationService.transcribeAudioUrl(url);
+      if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Voice transcription'),
-          content: SelectableText(transcript),
+          content: SingleChildScrollView(child: SelectableText(transcript)),
           actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
         ),
       );
-    } catch (e) {
+    } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is AiGenerationException ? e.message : 'Transcription failed.')),
+        SnackBar(content: Text(error is AiGenerationException ? error.message : 'Transcription failed.')),
       );
     } finally {
+      if (temporaryAudio != null) {
+        try { await temporaryAudio.delete(); } catch (_) {}
+      }
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -237,31 +402,71 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Luma Identity'),
-        content: TextField(controller: controller, maxLength: 24,
-          decoration: const InputDecoration(prefixText: 'luma.me/', hintText: 'youridentity')),
+        content: TextField(
+          controller: controller,
+          maxLength: 24,
+          autocorrect: false,
+          textCapitalization: TextCapitalization.none,
+          decoration: const InputDecoration(prefixText: 'luma.me/', hintText: 'youridentity'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Save')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Claim identity')),
         ],
       ),
     );
     controller.dispose();
-    if (value == null || value.isEmpty) return;
-    if (!RegExp(r'^[a-zA-Z0-9_.]{3,24}$').hasMatch(value)) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Use 3–24 letters, numbers, dots or underscores.')));
+    if (value == null || value.trim().isEmpty) return;
+    final identity = value.trim().toLowerCase();
+    if (!RegExp(r'^[a-z0-9](?:[a-z0-9._]{1,22}[a-z0-9])$').hasMatch(identity)) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Use 3–24 lowercase letters, numbers, dots or underscores.')),
+      );
       return;
     }
     final uid = _auth.currentUser?.uid;
     if (uid == null) return;
-    final matches = await FirebaseFirestore.instance.collection('users')
-        .where('username', isEqualTo: value).limit(3).get();
-    if (matches.docs.any((doc) => doc.id != uid)) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('That Luma Identity is already taken.')),
+    final db = FirebaseFirestore.instance;
+    final userRef = db.collection('users').doc(uid);
+    final newClaim = db.collection('luma_identities').doc(identity);
+    final previous = (_user['luma_identity'] ?? '').toString().trim().toLowerCase();
+    final oldClaim = previous.isEmpty ? null : db.collection('luma_identities').doc(previous);
+    try {
+      await db.runTransaction((transaction) async {
+        final claimed = await transaction.get(newClaim);
+        final old = oldClaim == null || previous == identity
+            ? null
+            : await transaction.get(oldClaim);
+        if (claimed.exists && claimed.data()?['uid'] != uid) {
+          throw StateError('That Luma Identity is already taken.');
+        }
+        if (!claimed.exists) {
+          transaction.set(newClaim, {
+            'uid': uid,
+            'identity': identity,
+            'created_at': FieldValue.serverTimestamp(),
+          });
+        }
+        if (old != null && old.exists && old.data()?['uid'] == uid) {
+          transaction.delete(oldClaim!);
+        }
+        transaction.update(userRef, {
+          'luma_identity': identity,
+          'updated_at': FieldValue.serverTimestamp(),
+        });
+      });
+      if (!mounted) return;
+      setState(() => _user['luma_identity'] = identity);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Your identity is now luma.me/$identity')),
       );
-      return;
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is StateError
+          ? error.message.toString()
+          : 'Could not claim this identity. Please try again.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
-    await _save({'luma_identity': value, 'username': value});
   }
 
   Future<void> _memory() async {
@@ -490,9 +695,9 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         return;
       case 'Voice transcription': return _transcribe();
       case 'Message translation': return _aiTool(name, 'Translate the input into the requested target language. Preserve meaning and tone.', feature: 'message_translation');
-      case 'AI chat summaries': return _aiTool(name, 'Summarise the supplied conversation. Highlight key decisions, tasks and important details.', feature: 'ai_chat_summaries');
+      case 'AI chat summaries': return _summarizeChatHistory();
       case 'Smart replies': return _aiTool(name, 'Write three short, natural reply suggestions to the supplied message. Return only the suggestions.', feature: 'smart_replies');
-      case 'AI wallpaper creator': return _aiTool(name, 'Create a tasteful two-colour chat wallpaper gradient inspired by the description. Return exactly one line in this format, using two 8-digit ARGB hex colours: grad:FF112233,FF445566. Do not include any other text.', feature: 'ai_wallpaper_creator');
+      case 'AI wallpaper creator': return _createAiWallpaper();
       case 'Animated profiles': return _toggle('animated_profile_enabled', name);
       case 'Exclusive themes': return _chooseTheme();
       case 'Profile analytics': return _analytics();
