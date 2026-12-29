@@ -78,7 +78,7 @@ class AppLocalizations {
       'save': 'Save',
       'accounts': 'Accounts',
       'add_account': 'Add account',
-      'add_account_sub': 'Sign in with another number (max 2)',
+      'add_account_sub': 'Premium: up to 5 accounts',
       'luma_premium': 'Luma Premium',
     },
     'es': {
@@ -103,7 +103,7 @@ class AppLocalizations {
       'save': 'Guardar',
       'accounts': 'Cuentas',
       'add_account': 'Añadir cuenta',
-      'add_account_sub': 'Inicia sesión con otro número (máx. 2)',
+      'add_account_sub': 'Premium: hasta 5 cuentas',
     },
     'fr': {
       'settings': 'Paramètres',
@@ -127,7 +127,7 @@ class AppLocalizations {
       'save': 'Enregistrer',
       'accounts': 'Comptes',
       'add_account': 'Ajouter un compte',
-      'add_account_sub': 'Connectez un autre numéro (2 max)',
+      'add_account_sub': 'Premium : jusqu’à 5 comptes',
     },
     'de': {
       'settings': 'Einstellungen',
@@ -151,7 +151,7 @@ class AppLocalizations {
       'save': 'Speichern',
       'accounts': 'Konten',
       'add_account': 'Konto hinzufügen',
-      'add_account_sub': 'Mit einer anderen Nummer anmelden (max. 2)',
+      'add_account_sub': 'Premium: bis zu 5 Konten',
     },
     'pt': {
       'settings': 'Configurações',
@@ -566,7 +566,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 
   // =========================================================================
-  // MULTI-ACCOUNT (max 2)
+  // MULTI-ACCOUNT (free: 1, Premium: up to 5)
   // =========================================================================
   Future<void> _loadAccounts() async {
     try {
@@ -1783,7 +1783,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   Divider(height: 0.5, color: theme.dividerColor),
 
-                  // ── ACCOUNTS (switch / add, max 2) ──
+                  // ── ACCOUNTS (free: 1, Premium: up to 5) ──
                   _sectionTitle(theme, AppLocalizations.get('accounts')),
                   ..._accountTiles(theme),
 
