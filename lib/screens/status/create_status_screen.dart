@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/cloudinary_service.dart';
 import '../../services/premium_access.dart';
+import '../../services/app_remote_config_service.dart';
 
 class CreateStatusScreen extends StatefulWidget {
   const CreateStatusScreen({super.key});
