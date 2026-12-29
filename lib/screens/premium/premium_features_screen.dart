@@ -374,13 +374,41 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     final uid = _auth.currentUser?.uid;
     if (uid == null) return;
     final snap = await FirebaseFirestore.instance.collection('users').doc(uid)
-        .collection('profile_views').get();
+        .collection('profile_views')
+        .orderBy('viewed_at', descending: true)
+        .limit(20)
+        .get();
     if (!mounted) return;
+    final visitors = snap.docs.map((doc) {
+      final data = doc.data();
+      final username = (data['viewer_username'] ?? '').toString().trim();
+      final viewedAt = data['viewed_at'];
+      final when = viewedAt is Timestamp
+          ? viewedAt.toDate().toLocal().toString().substring(0, 16)
+          : 'Recently';
+      return ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: const CircleAvatar(child: Icon(Icons.visibility_outlined, size: 18)),
+        title: Text((data['viewer_name'] ?? (username.isNotEmpty ? username : 'Luma user')).toString()),
+        subtitle: Text([if (username.isNotEmpty) '@$username', when].join(' · ')),
+      );
+    }).toList();
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Profile analytics'),
-        content: Text('Recorded profile views: ${snap.size}\n\nAnalytics will grow as profile-view tracking is enabled across Luma.'),
+        content: SizedBox(
+          width: 420,
+          height: 360,
+          child: visitors.isEmpty
+              ? const Center(child: Text('Your unique profile visitors will appear here.'))
+              : ListView(children: [
+                  Text('Recent unique visitors · ${snap.size} shown'),
+                  const SizedBox(height: 8),
+                  ...visitors,
+                ]),
+        ),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
       ),
     );
@@ -530,16 +558,16 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
 
   String _description(String name) {
     const descriptions = {
-      'AI Assistant': 'Chat with Luma AI.',
-      'Voice transcription': 'Convert an audio file into text.',
-      'Message translation': 'Translate text into another language.',
-      'AI chat summaries': 'Summarise a conversation or pasted messages.',
-      'Smart replies': 'Generate three context-aware reply suggestions.',
-      'AI wallpaper creator': 'Generate and apply a custom gradient wallpaper across chats.',
-      'Animated profiles': 'Enable animated profile media.',
-      'Exclusive themes': 'Choose a Premium theme style.',
-      'Profile analytics': 'View recorded profile engagement.',
-      'Luma Identity': 'Set your unique Luma identity.',
+      'AI Assistant': 'Open Luma AI from the Premium toolkit for help, writing and ideas.',
+      'Voice transcription': 'Turn supported audio files and voice messages into selectable text.',
+      'Message translation': 'Translate selected chat messages into a language you choose.',
+      'AI chat summaries': 'Summarise recent chat messages and catch up on key plans and decisions.',
+      'Smart replies': 'Generate three short replies from a selected message in the chat.',
+      'AI wallpaper creator': 'Create and apply a custom gradient as your default wallpaper across chats.',
+      'Animated profiles': 'Allow GIF profile photos on Android and Flutter Web.',
+      'Exclusive themes': 'Apply a Premium colour and wallpaper theme across chats.',
+      'Profile analytics': 'See unique visitors who opened your public profile, with recent visit times.',
+      'Luma Identity': 'Claim a unique 3–24 character handle shown on your public profile.',
       'Exclusive reactions': 'Enable Premium reaction preferences.',
       'Premium Stories': 'Enable Premium story preferences.',
       'Larger file limits': 'Enable the Premium file-limit entitlement.',
