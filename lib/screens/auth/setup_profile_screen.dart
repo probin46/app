@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/cloudinary_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 import '../../utils/luma_toast.dart';
@@ -265,6 +266,13 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
       final userId = _userId;
       if (userId == null) {
         throw Exception('Not authenticated. Please log in again.');
+      }
+      final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+      final existingProfile = await FirebaseFirestore.instance.collection('users').doc(userId).get();
+      if (!existingProfile.exists && !remote.featureAllowed('new_signups_enabled')) {
+        setState(() => _isLoading = false);
+        _showError('New account registration is temporarily disabled by Luma.');
+        return;
       }
 
       final username = _usernameController.text.trim();
