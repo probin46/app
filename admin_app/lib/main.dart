@@ -168,7 +168,7 @@ class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
         email: ownerEmail, password: password.text);
       await adminRequest({'action': 'bootstrap'});
       await FirebaseAuth.instance.currentUser?.getIdToken(true);
-    } on FirebaseFunctionsException catch (e) {
+    } on FirebaseAuthException catch (e) {
       setState(() => error = '${e.message ?? e.code} (${e.code})');
     } catch (e) {
       setState(() => error = e.toString());
