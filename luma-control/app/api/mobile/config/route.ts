@@ -30,6 +30,18 @@ function serialise(value: unknown): unknown {
   return value;
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Max-Age": "86400",
+  "Cache-Control": "no-store, max-age=0",
+};
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
 export async function GET(request: NextRequest) {
   try {
     const header = request.headers.get("authorization") || "";
@@ -70,9 +82,9 @@ export async function GET(request: NextRequest) {
       latest_broadcast: latestBroadcast,
       official_statuses: sortNewest(convert(statusesSnap.docs)),
       emergency_notice: emergencyNotice,
-    }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+    }, { headers: CORS_HEADERS });
   } catch (error) {
     console.error("Luma mobile config API failed:", error);
-    return NextResponse.json({ error: "Unable to load Luma app controls." }, { status: 500, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ error: "Unable to load Luma app controls." }, { status: 500, headers: CORS_HEADERS });
   }
 }
