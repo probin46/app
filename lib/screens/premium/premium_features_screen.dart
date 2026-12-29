@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -162,6 +163,61 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     } finally {
       input.dispose();
       details.dispose();
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+
+  Future<void> _createAiWallpaper() async {
+    if (!await _guard()) return;
+    final controller = TextEditingController();
+    final description = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Create an AI wallpaper'),
+        content: TextField(controller: controller, autofocus: true, minLines: 2, maxLines: 5,
+          decoration: const InputDecoration(hintText: 'Describe a calm, beautiful wallpaper for your chats…')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Generate image')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (description == null || description.isEmpty) return;
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    if (mounted) setState(() => _loading = true);
+    try {
+      final bytes = await AiGenerationService.generateWallpaperImage(description);
+      final ref = FirebaseStorage.instance.ref()
+          .child('users/$uid/premium_wallpapers/${DateTime.now().microsecondsSinceEpoch}.png');
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/png'));
+      final url = await ref.getDownloadURL();
+      await FirebaseFirestore.instance.collection('user_settings').doc(uid).set({
+        'default_wallpaper': url,
+        'premium_ai_wallpaper_url': url,
+        'premium_ai_wallpaper_prompt': description,
+        'premium_ai_wallpaper_created_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await _save({'premium_ai_wallpaper_url': url});
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Your AI wallpaper is ready'),
+          content: SizedBox(width: 320, height: 440,
+            child: ClipRRect(borderRadius: BorderRadius.circular(14),
+              child: Image.network(url, fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const Center(child: Text('Wallpaper saved.'))))),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
+        ),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error is AiGenerationException ? error.message : 'Could not save the generated wallpaper.')),
+      );
+    } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -620,7 +676,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       case 'Message translation': return _aiTool(name, 'Translate the input into the requested target language. Preserve meaning and tone.', feature: 'message_translation');
       case 'AI chat summaries': return _aiTool(name, 'Summarise the supplied conversation. Highlight key decisions, tasks and important details.', feature: 'ai_chat_summaries');
       case 'Smart replies': return _aiTool(name, 'Write three short, natural reply suggestions to the supplied message. Return only the suggestions.', feature: 'smart_replies');
-      case 'AI wallpaper creator': return _aiTool(name, 'Create a tasteful two-colour chat wallpaper gradient inspired by the description. Return exactly one line in this format, using two 8-digit ARGB hex colours: grad:FF112233,FF445566. Do not include any other text.', feature: 'ai_wallpaper_creator');
+      case 'AI wallpaper creator': return _createAiWallpaper();
       case 'Animated profiles': return _toggle('animated_profile_enabled', name);
       case 'Exclusive themes': return _chooseTheme();
       case 'Profile analytics': return _analytics();
