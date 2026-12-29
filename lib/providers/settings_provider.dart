@@ -44,6 +44,7 @@ class SettingsProvider extends ChangeNotifier {
 
   // Theme
   ThemeMode _themeMode = ThemeMode.dark;
+  String? _premiumThemeId;
 
   // Language
   String _language = 'en';
@@ -185,6 +186,7 @@ class SettingsProvider extends ChangeNotifier {
   bool get findByUsername => _findByUsername;
 
   ThemeMode get themeMode => _themeMode;
+  String? get premiumThemeId => _premiumThemeId;
   String get language => _language;
 
   bool get autoDownloadMedia => _autoDownloadMedia;
@@ -252,6 +254,7 @@ class SettingsProvider extends ChangeNotifier {
         prefs.getBool('auto_download_documents') ?? false;
     _saveToGallery = prefs.getBool('save_to_gallery') ?? true;
     _defaultWallpaper = prefs.getString('default_wallpaper');
+    _premiumThemeId = prefs.getString('premium_theme_id');
 
     notifyListeners();
     _syncFromFirebase();
@@ -313,6 +316,7 @@ class SettingsProvider extends ChangeNotifier {
       _autoDownloadDocuments = data['auto_download_documents'] ?? _autoDownloadDocuments;
       _saveToGallery = data['save_to_gallery'] ?? _saveToGallery;
       _defaultWallpaper = data['default_wallpaper'] as String? ?? _defaultWallpaper;
+      _premiumThemeId = data['premium_theme_id'] as String? ?? _premiumThemeId;
       _cacheRemoteSettings(data);
       notifyListeners();
     }, onError: (Object error) {
@@ -337,6 +341,8 @@ class SettingsProvider extends ChangeNotifier {
     }
     final timeout = data['auto_lock_timeout'];
     if (timeout is num) await prefs.setInt('auto_lock_timeout', timeout.toInt());
+    final themeId = data['premium_theme_id'];
+    if (themeId is String) await prefs.setString('premium_theme_id', themeId);
     final defaultWallpaper = data['default_wallpaper'];
     if (defaultWallpaper is String) await prefs.setString('default_wallpaper', defaultWallpaper);
     for (final key in const ['language']) {
