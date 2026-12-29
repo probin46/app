@@ -55,15 +55,19 @@ export async function GET(request: NextRequest) {
       docs.filter(active).map(doc => ({ id: doc.id, ...(serialise(doc.data()) as Record<string, unknown>) }));
     const broadcasts = sortNewest(convert(broadcastsSnap.docs))
       .filter(item => item.audience == null || item.audience === "all");
+    const emergencyNotice = sortNewest(convert(emergenciesSnap.docs))[0] ?? null;
+    const latestBroadcast = emergencyNotice
+      ? { title: "Luma Emergency Notice", ...emergencyNotice, priority: "emergency" }
+      : broadcasts[0] ?? null;
     return NextResponse.json({
       ok: true,
       uid: decoded.uid,
       server_time: new Date(now).toISOString(),
       flags: Object.fromEntries(flagsSnap.docs.map(doc => [doc.id, doc.data().enabled === true])),
       user: userSnap.exists ? serialise(userSnap.data() ?? {}) : {},
-      latest_broadcast: broadcasts[0] ?? null,
+      latest_broadcast: latestBroadcast,
       official_statuses: sortNewest(convert(statusesSnap.docs)),
-      emergency_notice: sortNewest(convert(emergenciesSnap.docs))[0] ?? null,
+      emergency_notice: emergencyNotice,
     }, { headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch (error) {
     console.error("Luma mobile config API failed:", error);
