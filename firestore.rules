@@ -9,5 +9,48 @@ service cloud.firestore {
         && resource.data.expires_at > request.time;
       allow create, update, delete: if false;
     }
+
+    // A viewer can create/update only their own visitor record under another
+    // user's profile. Only the profile owner can read the analytics collection.
+    match /users/{profileUid}/profile_views/{viewerUid} {
+      allow get, list: if request.auth != null && request.auth.uid == profileUid;
+      allow create, update: if request.auth != null
+        && request.auth.uid == viewerUid
+        && viewerUid != profileUid
+        && request.resource.data.viewer_uid == viewerUid
+        && request.resource.data.keys().hasOnly([
+          'viewer_uid', 'viewer_name', 'viewer_username',
+          'viewer_avatar_url', 'viewed_at'
+        ]);
+      allow delete: if false;
+    }
+
+    // Identity claims are immutable once created. A signed-in user may read
+    // a claim to determine availability, create only their own claim, and
+    // release only a claim they own.
+    match /luma_identities/{identity} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.identity == identity
+        && identity.matches('^[a-z0-9][a-z0-9._]{1,22}[a-z0-9]$')
+        && request.resource.data.keys().hasOnly(['uid', 'identity', 'created_at']);
+      allow update: if false;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid;
+    }
+
+    // Allow a signed-in owner to update only the Luma Identity field on their
+    // user profile. Other user profile writes remain governed by existing
+    // project rules / server-side code.
+    match /users/{userUid} {
+      allow update: if request.auth != null
+        && request.auth.uid == userUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['luma_identity', 'updated_at'])
+        && request.resource.data.luma_identity is string
+        && request.resource.data.luma_identity.matches('^[a-z0-9][a-z0-9._]{1,22}[a-z0-9]$');
+    }
   }
 }
