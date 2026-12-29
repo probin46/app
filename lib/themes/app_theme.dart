@@ -125,12 +125,6 @@ class AppTheme {
         ),
       ),
 
-      cardTheme: CardThemeData(
-        color: lightSurface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-
       textTheme: GoogleFonts.robotoTextTheme().copyWith(
         headlineLarge: GoogleFonts.roboto(
           fontSize: 32, fontWeight: FontWeight.w600, color: textLight),
@@ -257,12 +251,6 @@ class AppTheme {
           statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.light,
         ),
-      ),
-
-      cardTheme: CardThemeData(
-        color: bgCard, // Dark cards
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
 
       textTheme: GoogleFonts.robotoTextTheme(ThemeData.dark().textTheme).copyWith(
