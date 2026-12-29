@@ -69,6 +69,25 @@ jobs:
 
       - name: Install Flutter dependencies
         run: flutter pub get
+      - name: Patch Agora AndroidX compile SDK after dependency install
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          roots = [Path.home() / ".pub-cache" / "hosted" / "pub.dev", Path.home() / ".pub-cache" / "hosted" / "pub.dartlang.org"]
+          patched = 0
+          for root in roots:
+              if root.exists():
+                  for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
+                      source = gradle_file.read_text()
+                      source = re.sub(r'compileSdkVersion\\s+\\d+', 'compileSdkVersion 36', source)
+                      source = re.sub(r'compileSdk\\s*=\\s*\\d+', 'compileSdk = 36', source)
+                      gradle_file.write_text(source)
+                      patched += 1
+          if patched == 0:
+              raise SystemExit("Agora Android Gradle module was not found in the pub cache")
+          PY
+
       - name: Analyze Dart source
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Build debug Android APK
