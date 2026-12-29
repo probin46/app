@@ -90,6 +90,21 @@ class AppRemoteConfigService extends ChangeNotifier {
       ).timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
         debugPrint('[REMOTE CONFIG API] HTTP ${response.statusCode}');
+        // If an administrator disabled this account, Firebase will refuse a
+        // forced token refresh. Fail closed locally so the ban gate still
+        // activates even when the API rejects a revoked token first.
+        if (response.statusCode == 401 || response.statusCode == 403 ||
+            response.statusCode >= 500) {
+          try {
+            await user.getIdToken(true);
+          } catch (_) {
+            _userControls = <String, dynamic>{
+              ..._userControls,
+              'account_status': 'banned',
+            };
+            notifyListeners();
+          }
+        }
         return;
       }
       final payload = jsonDecode(response.body) as Map<String, dynamic>;
