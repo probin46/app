@@ -1,0 +1,27 @@
+name: Validate Luma Control
+on:
+  push:
+    branches: [luma-control-web]
+    paths:
+      - 'luma-control/**'
+      - '.github/workflows/luma-control-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: luma-control
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: luma-control/package.json
+      - name: Install dependencies
+        run: npm install
+      - name: Build Luma Control
+        run: npm run build
