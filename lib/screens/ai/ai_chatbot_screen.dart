@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../services/premium_access.dart';
 import '../../services/ai_generation_service.dart';
 
 class AIChatbotScreen extends StatefulWidget {
@@ -32,18 +31,6 @@ class _AIChatbotScreenState extends State<AIChatbotScreen> {
   }
 
   Future<void> _sendMessage() async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final userDoc = uid == null
-        ? null
-        : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-    if (!await hasVerifiedPremiumForCurrentUser(userDoc?.data())) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Luma AI Chat is included with verified Premium.')),
-        );
-      }
-      return;
-    }
     final text = _messageController.text.trim();
     if (text.isEmpty || _isLoading) return;
     setState(() {
