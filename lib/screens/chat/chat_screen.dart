@@ -336,9 +336,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _redirected = false;
   String? _loadError;
   bool _isMePremium = false;
-  List<String> get _quickReactions => _isMePremium
-      ? [..._kQuickReactions, '💎', '👑', '🚀', '🪄']
-      : _kQuickReactions;
+  List<String> get _quickReactions =>
+      _isMePremium && _myData?['premium_reactions_enabled'] == true
+          ? [..._kQuickReactions, '💎', '👑', '🚀', '🪄']
+          : _kQuickReactions;
   bool _appResumed = true;
   String? _wallpaper;
   Map<String, dynamic>? _myData;
@@ -1427,7 +1428,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   // ─── Media: pick -> preview/edit -> upload with local progress bubble ───
-  int get _sizeLimit => _isMePremium ? (2 * 1024 * 1024 * 1024) : (200 * 1024 * 1024);
+  int get _sizeLimit => _isMePremium && _myData?['premium_large_files_enabled'] == true
+      ? (2 * 1024 * 1024 * 1024)
+      : (200 * 1024 * 1024);
 
   Future<MediaDraft?> _draftFromPath(String path, bool isVideo) async {
     try {
@@ -5598,11 +5601,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _uploadAndSendFile(File file, String name) async {
     final size = await file.length();
-    final maxBytes = _isMePremium ? 100 * 1024 * 1024 : 25 * 1024 * 1024;
+    final largeFilesEnabled = _isMePremium && _myData?['premium_large_files_enabled'] == true;
+    final maxBytes = largeFilesEnabled ? 100 * 1024 * 1024 : 25 * 1024 * 1024;
     if (size > maxBytes) {
-      _showSnack(_isMePremium
-          ? 'This file exceeds the 100MB upload limit.'
-          : 'Free accounts can send files up to 25MB. Upgrade to Premium for larger files.',
+      _showSnack(largeFilesEnabled
+          ? 'This file exceeds the 100MB Premium upload limit.'
+          : 'Files are limited to 25MB. Enable Larger file limits in Luma Premium to send bigger files.',
           icon: Icons.workspace_premium);
       return;
     }
