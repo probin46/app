@@ -2171,8 +2171,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('Could not download the voice message');
       }
-      if (response.bodyBytes.length > 20 * 1024 * 1024) {
-        throw Exception('Voice messages over 20MB cannot be transcribed yet');
+      if (response.bodyBytes.length > 2900000) {
+        throw Exception('Voice messages must be smaller than 3MB to transcribe.');
       }
       final lower = url.toLowerCase();
       final mime = lower.contains('.mp3') ? 'audio/mpeg'
@@ -2203,28 +2203,121 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _showSnack('Upgrade to Premium to use AI tools!', icon: Icons.workspace_premium);
       return;
     }
-    showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
+
+    var targetLanguage = 'English';
+    if (action == 'translate') {
+      final languageController = TextEditingController(text: 'English');
+      final selectedLanguage = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Translate message'),
+          content: TextField(
+            controller: languageController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Target language',
+              hintText: 'e.g. Arabic, French, Spanish',
+            ),
+            onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                languageController.text.trim(),
+              ),
+              child: const Text('Translate'),
+            ),
+          ],
+        ),
+      );
+      languageController.dispose();
+      if (selectedLanguage == null || selectedLanguage.trim().isEmpty) return;
+      targetLanguage = selectedLanguage.trim();
+    }
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
     try {
       final prompt = action == 'summarize'
-          ? 'Summarize this message: "$text"'
+          ? 'Summarize this message clearly and briefly: "$text"'
           : action == 'translate'
-              ? 'Translate this message into clear natural English: "$text"'
-              : 'Write three short, natural, context-aware reply suggestions to this message. Return only the three suggestions, each on its own line: "$text"';
+              ? 'Translate this message into $targetLanguage. Preserve its meaning, tone and names. Return only the translation: "$text"'
+              : 'Write three short, natural, context-aware reply suggestions to this message. Return exactly three suggestions, each on its own line: "$text"';
       final feature = action == 'summarize'
           ? 'ai_chat_summaries'
-          : action == 'translate' ? 'message_translation' : 'smart_replies';
+          : action == 'translate'
+              ? 'message_translation'
+              : 'smart_replies';
       final answer = await AiGenerationService.generate(prompt, feature: feature);
-      if (mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-        showDialog(
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+
+      if (action == 'smart_reply') {
+        final suggestions = answer
+            .split(RegExp(r'\r?\n'))
+            .map((line) => line.replaceFirst(RegExp(r'^\s*(?:[-*•]|\d+[.)])\s*'), '').trim())
+            .where((line) => line.isNotEmpty)
+            .take(3)
+            .toList();
+        final selected = await showDialog<String>(
           context: context,
-          builder: (_) => AlertDialog(
-            title: Text(action.toUpperCase()),
-            content: Text(answer),
-            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Choose a smart reply'),
+            content: SizedBox(
+              width: 420,
+              child: suggestions.isEmpty
+                  ? SelectableText(answer)
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: suggestions.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.reply),
+                        title: Text(suggestions[index]),
+                        onTap: () => Navigator.pop(dialogContext, suggestions[index]),
+                      ),
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+            ],
           ),
         );
+        if (selected != null && mounted) {
+          _messageController.text = selected;
+          _messageController.selection = TextSelection.collapsed(
+            offset: selected.length,
+          );
+          _messageFocus.requestFocus();
+        }
+        return;
       }
+
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text(action == 'translate' ? 'Translation · $targetLanguage' : 'Message summary'),
+          content: SelectableText(answer),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
     } catch (e) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
