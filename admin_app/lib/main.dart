@@ -145,8 +145,6 @@ class OwnerAccessScreen extends StatefulWidget {
 }
 class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
   final password = TextEditingController();
-  final setupCode = TextEditingController();
-  bool firstSetup = false;
   bool busy = false;
   bool obscure = true;
   String? error;
@@ -154,14 +152,6 @@ class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
 
   Future<void> submit() async {
     if (busy) return;
-    if (password.text.length < 12) {
-      setState(() => error = 'Password must contain at least 12 characters.');
-      return;
-    }
-    if (firstSetup && setupCode.text.trim().isEmpty) {
-      setState(() => error = 'Enter the one-time Owner setup code.');
-      return;
-    }
     setState(() { busy = true; error = null; });
     try {
       await FirebaseAuth.instance.signInWithEmailAndPassword(
@@ -179,7 +169,6 @@ class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
 
   @override void dispose() {
     password.dispose();
-    setupCode.dispose();
     super.dispose();
   }
 
@@ -193,16 +182,13 @@ class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
           const Text('Luma Admin', textAlign: TextAlign.center,
             style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          Text(firstSetup ? 'Secure Owner setup' : 'Owner sign in',
+          const Text('Owner sign in',
             textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
           const SizedBox(height: 24),
           const Text('Owner account', style: TextStyle(color: Colors.white60)),
           const SizedBox(height: 6),
           const Text(ownerEmail, style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 18),
-          if (firstSetup) TextField(controller: setupCode, obscureText: true,
-            decoration: const InputDecoration(labelText: 'One-time setup code', border: OutlineInputBorder())),
-          if (firstSetup) const SizedBox(height: 12),
           TextField(controller: password, obscureText: obscure,
             decoration: InputDecoration(labelText: 'Owner password', border: const OutlineInputBorder(),
               suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility : Icons.visibility_off),
@@ -211,9 +197,7 @@ class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
           if (error != null) Text(error!, style: const TextStyle(color: Colors.redAccent)),
           const SizedBox(height: 10),
           FilledButton(onPressed: busy ? null : submit,
-            child: Text(busy ? 'PLEASE WAIT…' : firstSetup ? 'CREATE OWNER ACCOUNT' : 'SIGN IN')),
-          TextButton(onPressed: busy ? null : () => setState(() { firstSetup = !firstSetup; error = null; }),
-            child: Text(firstSetup ? 'Already set up? Sign in' : 'First launch? Set up Owner')),
+            child: Text(busy ? 'PLEASE WAIT…' : 'SIGN IN')),
           const SizedBox(height: 12),
           const Text('Restricted to the platform Owner. Access is verified by the Luma Control server.',
             textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
