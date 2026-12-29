@@ -17,10 +17,10 @@ const auth = getAuth(app);
 const OWNER_EMAIL = "nextechince@gmail.com";
 
 type Metrics = { users: number; active: number; premium: number; communities: number; reports: number; banned: number; tickets: number; admins: number; activity: {day:string;count:number}[]; recent_activity: RecordRow[] };
-type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles";
+type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles" | "Analytics" | "Promotions" | "Devices & Sessions" | "Emergency Mode";
 type RecordRow = Record<string, unknown>;
 
-const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Audit Log", "Admin Roles"];
+const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Promotions", "Devices & Sessions", "Emergency Mode", "Analytics", "Audit Log", "Admin Roles"];
 const moduleCopy: Record<Tab, string> = {
   Overview: "Live platform metrics and service health.",
   Users: "Find accounts, inspect profiles, and apply account controls.",
@@ -31,7 +31,11 @@ const moduleCopy: Record<Tab, string> = {
   "App Control": "Manage remote feature flags for the app.",
   Broadcast: "Prepare announcements for the Luma audience.",
   "Audit Log": "Review the history of privileged actions.",
-  "Admin Roles": "Manage administrator access and permissions. The Owner account is protected."
+  "Admin Roles": "Manage administrator access and permissions. The Owner account is protected.",
+  Analytics: "Live platform usage and moderation metrics.",
+  Promotions: "Create, review and disable Premium promotion codes.",
+  "Devices & Sessions": "Inspect registered devices and revoke user sessions.",
+  "Emergency Mode": "Publish urgent platform notices to connected Luma apps."
 };
 
 function errorText(error: unknown) {
@@ -45,7 +49,7 @@ function errorText(error: unknown) {
 function asRows(data: unknown): RecordRow[] {
   if (!data || typeof data !== "object") return [];
   const value = data as Record<string, unknown>;
-  for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets", "admins"]) {
+  for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets", "admins", "promotions", "devices"]) {
     if (Array.isArray(value[key])) return value[key] as RecordRow[];
   }
   return [];
@@ -73,6 +77,7 @@ export default function Home() {
   const [duration, setDuration] = useState("30");
   const [flagEnabled, setFlagEnabled] = useState(true);
   const [newRole, setNewRole] = useState("admin");
+  const [promotionCode, setPromotionCode] = useState("");
   const [rows, setRows] = useState<RecordRow[]>([]);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -188,7 +193,7 @@ export default function Home() {
     }
   }
 
-  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list" | "admin_accounts_list") {
+  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list" | "admin_accounts_list" | "promotion_list") {
     setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
     try {
       const response = await callAdmin<Record<string, unknown>>({ action, limit: 100 });
@@ -330,6 +335,18 @@ export default function Home() {
 
           {tab === "Broadcast" && <><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Announcement title" maxLength={120} /><textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Announcement message" maxLength={2000} /><div className="action-row"><button className="refresh" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_draft", title, body, audience: "all" })}>Save broadcast draft</button><button className="refresh primary-action" disabled={busy || !title.trim() || !body.trim()} onClick={() => runAction({ action: "broadcast_publish", title, body, audience: "all" })}>Publish to app now</button></div><p className="hint">Published announcements appear live at the top of the Luma app. Drafts remain private.</p></>}
 
+          {tab === "Analytics" && <><button className="refresh" disabled={busy} onClick={() => runAction({ action: "analytics_summary" })}>Load live analytics</button></>}
+          {tab === "Promotions" && <>
+            <div className="action-row"><input value={promotionCode} onChange={e => setPromotionCode(e.target.value)} placeholder="Promotion code" /><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Maximum uses (default 1)" /></div>
+            <div className="action-row"><button className="refresh primary-action" disabled={busy || !promotionCode.trim()} onClick={() => runAction({ action: "promotion_create", code: promotionCode, days: Number(duration), max_uses: Number(reason) || 1 })}>Create promotion</button><button className="refresh" disabled={busy} onClick={() => loadList("promotion_list" as any)}>Load promotions</button></div>
+          </>}
+          {tab === "Devices & Sessions" && <>
+            <div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "device_sessions_list", uid })}>Load devices</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "device_sessions_revoke", uid })}>Revoke all sessions</button></div>
+          </>}
+          {tab === "Emergency Mode" && <>
+            <textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Urgent notice for all Luma users" maxLength={2000} />
+            <div className="action-row"><button className="refresh" disabled={busy || !body.trim()} onClick={() => runAction({ action: "emergency_draft", body })}>Save draft</button><button className="refresh danger" disabled={busy || !body.trim()} onClick={() => runAction({ action: "emergency_publish", body })}>Publish emergency notice</button></div>
+          </>}
           {tab === "Audit Log" && <button className="refresh" disabled={busy} onClick={() => loadList("audit_list")}>Load latest 100 audit entries</button>}
 
           {tab === "Admin Roles" && <>
