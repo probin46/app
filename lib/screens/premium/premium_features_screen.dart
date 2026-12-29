@@ -310,6 +310,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     }
   }
 
+
   Future<void> _transcribe() async {
     if (!await _guard()) return;
     final picked = await FilePicker.platform.pickFiles(type: FileType.audio, withData: true);
@@ -322,24 +323,43 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       );
       return;
     }
+    if (bytes.length > 20 * 1024 * 1024) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose an audio file no larger than 20MB.')),
+      );
+      return;
+    }
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
     if (mounted) setState(() => _loading = true);
+    Reference? temporaryAudio;
     try {
-      final mime = file.extension?.toLowerCase() == 'wav' ? 'audio/wav'
-          : file.extension?.toLowerCase() == 'mp3' ? 'audio/mpeg' : 'audio/mp4';
-      final transcript = await AiGenerationService.transcribeAudio(bytes, mimeType: mime);
+      final extension = (file.extension ?? 'm4a').toLowerCase();
+      final mime = extension == 'wav' ? 'audio/wav'
+          : extension == 'mp3' ? 'audio/mpeg'
+          : extension == 'ogg' ? 'audio/ogg' : 'audio/mp4';
+      temporaryAudio = FirebaseStorage.instance.ref()
+          .child('users/$uid/transcription_temp/${DateTime.now().microsecondsSinceEpoch}.$extension');
+      await temporaryAudio.putData(bytes, SettableMetadata(contentType: mime));
+      final url = await temporaryAudio.getDownloadURL();
+      final transcript = await AiGenerationService.transcribeAudioUrl(url);
+      if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Voice transcription'),
-          content: SelectableText(transcript),
+          content: SingleChildScrollView(child: SelectableText(transcript)),
           actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
         ),
       );
-    } catch (e) {
+    } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is AiGenerationException ? e.message : 'Transcription failed.')),
+        SnackBar(content: Text(error is AiGenerationException ? error.message : 'Transcription failed.')),
       );
     } finally {
+      if (temporaryAudio != null) {
+        try { await temporaryAudio.delete(); } catch (_) {}
+      }
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -447,7 +467,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     } catch (error) {
       if (!mounted) return;
       final message = error is StateError
-          ? error.message
+          ? error.message.toString()
           : 'Could not claim this identity. Please try again.';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
