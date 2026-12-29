@@ -840,6 +840,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                 builder: (context, remote, _) {
                   remote.watchUser(authProvider.currentUserId);
                   final maintenanceMode = remote.isEnabled('maintenance_mode', defaultValue: false);
+                  final banned = remote.isBanned;
                   final appContent = _LumaDeepLinkHandler(
                     currentUserId: authProvider.currentUserId,
                     child: _AppLockWrapper(
@@ -850,7 +851,9 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                   return Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (maintenanceMode)
+                      if (banned)
+                        BannedScreen(banStatus: remote.banStatus)
+                      else if (maintenanceMode)
                         const Scaffold(
                           backgroundColor: Color(0xFF080808),
                           body: Center(child: Padding(padding: EdgeInsets.all(28), child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -863,7 +866,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                         )
                       else
                         appContent,
-                      if (broadcast != null && !maintenanceMode)
+                      if (broadcast != null && !maintenanceMode && !banned)
                         Positioned(
                           top: 0,
                           left: 0,
