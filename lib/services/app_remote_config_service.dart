@@ -36,6 +36,12 @@ class AppRemoteConfigService extends ChangeNotifier {
   }
 
   bool get isBanned => _userControls['account_status'] == 'banned';
+  Map<String, dynamic> get banStatus => <String, dynamic>{
+    'is_banned': isBanned,
+    'ban_level': 'permanent',
+    'ban_reason': _userControls['moderation_reason'] ?? 'Violation of Luma Chat rules',
+    'banned_until': null,
+  };
   bool get messagingRestricted => _userControls['messaging_restricted'] == true;
   bool get callingRestricted => _userControls['calling_restricted'] == true;
   bool get groupCreationRestricted =>
