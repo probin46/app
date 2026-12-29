@@ -124,11 +124,19 @@ class _OwnerClaimGateState extends State<OwnerClaimGate> {
   @override void initState() { super.initState(); verify(); }
   Future<void> verify() async {
     try {
-      final result = await widget.user.getIdTokenResult(true);
-      final claims = result.claims ?? {};
-      final role = claims['luma_admin_role']?.toString();
       final email = (widget.user.email ?? '').toLowerCase();
-      allowed = email == ownerEmail && role == 'owner';
+      if (email != ownerEmail) {
+        allowed = false;
+      } else {
+        var result = await widget.user.getIdTokenResult(true);
+        var claims = result.claims ?? {};
+        if (claims['luma_admin'] != true || claims['luma_admin_role'] != 'owner') {
+          await adminRequest({'action': 'bootstrap'});
+          result = await widget.user.getIdTokenResult(true);
+          claims = result.claims ?? {};
+        }
+        allowed = claims['luma_admin'] == true && claims['luma_admin_role'] == 'owner';
+      }
     } catch (_) { allowed = false; }
     if (!allowed) await FirebaseAuth.instance.signOut();
     if (mounted) setState(() => checking = false);
