@@ -351,6 +351,37 @@ class AppTheme {
       ),
     );
   }
+
+  static ThemeData withPremiumTheme(ThemeData base, String? themeId) {
+    if (themeId == null || themeId.isEmpty) return base;
+    final isDark = base.brightness == Brightness.dark;
+    final palettes = <String, List<Color>>{
+      'midnight_gold': [const Color(0xFFD6AD50), const Color(0xFF17130B), const Color(0xFF080808)],
+      'ocean_glass': [const Color(0xFF55C5E8), const Color(0xFF0C2935), const Color(0xFF071820)],
+      'aurora': [const Color(0xFFB69BFF), const Color(0xFF202038), const Color(0xFF10101D)],
+      'rose_quartz': [const Color(0xFFE69AB8), const Color(0xFF35212C), const Color(0xFF1D1118)],
+    };
+    final palette = palettes[themeId];
+    if (palette == null) return base;
+    final accent = palette[0];
+    final surface = isDark ? palette[1] : Color.alphaBlend(accent.withOpacity(.07), Colors.white);
+    final background = isDark ? palette[2] : const Color(0xFFFFFCFA);
+    return base.copyWith(
+      primaryColor: accent,
+      scaffoldBackgroundColor: background,
+      colorScheme: base.colorScheme.copyWith(primary: accent, secondary: accent,
+        surface: surface, onSurface: isDark ? Colors.white : const Color(0xFF211B1D)),
+      appBarTheme: base.appBarTheme.copyWith(backgroundColor: surface,
+        foregroundColor: isDark ? Colors.white : const Color(0xFF211B1D),
+        iconTheme: IconThemeData(color: isDark ? Colors.white : const Color(0xFF211B1D))),
+      floatingActionButtonTheme: base.floatingActionButtonTheme.copyWith(
+        backgroundColor: accent, foregroundColor: isDark ? Colors.black : Colors.white),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(backgroundColor: accent,
+          foregroundColor: isDark ? Colors.black : Colors.white)),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: accent)),
+    );
+  }
 }
 
 // ============================================================================
