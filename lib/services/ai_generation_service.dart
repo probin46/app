@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
@@ -74,6 +75,62 @@ class AiGenerationService {
     final transcript = (payload['text'] ?? '').toString().trim();
     if (transcript.isEmpty) throw const AiGenerationException('No transcript was returned for this voice message.');
     return transcript;
+  }
+
+
+  static Future<String> transcribeAudioUrl(String audioUrl) async {
+    if (audioUrl.trim().isEmpty) {
+      throw const AiGenerationException('This voice message has no audio file.');
+    }
+    final token = await _getToken();
+    late final http.Response response;
+    try {
+      response = await http.post(
+        Uri.parse(_endpoint),
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+        body: jsonEncode({'feature': 'voice_transcription', 'audioUrl': audioUrl}),
+      ).timeout(const Duration(seconds: 80));
+    } on Exception {
+      throw const AiGenerationException('Could not connect to Luma AI. Please try again.');
+    }
+    final payload = _decode(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw AiGenerationException((payload['error'] ?? 'Voice transcription failed (${response.statusCode}).').toString());
+    }
+    final transcript = (payload['text'] ?? '').toString().trim();
+    if (transcript.isEmpty) throw const AiGenerationException('No transcript was returned for this voice message.');
+    return transcript;
+  }
+
+  static Future<Uint8List> generateWallpaperImage(String description) async {
+    if (description.trim().isEmpty) {
+      throw const AiGenerationException('Describe the wallpaper you want.');
+    }
+    final token = await _getToken();
+    late final http.Response response;
+    try {
+      response = await http.post(
+        Uri.parse(_endpoint),
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'feature': 'ai_wallpaper_creator',
+          'prompt': description.trim(),
+        }),
+      ).timeout(const Duration(seconds: 100));
+    } on Exception {
+      throw const AiGenerationException('Could not connect to Luma AI image generation.');
+    }
+    final payload = _decode(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw AiGenerationException((payload['error'] ?? 'Wallpaper generation failed (${response.statusCode}).').toString());
+    }
+    final encoded = (payload['imageBase64'] ?? '').toString();
+    if (encoded.isEmpty) throw const AiGenerationException('Luma AI did not return a wallpaper image.');
+    try {
+      return base64Decode(encoded);
+    } catch (_) {
+      throw const AiGenerationException('Luma AI returned an invalid wallpaper image.');
+    }
   }
 
   static Future<String> _getToken() async {
