@@ -547,7 +547,7 @@ class _StatusScreenState extends State<StatusScreen> {
           floatingActionButton: FloatingActionButton(
             backgroundColor: kAccent,
             foregroundColor: Colors.white,
-            onPressed: _showCreateOptions,
+            onPressed: context.watch<AppRemoteConfigService>().featureAllowed('status_enabled') && !context.watch<AppRemoteConfigService>().isBanned ? _showCreateOptions : null,
             child: const Icon(Icons.camera_alt_outlined),
           ),
         ),
