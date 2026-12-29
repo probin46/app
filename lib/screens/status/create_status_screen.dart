@@ -75,6 +75,11 @@ class _CreateStatusScreenState extends State<CreateStatusScreen> {
   // ─── Send ───
 
   Future<void> _createStatus() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (remote.isBanned || !remote.featureAllowed('status_enabled')) {
+      _showError(remote.isBanned ? 'This account is currently banned.' : 'Status publishing is temporarily disabled by Luma.');
+      return;
+    }
     final hasText = _textController.text.trim().isNotEmpty;
     final hasImage = _selectedImage != null;
 
