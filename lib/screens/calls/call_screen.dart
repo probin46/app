@@ -606,6 +606,11 @@ class _CallScreenState extends State<CallScreen>
   }
 
   void _startCall(Map<String, dynamic> user, bool isVideo) {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (remote.isBanned || remote.callingRestricted || !remote.featureAllowed('calls_enabled')) {
+      LumaToast.show(context, remote.isBanned ? 'This account is currently banned.' : remote.callingRestricted ? 'Calling is restricted for this account.' : 'Calls are temporarily disabled by Luma.');
+      return;
+    }
     final name = user['username'] ?? user['display_name'] ?? user['name'] ?? 'Unknown';
     Navigator.pushReplacement(
       context,
