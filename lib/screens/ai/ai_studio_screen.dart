@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../services/app_remote_config_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/premium_access.dart';
@@ -40,6 +42,11 @@ class _AIStudioScreenState extends State<AIStudioScreen> {
   }
 
   Future<void> _generate() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('ai_enabled') || remote.isBanned) {
+      setState(() => _error = remote.isBanned ? 'This account is currently banned.' : 'Luma AI is temporarily disabled by Luma.');
+      return;
+    }
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final userDoc = uid == null
         ? null
