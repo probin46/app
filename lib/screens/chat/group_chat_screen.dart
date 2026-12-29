@@ -441,6 +441,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
 
   String? _hardBlockReason() {
     final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+     if (remote.isBanned || remote.messagingRestricted || !remote.featureAllowed('messaging_enabled')) {
+       _showSnack(remote.isBanned ? 'This account is currently banned.' : remote.messagingRestricted ? 'Messaging is restricted for this account.' : 'Messaging is temporarily disabled by Luma.');
+       return null;
+     }
     if (!remote.featureAllowed('messaging_enabled')) return 'Messaging is temporarily disabled by Luma.';
     if (remote.messagingRestricted) return 'Messaging has been restricted for this account.';
     if (remote.isBanned) return 'This account has been disabled by Luma moderation.';
