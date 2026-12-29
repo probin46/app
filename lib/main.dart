@@ -839,6 +839,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               return Consumer<AppRemoteConfigService>(
                 builder: (context, remote, _) {
                   remote.watchUser(authProvider.currentUserId);
+                  final maintenanceMode = remote.isEnabled('maintenance_mode', defaultValue: false);
                   final appContent = _LumaDeepLinkHandler(
                     currentUserId: authProvider.currentUserId,
                     child: _AppLockWrapper(
@@ -849,8 +850,20 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                   return Stack(
                     fit: StackFit.expand,
                     children: [
-                      appContent,
-                      if (broadcast != null)
+                      if (maintenanceMode)
+                        const Scaffold(
+                          backgroundColor: Color(0xFF080808),
+                          body: Center(child: Padding(padding: EdgeInsets.all(28), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.build_circle_outlined, size: 54, color: Color(0xFFD6AD50)),
+                            SizedBox(height: 18),
+                            Text('Luma Chat is under maintenance', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),
+                            SizedBox(height: 8),
+                            Text('We are making improvements. Please check back shortly.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                          ]))),
+                        )
+                      else
+                        appContent,
+                      if (broadcast != null && !maintenanceMode)
                         Positioned(
                           top: 0,
                           left: 0,
