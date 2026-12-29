@@ -831,8 +831,8 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: false,
             navigatorKey: navigatorKey,
             navigatorObservers: [_ChatRouteObserver()],
-            theme: AppTheme.lightTheme,
-            darkTheme: AppTheme.darkTheme,
+            theme: AppTheme.withPremiumTheme(AppTheme.lightTheme, settingsProvider.premiumThemeId),
+            darkTheme: AppTheme.withPremiumTheme(AppTheme.darkTheme, settingsProvider.premiumThemeId),
             themeMode: settingsProvider.themeMode,
             initialRoute: '/',
             builder: (context, child) {
