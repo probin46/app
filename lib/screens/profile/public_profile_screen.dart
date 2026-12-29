@@ -28,15 +28,32 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     final viewerUid = context.read<LumaAuthProvider>().user?.uid;
     if (targetUid == null || viewerUid == null || targetUid == viewerUid) return;
     _profileViewLogged = true;
-    FirebaseFirestore.instance
-        .collection('users')
-        .doc(targetUid)
-        .collection('profile_views')
-        .doc(viewerUid)
-        .set({
-          'viewer_uid': viewerUid,
-          'viewed_at': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true)).catchError((_) {});
+    _recordProfileView(targetUid, viewerUid);
+  }
+
+  Future<void> _recordProfileView(String targetUid, String viewerUid) async {
+    try {
+      final viewer = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(viewerUid)
+          .get();
+      final data = viewer.data() ?? <String, dynamic>{};
+      final displayName = (data['display_name'] ?? data['name'] ?? data['username'] ?? 'Luma user').toString();
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(targetUid)
+          .collection('profile_views')
+          .doc(viewerUid)
+          .set({
+        'viewer_uid': viewerUid,
+        'viewer_name': displayName,
+        'viewer_username': (data['username'] ?? '').toString(),
+        'viewer_avatar_url': (data['avatar_url'] ?? '').toString(),
+        'viewed_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {
+      // Profile viewing should never block opening someone's profile.
+    }
   }
 
   void _toast(String msg, {bool error = false}) {
@@ -193,7 +210,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                               const SizedBox(height: 4),
 
                               if (userUsername != null &&
-                                  userUsername.isNotEmpty)
+                                  userUsername.isNotEmpty) ...[
                                 Text(
                                   '@$userUsername',
                                   style: theme.textTheme.bodyMedium
@@ -203,6 +220,19 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                                     fontSize: 14,
                                   ),
                                 ),
+                                if (liveData?['luma_identity'] is String &&
+                                    (liveData!['luma_identity'] as String).isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Text(
+                                      'luma.me/${liveData['luma_identity']}',
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme.colorScheme.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                              ],
 
                               // Phone number
                               if (phoneNumber != null &&
