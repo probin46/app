@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
 import '../../services/status_service.dart';
+import '../../services/premium_access.dart';
 import '../../services/app_remote_config_service.dart';
 import '../../utils/luma_toast.dart';
 import 'status_editor.dart';
@@ -224,6 +225,15 @@ class _StatusScreenState extends State<StatusScreen> {
       return;
     }
     final uid = _resolveUid(context);
+    if (d.music != null) {
+      if (uid == null) return;
+      final userDoc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final premium = await hasVerifiedPremiumForCurrentUser(userDoc.data());
+      if (!premium || userDoc.data()?['premium_stories_enabled'] != true) {
+        StatusToast.warning(context, 'Enable Premium Stories to add music to your status.');
+        return;
+      }
+    }
     if (uid == null) return;
     setState(() => _busy = true);
     try {
