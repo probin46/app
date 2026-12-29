@@ -138,14 +138,20 @@ class AiGenerationService {
   }
 
   static Future<Uint8List> generateWallpaperImage(String description) async {
-    if (description.trim().isEmpty) throw const AiGenerationException('Describe the wallpaper you want.');
+    if (description.trim().isEmpty) {
+      throw const AiGenerationException('Describe the wallpaper you want.');
+    }
     final token = await _getToken();
     late final http.Response response;
     try {
-      response = await http.post(Uri.parse(_endpoint),
+      response = await http.post(
+        Uri.parse(_endpoint),
         headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
-        body: jsonEncode({'feature': 'ai_wallpaper_creator', 'prompt': description.trim()}))
-        .timeout(const Duration(seconds: 100));
+        body: jsonEncode({
+          'feature': 'ai_wallpaper_creator',
+          'prompt': description.trim(),
+        }),
+      ).timeout(const Duration(seconds: 100));
     } on Exception {
       throw const AiGenerationException('Could not connect to Luma AI image generation.');
     }
@@ -155,8 +161,11 @@ class AiGenerationService {
     }
     final encoded = (payload['imageBase64'] ?? '').toString();
     if (encoded.isEmpty) throw const AiGenerationException('Luma AI did not return a wallpaper image.');
-    try { return base64Decode(encoded); }
-    catch (_) { throw const AiGenerationException('Luma AI returned an invalid wallpaper image.'); }
+    try {
+      return base64Decode(encoded);
+    } catch (_) {
+      throw const AiGenerationException('Luma AI returned an invalid wallpaper image.');
+    }
   }
 
   static Future<String> _getToken() async {
