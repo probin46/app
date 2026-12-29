@@ -191,7 +191,7 @@ class _OwnerAccessScreenState extends State<OwnerAccessScreen> {
             style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           const Text('Owner sign in',
-            textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+            textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
           const SizedBox(height: 24),
           const Text('Owner account', style: TextStyle(color: Colors.white60)),
           const SizedBox(height: 6),
