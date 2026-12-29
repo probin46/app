@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:http/http.dart' as http;
 
 /// Premium AI requests are routed through the Luma server so the Gemini key
@@ -78,25 +79,62 @@ class AiGenerationService {
   }
 
 
+
   static Future<String> transcribeAudioUrl(String audioUrl) async {
-    if (audioUrl.trim().isEmpty) throw const AiGenerationException('This voice message has no audio file.');
-    final token = await _getToken();
-    late final http.Response response;
+    if (audioUrl.trim().isEmpty) {
+      throw const AiGenerationException('This voice message has no audio file.');
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw const AiGenerationException('Sign in to transcribe voice messages.');
+    var sourceUrl = audioUrl;
+    Reference? temporaryUpload;
     try {
-      response = await http.post(Uri.parse(_endpoint),
+      final parsed = Uri.tryParse(audioUrl);
+      if (parsed == null || parsed.scheme != 'https') {
+        throw const AiGenerationException('This voice message has an invalid media link.');
+      }
+      // Chat voice recordings are stored on Cloudinary. Copy them to a short-
+      // lived Firebase Storage object so the existing server endpoint can
+      // securely fetch the audio without sending a large base64 request.
+      if (parsed.host == 'res.cloudinary.com') {
+        final download = await http.get(parsed).timeout(const Duration(seconds: 40));
+        if (download.statusCode < 200 || download.statusCode >= 300) {
+          throw const AiGenerationException('Could not download this voice message.');
+        }
+        if (download.bodyBytes.length > 20 * 1024 * 1024) {
+          throw const AiGenerationException('Voice messages must be 20MB or smaller to transcribe.');
+        }
+        final path = parsed.path.toLowerCase();
+        final mimeType = path.endsWith('.mp3') ? 'audio/mpeg'
+            : path.endsWith('.wav') ? 'audio/wav'
+            : path.endsWith('.ogg') ? 'audio/ogg' : 'audio/mp4';
+        temporaryUpload = FirebaseStorage.instance.ref()
+            .child('users/${user.uid}/transcription_temp/${DateTime.now().microsecondsSinceEpoch}.audio');
+        await temporaryUpload.putData(download.bodyBytes, SettableMetadata(contentType: mimeType));
+        sourceUrl = await temporaryUpload.getDownloadURL();
+      }
+      final token = await _getToken();
+      final response = await http.post(
+        Uri.parse(_endpoint),
         headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
-        body: jsonEncode({'feature': 'voice_transcription', 'audioUrl': audioUrl}))
-        .timeout(const Duration(seconds: 80));
+        body: jsonEncode({'feature': 'voice_transcription', 'audioUrl': sourceUrl}),
+      ).timeout(const Duration(seconds: 80));
+      final payload = _decode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AiGenerationException((payload['error'] ?? 'Voice transcription failed (${response.statusCode}).').toString());
+      }
+      final transcript = (payload['text'] ?? '').toString().trim();
+      if (transcript.isEmpty) throw const AiGenerationException('No transcript was returned for this voice message.');
+      return transcript;
+    } on AiGenerationException {
+      rethrow;
     } on Exception {
       throw const AiGenerationException('Could not connect to Luma AI. Please try again.');
+    } finally {
+      if (temporaryUpload != null) {
+        try { await temporaryUpload.delete(); } catch (_) {}
+      }
     }
-    final payload = _decode(response.body);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AiGenerationException((payload['error'] ?? 'Voice transcription failed (${response.statusCode}).').toString());
-    }
-    final transcript = (payload['text'] ?? '').toString().trim();
-    if (transcript.isEmpty) throw const AiGenerationException('No transcript was returned for this voice message.');
-    return transcript;
   }
 
   static Future<Uint8List> generateWallpaperImage(String description) async {
