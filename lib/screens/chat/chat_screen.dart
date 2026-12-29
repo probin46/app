@@ -644,6 +644,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _startCall({required bool isVideo}) {
+  final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+  if (remote.isBanned || remote.callingRestricted || !remote.featureAllowed('calls_enabled')) {
+    _showSnack(remote.isBanned ? 'This account is currently banned.' : remote.callingRestricted ? 'Calling is restricted for this account.' : 'Calls are temporarily disabled by Luma.');
+    return;
+  }
   final other = _otherId;
   if (other == null || other.isEmpty) {
     _showSnack('No user selected to call');
@@ -1309,6 +1314,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (me == null) return null;
     if (!system) {
       final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+      if (remote.isBanned || remote.messagingRestricted ||
+          !remote.featureAllowed('messaging_enabled')) {
+        _showSnack(remote.isBanned ? 'This account is currently banned.' :
+          remote.messagingRestricted ? 'Messaging is restricted for this account.' :
+          'Messaging is temporarily disabled by Luma.', icon: Icons.block);
+        return null;
+      }
       final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
       if (!remote.featureAllowed('media_uploads_enabled') &&
           const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
