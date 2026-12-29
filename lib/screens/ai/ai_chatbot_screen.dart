@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:provider/provider.dart';
+import '../../services/app_remote_config_service.dart';
 import '../../services/ai_generation_service.dart';
 
 class AIChatbotScreen extends StatefulWidget {
@@ -31,6 +33,11 @@ class _AIChatbotScreenState extends State<AIChatbotScreen> {
   }
 
   Future<void> _sendMessage() async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+    if (!remote.featureAllowed('ai_enabled') || remote.isBanned) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(remote.isBanned ? 'This account is currently banned.' : 'Luma AI is temporarily disabled by Luma.')));
+      return;
+    }
     final text = _messageController.text.trim();
     if (text.isEmpty || _isLoading) return;
     setState(() {
