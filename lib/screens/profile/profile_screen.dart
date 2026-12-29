@@ -98,6 +98,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _toast('Animated profile pictures are a Premium feature', error: true);
           return;
         }
+        if (userDoc.data()?['animated_profile_enabled'] != true) {
+          _toast('Enable Animated Profiles in Luma Premium first', error: true);
+          return;
+        }
       }
       final safeExtension = const {'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(extension)
           ? extension
