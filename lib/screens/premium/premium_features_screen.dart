@@ -389,12 +389,16 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       final when = viewedAt is Timestamp
           ? viewedAt.toDate().toLocal().toString().substring(0, 16)
           : 'Recently';
+      final username = (data['viewer_username'] ?? '').toString().trim();
       return ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
         leading: const CircleAvatar(child: Icon(Icons.visibility_outlined, size: 18)),
-        title: Text((data['viewer_name'] ?? data['viewer_username'] ?? 'Luma user').toString()),
-        subtitle: Text(when),
+        title: Text((data['viewer_name'] ?? (username.isNotEmpty ? username : 'Luma user')).toString()),
+        subtitle: Text([
+          if (username.isNotEmpty) '@$username',
+          when,
+        ].join(' · ')),
       );
     }).toList();
     await showDialog<void>(
@@ -407,7 +411,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Recent profile views (up to 20 shown):'),
+              Text('Recent unique profile visitors (up to 20 shown):'),
               const SizedBox(height: 8),
               if (recentViews.isEmpty)
                 const Text('Your profile views will appear here when someone opens your public profile.')
@@ -682,16 +686,16 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
 
   String _description(String name) {
     const descriptions = {
-      'AI Assistant': 'Chat with Luma AI.',
-      'Voice transcription': 'Convert an audio file into text.',
-      'Message translation': 'Translate text into another language.',
-      'AI chat summaries': 'Summarise a conversation or pasted messages.',
-      'Smart replies': 'Generate three context-aware reply suggestions.',
-      'AI wallpaper creator': 'Generate and apply a custom gradient wallpaper across chats.',
-      'Animated profiles': 'Enable animated profile media.',
-      'Exclusive themes': 'Choose a Premium theme style.',
-      'Profile analytics': 'View recorded profile engagement.',
-      'Luma Identity': 'Set your unique Luma identity.',
+      'AI Assistant': 'Open Luma AI from the Premium toolkit for help, writing and ideas.',
+      'Voice transcription': 'Turn supported audio files and voice messages into selectable text.',
+      'Message translation': 'Translate selected chat messages into natural English with Luma AI.',
+      'AI chat summaries': 'Summarise recent chat messages and catch up on key plans and decisions.',
+      'Smart replies': 'Generate three short replies from a selected message in the chat.',
+      'AI wallpaper creator': 'Create and apply a custom gradient as your default wallpaper across chats.',
+      'Animated profiles': 'Allow GIF profile photos on Android and Flutter Web.',
+      'Exclusive themes': 'Apply a Premium colour and wallpaper theme across chats.',
+      'Profile analytics': 'See unique visitors who opened your public profile, with recent visit times.',
+      'Luma Identity': 'Claim a unique 3–24 character handle shown on your public profile.',
       'Exclusive reactions': 'Enable Premium reaction preferences.',
       'Premium Stories': 'Enable Premium story preferences.',
       'Larger file limits': 'Enable the Premium file-limit entitlement.',
