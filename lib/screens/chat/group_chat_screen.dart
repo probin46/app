@@ -1078,6 +1078,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   if (me == null) return null;
   if (!system) {
     final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
+     if (remote.isBanned || remote.messagingRestricted || !remote.featureAllowed('messaging_enabled')) {
+       _showSnack(remote.isBanned ? 'This account is currently banned.' : remote.messagingRestricted ? 'Messaging is restricted for this account.' : 'Messaging is temporarily disabled by Luma.');
+       return null;
+     }
     final type = (data['media_type'] ?? data['type'] ?? 'text').toString();
     if (!remote.featureAllowed('media_uploads_enabled') &&
         const {'image', 'video', 'audio', 'voice', 'file', 'gif', 'sticker'}.contains(type)) {
