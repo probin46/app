@@ -196,8 +196,16 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     const target=await auth.getUser(uid);
     if(target.email?.toLowerCase()===OWNER_EMAIL || target.customClaims?.luma_admin_role==="owner") fail("Owner account is protected.",403);
     const banned=action==="user_ban";
-    await auth.updateUser(uid,{disabled:banned}); await auth.revokeRefreshTokens(uid);
-    await db.collection("users").doc(uid).set({account_status:banned?"banned":"active",moderation_reason:String(data.reason||"").slice(0,500),moderation_actor:actor.uid,moderation_updated_at:FieldValue.serverTimestamp()},{merge:true});
+    // Keep Firebase Authentication enabled so the user can receive the ban
+    // screen and can sign back in after an unban. Enforcement is performed by
+    // the live app config and Firestore account_status field.
+    if (!banned) await auth.updateUser(uid,{disabled:false});
+    await db.collection("users").doc(uid).set({
+      account_status:banned?"banned":"active",
+      moderation_reason:banned?String(data.reason||"Violation of Luma Chat rules").slice(0,500):FieldValue.delete(),
+      moderation_actor:actor.uid,
+      moderation_updated_at:FieldValue.serverTimestamp()
+    },{merge:true});
     await audit(db,actor,action,uid,{reason:String(data.reason||"").slice(0,300)}); return {success:true};
   }
   if (action === "user_restrict") {
