@@ -698,7 +698,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
       'Multiple accounts': 'Save and switch between up to five accounts.',
       'Advanced privacy': 'Control last seen, phone number, profile photo and forwarding.',
       'Luma Memories': 'Save personal moments and notes.',
-      'Advanced search': 'Find content in pasted or exported chat text.',
+      'Advanced search': 'Search recent messages, captions and file names across your chats.',
       'Priority support': 'Send a priority support request.',
     };
     return descriptions[name] ?? 'Premium feature';
