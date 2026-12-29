@@ -221,9 +221,12 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
         return '$sender: $body';
       }).join('\n');
       if (transcript.trim().isEmpty) throw const AiGenerationException('This conversation has no messages to summarize.');
+      final summaryInput = transcript.length > 26000
+          ? transcript.substring(transcript.length - 26000)
+          : transcript;
       if (mounted) setState(() => _loading = true);
       final summary = await AiGenerationService.generate(
-        'Summarize this real Luma Chat conversation from oldest to newest. Include the main topics, decisions, plans, unresolved questions, action items and important dates. Distinguish confirmed facts from suggestions. Do not invent details.\n\nConversation:\n$transcript',
+        'Summarize this real Luma Chat conversation from oldest to newest. Include the main topics, decisions, plans, unresolved questions, action items and important dates. Distinguish confirmed facts from suggestions. Do not invent details.\n\nConversation:\n$summaryInput',
         feature: 'ai_chat_summaries',
         systemInstruction: 'You are Luma AI. Summarize only the conversation provided, using clear headings and concise bullet points.',
       );
