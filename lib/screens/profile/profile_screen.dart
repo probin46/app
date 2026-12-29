@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:http/http.dart' as http;
@@ -71,29 +71,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _pickImage() async {
-    final asset = await showLumaGalleryPicker(
-      context,
-      title: 'Choose profile photo',
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+      withData: true,
     );
-    if (asset == null || !mounted) return;
-    final pickedFile = await asset.originFile;
-    if (pickedFile == null) {
-      _toast('Could not open selected photo', error: true);
+    if (result == null || result.files.isEmpty || !mounted) return;
+    final picked = result.files.first;
+    final fileBytes = picked.bytes;
+    if (fileBytes == null || fileBytes.isEmpty) {
+      _toast('Could not read the selected image', error: true);
       return;
     }
 
     setState(() => _isLoading = true);
-
     try {
       final authProvider =
           Provider.of<LumaAuthProvider>(context, listen: false);
       final userId = authProvider.user?.uid ?? authProvider.mockUserId;
       if (userId == null) return;
 
-      final extension = pickedFile.path.split('.').last.toLowerCase();
+      final extension = (picked.extension ?? '').toLowerCase();
       final isGif = extension == 'gif';
       if (isGif) {
-        final userDoc = await FirebaseFirestore.instance.collection('users').doc(userId).get();
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .get();
         if (!await hasVerifiedPremiumForCurrentUser(userDoc.data())) {
           _toast('Animated profile pictures are a Premium feature', error: true);
           return;
@@ -103,47 +107,43 @@ class _ProfileScreenState extends State<ProfileScreen> {
           return;
         }
       }
-      final safeExtension = const {'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(extension)
+      final safeExtension = const {'jpg', 'jpeg', 'png', 'webp', 'gif'}
+              .contains(extension)
           ? extension
           : 'jpg';
-      final fileBytes = await pickedFile.readAsBytes();
       final fileName =
           'profile_${DateTime.now().millisecondsSinceEpoch}.$safeExtension';
 
       final uri = Uri.parse(
         'https://api.cloudinary.com/v1_1/$_cloudName/image/upload',
       );
-
       final request = http.MultipartRequest('POST', uri)
         ..fields['upload_preset'] = _uploadPreset
         ..fields['public_id'] = 'luma_profiles/$userId/$fileName'
         ..files.add(
-          http.MultipartFile.fromBytes('file', fileBytes,
-              filename: fileName),
+          http.MultipartFile.fromBytes(
+            'file',
+            fileBytes,
+            filename: fileName,
+          ),
         );
 
       final response = await request.send();
       final responseData = await response.stream.bytesToString();
       final jsonData = jsonDecode(responseData);
-
       if (response.statusCode != 200) {
         throw Exception(
-            'Cloudinary error: ${jsonData['error']?['message'] ?? responseData}');
+          'Cloudinary error: ${jsonData['error']?['message'] ?? responseData}',
+        );
       }
 
       final imageUrl = jsonData['secure_url'] as String;
-
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(userId)
-          .set({
+      await FirebaseFirestore.instance.collection('users').doc(userId).set({
         'avatar_url': imageUrl,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-
       await authProvider.updateProfile(photoUrl: imageUrl);
-
-      _toast('Profile photo updated');
+      _toast(isGif ? 'Animated profile photo updated' : 'Profile photo updated');
     } catch (e) {
       _toast('Error: $e', error: true);
     } finally {
