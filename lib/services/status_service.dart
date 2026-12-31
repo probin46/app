@@ -321,7 +321,9 @@ class StatusService {
         'is_mine': s['user_id'] == viewerId,
         'likes': s['likes'] ?? <String>[],
         'users': {
-          'username': o['display_name'] ?? o['username'] ?? 'Unknown',
+          'username': s['user_id'] == officialAccountId
+              ? 'Luma Official'
+              : (o['display_name'] ?? o['username'] ?? 'Unknown'),
           'avatar_url': o['avatar_url'],
         },
       };
