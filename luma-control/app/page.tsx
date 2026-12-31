@@ -73,6 +73,9 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [uid, setUid] = useState("");
   const [reason, setReason] = useState("");
+  const [reportTargetType, setReportTargetType] = useState("user");
+  const [reportTargetId, setReportTargetId] = useState("");
+  const [reportDetails, setReportDetails] = useState("");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [duration, setDuration] = useState("30");
@@ -302,7 +305,25 @@ export default function Home() {
 
           {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID or email" /><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_lookup", query: uid.trim() })}>Check Premium status</button><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_grant", uid, days: Number(duration) })}>Grant Premium</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_revoke_admin_grant", uid })}>Revoke admin grant</button></div><p className="hint">Use Check Premium status to view whether the account is Premium, its entitlement source, exact expiry date and remaining days.</p></>}
 
-          {tab === "Moderation" && <><button className="refresh" disabled={busy} onClick={() => loadList("reports_list")}>Load open reports</button><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Report ID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Resolution note" /><button className="refresh" disabled={busy || !query.trim() || !reason.trim()} onClick={() => runAction({ action: "report_resolve", reportId: query, resolution: reason })}>Resolve report</button></div></>}
+          {tab === "Moderation" && <>
+            <h3>Report a user, group or channel</h3>
+            <div className="action-row">
+              <select value={reportTargetType} onChange={e => setReportTargetType(e.target.value)}>
+                <option value="user">User</option>
+                <option value="group">Group</option>
+                <option value="channel">Channel</option>
+              </select>
+              <input value={reportTargetId} onChange={e => setReportTargetId(e.target.value)} placeholder={reportTargetType === "user" ? "User UID" : reportTargetType === "group" ? "Group chat ID" : "Channel ID"} />
+            </div>
+            <div className="action-row">
+              <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason for report" />
+              <input value={reportDetails} onChange={e => setReportDetails(e.target.value)} placeholder="Additional details (optional)" />
+              <button className="refresh danger" disabled={busy || !reportTargetId.trim() || !reason.trim()} onClick={() => runAction({ action: "report_create", targetType: reportTargetType, targetId: reportTargetId.trim(), reason: reason.trim(), details: reportDetails.trim() })}>Submit report</button>
+            </div>
+            <p className="hint">Reports are saved to the moderation queue with your admin identity and can be reviewed by moderators.</p>
+            <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("reports_list")}>Load open reports</button></div>
+            <div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Report ID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Resolution note" /><button className="refresh" disabled={busy || !query.trim() || !reason.trim()} onClick={() => runAction({ action: "report_resolve", reportId: query, resolution: reason })}>Resolve report</button></div>
+          </>}
 
           {tab === "Support" && <>
             <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("support_tickets_list")}>Load support tickets</button></div>
