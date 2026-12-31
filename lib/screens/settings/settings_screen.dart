@@ -832,11 +832,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e) {
       debugPrint('[EMOJI STATUS] uploaded emoji fetch unavailable: $e');
     }
-    final builtIn = kLumaCustomEmojiPacks.entries.expand((pack) =>
-      pack.value.map((emoji) => _CustomEmoji(
-        id: '${pack.key}_${emoji.hashCode}', name: emoji, url: '',
-        pack: pack.key, emoji: emoji,
-      ))).toList();
+    // Uploaded emoji records are loaded above; no separate built-in pack
+    // registry is declared in this screen.
+    final builtIn = <_CustomEmoji>[];
     _customEmojis = [...builtIn, ...uploaded];
     return _customEmojis!;
   }
