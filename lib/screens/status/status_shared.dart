@@ -229,12 +229,18 @@ class StatusGroup {
     required this.username,
     required this.avatar,
     required this.isMine,
+    this.email,
+    this.verified = false,
+    this.badgeStyle,
     required this.items,
   });
   final String userId;
   final String username;
   final String? avatar;
   final bool isMine;
+  final String? email;
+  final bool verified;
+  final String? badgeStyle;
   final List<Map<String, dynamic>> items; // oldest → newest
 }
 
@@ -344,6 +350,9 @@ List<StatusGroup> buildGroups(List<Map<String, dynamic>> list,
       username: isMine ? 'You' : (owner['username'] ?? 'Unknown').toString(),
       avatar: isMine ? avatar : owner['avatar_url'] as String?,
       isMine: isMine,
+      email: owner['email'] as String?,
+      verified: owner['is_verified'] == true,
+      badgeStyle: owner['verified_badge_style'] as String?,
       items: items,
     ));
   });
