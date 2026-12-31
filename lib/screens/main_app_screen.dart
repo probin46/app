@@ -493,6 +493,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
           'is_premium': d['is_premium'] == true,
           'premium_verified': d['premium_verified'] == true,
           'premium_expires_at': d['premium_expires_at'],
+          'admin_premium_expires_at': d['admin_premium_expires_at'],
+          'admin_premium_grant_source': d['admin_premium_grant_source'],
           'is_online': d['is_online'] == true,
           'last_seen': d['last_seen'],
         };
