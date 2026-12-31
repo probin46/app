@@ -52,6 +52,7 @@ function asRows(data: unknown): RecordRow[] {
   for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets", "admins", "promotions", "devices"]) {
     if (Array.isArray(value[key])) return value[key] as RecordRow[];
   }
+  if (value.found === true && value.profile && typeof value.profile === "object") return [value.profile as RecordRow];
   return [];
 }
 function displayValue(value: unknown): string {
@@ -210,7 +211,7 @@ export default function Home() {
   const columns = useMemo(() => {
     if (!rows.length) return [];
     const preferred = tab === "Users"
-      ? ["uid", "email", "username", "display_name", "account_status", "luma_premium", "created_at"]
+      ? ["uid", "email", "username", "display_name", "account_status", "premium_status", "premium_source", "premium_expires_at", "premium_days_remaining"]
       : tab === "Moderation"
       ? ["id", "type", "reason", "reporter_uid", "reported_uid", "status", "created_at"]
       : tab === "Support"
@@ -221,7 +222,7 @@ export default function Home() {
       ? ["id", "enabled", "updated_by", "updated_at"]
       : ["created_at", "actor_email", "actor_role", "action", "target"];
     const keys = Object.keys(rows[0]);
-    return [...preferred.filter(key => keys.includes(key)), ...keys.filter(key => !preferred.includes(key))].slice(0, 7);
+    return [...preferred.filter(key => keys.includes(key)), ...keys.filter(key => !preferred.includes(key))].slice(0, 9);
   }, [rows, tab]);
 
   if (!authReady) return <main className="auth-shell"><section className="auth-card"><div className="brand-mark">L</div><p className="muted">Checking secure Owner session…</p></section></main>;
@@ -299,7 +300,7 @@ export default function Home() {
             <div className="action-row"><button className="refresh danger" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_ban", uid, reason })}>Ban user</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_unban", uid, reason })}>Unban user</button><button className="refresh" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason, messaging: true, calling: true, groups: true })}>Restrict messaging / calls / groups</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason: "Restrictions cleared by Owner", messaging: false, calling: false, groups: false })}>Clear restrictions</button></div>
           </>}
 
-          {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_grant", uid, days: Number(duration) })}>Grant Premium</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_revoke_admin_grant", uid })}>Revoke admin grant</button></div></>}
+          {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_lookup", query: uid.trim() })}>Check Premium status</button><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_grant", uid, days: Number(duration) })}>Grant Premium</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_revoke_admin_grant", uid })}>Revoke admin grant</button></div><p className="hint">Use Check Premium status to view whether the account is Premium, its entitlement source, exact expiry date and remaining days.</p></>}
 
           {tab === "Moderation" && <><button className="refresh" disabled={busy} onClick={() => loadList("reports_list")}>Load open reports</button><div className="action-row"><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Report ID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Resolution note" /><button className="refresh" disabled={busy || !query.trim() || !reason.trim()} onClick={() => runAction({ action: "report_resolve", reportId: query, resolution: reason })}>Resolve report</button></div></>}
 
