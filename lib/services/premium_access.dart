@@ -29,25 +29,28 @@ bool hasVerifiedPremium(Map<String, dynamic>? data, {DateTime? now}) {
   return paid || adminGrant;
 }
 
-/// Confirms a server-issued Firebase claim for either entitlement source.
+/// Checks the server-issued Firebase claims first. Admin grants are written
+/// to both custom claims and the user document; the claim remains authoritative
+/// even when a client Firestore read is delayed or filtered by security rules.
 Future<bool> hasVerifiedPremiumForCurrentUser(
   Map<String, dynamic>? data, {
   bool forceRefresh = false,
 }) async {
-  if (!hasVerifiedPremium(data)) return false;
   final user = FirebaseAuth.instance.currentUser;
-  if (user == null) return false;
-  try {
-    final token = await user.getIdTokenResult(forceRefresh);
-    final claims = token.claims ?? const <String, dynamic>{};
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final paidExpiry = claims['luma_premium_expires_at'];
-    final adminExpiry = claims['luma_admin_premium_expires_at'];
-    final paidValid = claims['luma_premium'] == true &&
-        paidExpiry is num && paidExpiry.toInt() > now;
-    final adminValid = adminExpiry is num && adminExpiry.toInt() > now;
-    return paidValid || adminValid;
-  } catch (_) {
-    return false;
+  if (user != null) {
+    try {
+      final token = await user.getIdTokenResult(forceRefresh);
+      final claims = token.claims ?? const <String, dynamic>{};
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final paidExpiry = claims['luma_premium_expires_at'];
+      final adminExpiry = claims['luma_admin_premium_expires_at'];
+      final paidValid = claims['luma_premium'] == true &&
+          paidExpiry is num && paidExpiry.toInt() > now;
+      final adminValid = adminExpiry is num && adminExpiry.toInt() > now;
+      if (paidValid || adminValid) return true;
+    } catch (_) {
+      // Continue to the Firestore entitlement fallback below.
+    }
   }
+  return hasVerifiedPremium(data);
 }
