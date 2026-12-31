@@ -1007,7 +1007,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
               '/create_group': (_) => _RemoteFeatureGate(featureKey: 'groups_enabled', restricted: (remote) => remote.groupCreationRestricted, disabledMessage: 'Group creation is currently unavailable.', child: const CreateGroupScreen()),
               '/create_channel': (_) => _RemoteFeatureGate(featureKey: 'groups_enabled', restricted: (remote) => remote.groupCreationRestricted, disabledMessage: 'Channel creation is currently unavailable.', child: const CreateChannelScreen()),
               '/status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const StatusScreen()),
-              '/create_status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const CreateStatusScreen()),
+              '/create_status': (_) => _RemoteFeatureGate(featureKey: 'status_enabled', disabledMessage: 'Luma Status is temporarily unavailable.', child: const StatusScreen()),
               '/report': (_) => const ReportScreen(),
               '/appeal': (_) => const AppealScreen(),
               '/ai_chatbot': (_) => _RemoteFeatureGate(featureKey: 'ai_enabled', disabledMessage: 'Luma AI is temporarily unavailable.', child: const AIChatbotScreen()),
