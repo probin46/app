@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/auth_provider.dart' show LumaAuthProvider;
 import '../providers/chat_provider.dart';
 import '../utils/luma_toast.dart';
+import '../utils/verified_badge.dart';
 import '../widgets/luma_avatar.dart';
 import 'chat/group_chat_screen.dart';
 import 'chat/chat_screen.dart';
@@ -1771,7 +1772,16 @@ class _MainAppScreenState extends State<MainAppScreen> {
                 children: [
                   Row(
                     children: [
-                      Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500, color: theme.colorScheme.onSurface))),
+                      Flexible(child: VerifiedUsername(
+                        username: name,
+                        email: cached?['email'] as String?,
+                        verified: cached?['is_verified'] == true,
+                        badgeStyle: cached?['verified_badge_style'] as String?,
+                        badgeSize: 14,
+                        style: TextStyle(fontSize: 16, fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500, color: theme.colorScheme.onSurface),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )),
                       if (isPremium) ...[
                         const SizedBox(width: 4),
                         const Icon(Icons.stars, size: 16, color: Color(0xFFD4A73A)),
