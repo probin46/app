@@ -490,6 +490,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
           'display_name': (d['display_name'] ?? d['username'] ?? d['name'] ?? 'Unknown') as String,
           'avatar_url': d['avatar_url'],
           'email': d['email'],
+          'is_verified': d['is_verified'] == true,
+          'verified_badge_style': d['verified_badge_style'],
           'is_bot': d['is_bot'] == true,
           'is_premium': d['is_premium'] == true,
           'premium_verified': d['premium_verified'] == true,
