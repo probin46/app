@@ -254,8 +254,6 @@ class _BannedScreenState extends State<BannedScreen> {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Appeal could not be submitted. Please try again.')));
                   }
-                } finally {
-                  controller.dispose();
                 }
               },
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFF347FE5), foregroundColor: Colors.white),
