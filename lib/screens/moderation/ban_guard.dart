@@ -194,53 +194,79 @@ class _BannedScreenState extends State<BannedScreen> {
 
   void _showAppealDialog(BuildContext context) {
     final controller = TextEditingController();
+    var submitting = false;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1a103c),
-        title: const Text('Submit Appeal', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: controller,
-          maxLines: 4,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            hintText: 'Explain why you believe this ban was incorrect...',
-            hintStyle: TextStyle(color: Colors.white.withOpacity(0.3)),
-            filled: true,
-            fillColor: Colors.white.withOpacity(0.05),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF142033),
+          title: const Text('Submit an appeal', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 4,
+            maxLines: 7,
+            maxLength: 2000,
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+            decoration: InputDecoration(
+              hintText: 'Explain why you believe this moderation decision should be reviewed…',
+              hintStyle: const TextStyle(color: Color(0xFF8290A5)),
+              filled: true,
+              fillColor: const Color(0xFF0B1422),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF30415A))),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF347FE5), width: 1.5)),
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: submitting ? null : () async {
+                final message = controller.text.trim();
+                if (message.length < 10) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please explain your appeal in at least 10 characters.')));
+                  return;
+                }
+                final userId = FirebaseAuth.instance.currentUser?.uid;
+                if (userId == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sign in to submit an appeal.')));
+                  return;
+                }
+                setDialogState(() => submitting = true);
+                try {
+                  await FirebaseFirestore.instance.collection('appeals').add({
+                    'user_id': userId,
+                    'ban_report_id': widget.banStatus['ban_report_id'],
+                    'message': message,
+                    'status': 'pending',
+                    'created_at': FieldValue.serverTimestamp(),
+                  });
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Your appeal was submitted for review.')));
+                  }
+                } catch (_) {
+                  if (dialogContext.mounted) setDialogState(() => submitting = false);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Appeal could not be submitted. Please try again.')));
+                  }
+                } finally {
+                  controller.dispose();
+                }
+              },
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF347FE5), foregroundColor: Colors.white),
+              child: submitting
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Text('Send appeal'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: Colors.white.withOpacity(0.5))),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final userId = FirebaseAuth.instance.currentUser?.uid;
-              if (userId != null) {
-                await FirebaseFirestore.instance.collection('appeals').add({
-                  'user_id': userId,
-                  'ban_report_id': widget.banStatus['ban_report_id'],
-                  'message': controller.text,
-                  'status': 'pending',
-                  'created_at': FieldValue.serverTimestamp(),
-                });
-              }
-              if (context.mounted) {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Appeal submitted successfully')),
-                );
-              }
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6)),
-            child: const Text('Submit'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 }
 
