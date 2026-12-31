@@ -52,5 +52,22 @@ service cloud.firestore {
         && request.resource.data.luma_identity is string
         && request.resource.data.luma_identity.matches('^[a-z0-9][a-z0-9._]{1,22}[a-z0-9]$');
     }
+
+    // Users can submit moderation reports from the app. Reports are write-only
+    // for clients; Luma Control reads and manages them with the Admin SDK.
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && request.resource.data.reporter_uid == request.auth.uid
+        && request.resource.data.reporter_id == request.auth.uid
+        && request.resource.data.target_type in ['user', 'group', 'channel']
+        && request.resource.data.type == request.resource.data.target_type
+        && request.resource.data.target_id is string
+        && request.resource.data.target_id.size() > 0
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.status == 'open'
+        && request.resource.data.source == 'luma_chat_app';
+      allow read, update, delete: if false;
+    }
   }
 }
