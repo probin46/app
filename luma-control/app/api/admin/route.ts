@@ -156,7 +156,7 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       const claims = { ...(target.customClaims || {}) }; delete claims.luma_admin_premium_expires_at;
       await auth.setCustomUserClaims(uid, claims);
       await db.collection("users").doc(uid).set({ admin_premium_expires_at:FieldValue.delete(), admin_premium_grant_source:FieldValue.delete(), admin_premium_granted_by:FieldValue.delete() },{merge:true});
-      await auth.revokeRefreshTokens(uid); await audit(db,actor,action,uid); return {success:true};
+      await audit(db,actor,action,uid); return {success:true};
     }
     const days = Number(data.days);
     if (![7,30,90,365].includes(days)) fail("Unsupported grant duration.");
