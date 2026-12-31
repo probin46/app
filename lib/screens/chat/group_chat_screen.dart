@@ -3383,6 +3383,31 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   // ═══════════════════════════════════════════════════════════════════════
   // MORE MENU / SEARCH / WALLPAPER / LEAVE / PINS
   // ═══════════════════════════════════════════════════════════════════════
+  Future<void> _reportGroup() async {
+    const reasons = ['Spam', 'Scam or fraud', 'Violence', 'Harassment', 'Illegal content', 'Other'];
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(padding: EdgeInsets.all(16), child: Text('Report group', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+        for (final item in reasons) ListTile(title: Text(item), onTap: () => Navigator.pop(ctx, item)),
+      ])),
+    );
+    if (reason == null || _currentUserId == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('reports').add({
+        'type': 'group', 'target_type': 'group', 'target_id': widget.chatId,
+        'target_name': _groupName(), 'group_id': widget.chatId,
+        'reporter_uid': _currentUserId, 'reporter_id': _currentUserId,
+        'reason': reason, 'description': '', 'source': 'luma_chat_app',
+        'status': 'open', 'created_at': FieldValue.serverTimestamp(),
+      });
+      if (mounted) _showSnack('Thanks. We will review this group.');
+    } catch (e) {
+      if (mounted) _showSnack('Could not submit report. Please try again.');
+    }
+  }
+
   void _showMoreMenu() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
