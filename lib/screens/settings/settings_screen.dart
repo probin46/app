@@ -820,19 +820,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<List<_CustomEmoji>> _fetchCustomEmojis() async {
     if (_customEmojis != null) return _customEmojis!;
-    final snap = await FirebaseFirestore.instance
-        .collection('custom_emojis')
-        .orderBy('order')
-        .get();
-    final uploaded = snap.docs.map((d) {
-      final m = d.data();
-      return _CustomEmoji(
-        id: d.id,
-        name: (m['name'] ?? '') as String,
-        url: (m['url'] ?? '') as String,
-        pack: (m['pack'] ?? 'Uploaded Emojis') as String,
-      );
-    }).where((e) => e.url.isNotEmpty).toList();
+    final uploaded = <_CustomEmoji>[];
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('custom_emojis').orderBy('order').get();
+      uploaded.addAll(snap.docs.map((d) {
+        final m = d.data();
+        return _CustomEmoji(id: d.id, name: (m['name'] ?? '') as String,
+          url: (m['url'] ?? '') as String, pack: (m['pack'] ?? 'Uploaded Emojis') as String);
+      }).where((e) => e.url.isNotEmpty));
+    } catch (e) {
+      debugPrint('[EMOJI STATUS] uploaded emoji fetch unavailable: $e');
+    }
     final builtIn = kLumaCustomEmojiPacks.entries.expand((pack) =>
       pack.value.map((emoji) => _CustomEmoji(
         id: '${pack.key}_${emoji.hashCode}', name: emoji, url: '',
