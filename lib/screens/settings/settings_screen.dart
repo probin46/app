@@ -535,6 +535,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _emojiStatusUrl;
   String? _emojiStatusText;
   String? _verifiedBadgeStyle;
+  bool _isVerifiedAccount = false;
   List<_CustomEmoji>? _customEmojis;
   List<SavedAccount> _accounts = [];
   String? _currentUid;
@@ -565,6 +566,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
         _emojiStatusText = data?['emoji_status_text'] as String?;
         _verifiedBadgeStyle = data?['verified_badge_style'] as String?;
+        _isVerifiedAccount = data?['is_verified'] == true;
       });
     } catch (_) {}
   }
@@ -946,6 +948,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _chooseVerifiedBadgeStyle() async {
+    if (!_isVerifiedAccount && !isVerified(Provider.of<LumaAuthProvider>(context, listen: false).email)) return;
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 14),
+          const Text('Verified badge style', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          for (final entry in verifiedBadgeStyles.entries)
+            ListTile(
+              leading: VerifiedBadge(size: 22, style: entry.key),
+              title: Text(entry.value),
+              trailing: (_verifiedBadgeStyle ?? 'blue') == entry.key ? const Icon(Icons.check_circle, color: Color(0xFF3390EC)) : null,
+              onTap: () => Navigator.pop(ctx, entry.key),
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (selected == null) return;
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    final uid = auth.user?.uid ?? auth.mockUserId;
+    if (uid == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'verified_badge_style': selected,
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) setState(() => _verifiedBadgeStyle = selected);
+    } catch (e) {
+      _toast('Could not update badge style: $e');
+    }
   }
 
   Future<void> _setEmojiStatus() async {
@@ -1620,7 +1659,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final displayName = authProvider.displayName ?? username;
     final email = authProvider.email ?? '';
     final avatar = authProvider.userPhotoUrl;
-    final userVerified = isVerified(email);
+    final userVerified = _isVerifiedAccount || isVerified(email);
 
     final currentLang = AppLocalizations.supportedLanguages.firstWhere(
       (l) => l['code'] == settingsProvider.language,
@@ -1764,6 +1803,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   // ── ACCOUNT ──
                   _sectionTitle(theme, AppLocalizations.get('account')),
+                  if (userVerified)
+                    _tile(
+                      theme,
+                      icon: Icons.verified_rounded,
+                      title: 'Verified badge style',
+                      subtitle: verifiedBadgeStyles[_verifiedBadgeStyle ?? 'blue'] ?? 'Classic Blue',
+                      onTap: _chooseVerifiedBadgeStyle,
+                    ),
                   _tile(
                     theme,
                     icon: Icons.key_outlined,
