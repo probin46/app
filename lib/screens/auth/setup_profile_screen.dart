@@ -299,6 +299,21 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
           .doc(userId)
           .set(updates, SetOptions(merge: true));
 
+      try {
+        if (userId != 'nCG15DmSpYaYmmZa4l8oIuAcoJC3') {
+          await FirebaseFirestore.instance.collection('users').doc(userId)
+              .collection('contacts').doc('nCG15DmSpYaYmmZa4l8oIuAcoJC3').set({
+            'contact_user_id': 'nCG15DmSpYaYmmZa4l8oIuAcoJC3',
+            'display_name': 'Luma Official',
+            'username': 'lumaofficial',
+            'is_official': true,
+            'saved_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        }
+      } catch (e) {
+        debugPrint('Luma Official contact save warning: $e');
+      }
+
       // Try to update the provider too, but don't fail if it errors
       try {
         final authProvider =
