@@ -163,6 +163,8 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     const expiryMs = Date.now() + days * 86400000;
     await auth.setCustomUserClaims(uid,{...(target.customClaims||{}),luma_admin_premium_expires_at:Math.floor(expiryMs/1000)});
     await db.collection("users").doc(uid).set({admin_premium_expires_at:Timestamp.fromMillis(expiryMs),admin_premium_grant_source:"admin_grant",admin_premium_granted_by:actor.uid},{merge:true});
+    // Do not revoke refresh tokens on grant: doing so can sign out the active
+    // app session before it can refresh and receive the new Premium claim.
     await audit(db,actor,action,uid,{days,expires_at_ms:expiryMs}); return {success:true,uid,days,expires_at_ms:expiryMs};
   }
   if (action === "admin_accounts_list") {
