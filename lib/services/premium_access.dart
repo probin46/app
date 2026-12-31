@@ -4,6 +4,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 DateTime? _dateValue(dynamic value) {
   if (value is Timestamp) return value.toDate();
   if (value is DateTime) return value;
+  // Remote Control API serialises Firestore timestamps as ISO-8601 strings.
+  if (value is String) return DateTime.tryParse(value)?.toLocal();
+  // Also accept millisecond timestamps from trusted server responses.
+  if (value is num && value > 100000000000) {
+    return DateTime.fromMillisecondsSinceEpoch(value.toInt());
+  }
   return null;
 }
 
