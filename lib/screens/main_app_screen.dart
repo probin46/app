@@ -1685,6 +1685,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     final isSelected = !archivedView && _selectedChats.contains(chatId);
     final hasStatus = isDirect && otherUserId != null && _hasStatus(otherUserId);
     final isOnline = isDirect && otherUserId != null && _isUserOnline(_userCache[otherUserId]);
+    final cached = otherUserId == null ? null : _userCache[otherUserId];
 
     final isSticker = lastMessage.toString().toLowerCase().contains('sticker');
     final previewText = isBlockedByMe ? 'Blocked' : isSticker ? '🌟 Sticker' : lastMessage.toString().replaceAll(RegExp(r'\[\[lumaemoji:.*?\]\]'), '✨');
