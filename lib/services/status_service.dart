@@ -325,6 +325,9 @@ class StatusService {
               ? 'Luma Official'
               : (o['display_name'] ?? o['username'] ?? 'Unknown'),
           'avatar_url': o['avatar_url'],
+          'email': o['email'],
+          'is_verified': o['is_verified'] == true,
+          'verified_badge_style': o['verified_badge_style'],
         },
       };
     }).toList();
