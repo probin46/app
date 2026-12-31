@@ -228,6 +228,22 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await audit(db, actor, action, query);
     return snap.exists ? { found: true, uid: snap.id, profile: { uid: snap.id, ...(snap.data() || {}), phone_number: allowed(role, ["owner","admin"]) ? ((snap.data() || {}).phone_number || (snap.data() || {}).phone || (snap.data() || {}).mobile_number || null) : null, ...premiumDetails(snap.data() || {}) } } : { found: false };
   }
+  if (action === "officiality_set") {
+    if (!allowed(role, ["owner","admin"])) fail("Owner or admin permission required.",403);
+    const uid = String(data.uid || "").trim().slice(0,128);
+    const enabled = data.enabled === true;
+    if (!uid) fail("User UID is required.");
+    const userRef = db.collection("users").doc(uid);
+    const user = await userRef.get();
+    if (!user.exists) fail("User not found.",404);
+    await userRef.set({
+      is_official: enabled,
+      official_granted_by: enabled ? actor.uid : null,
+      official_granted_at: enabled ? FieldValue.serverTimestamp() : null,
+    }, { merge: true });
+    await audit(db, actor, "officiality_" + (enabled ? "granted" : "revoked"), uid);
+    return { success: true, uid, is_official: enabled };
+  }
   if (action === "official_status_publish") {
     if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
     const body = String(data.body || "").trim().slice(0,2000);
