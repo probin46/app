@@ -9781,9 +9781,16 @@ class _ChannelInfoSheetState extends State<_ChannelInfoSheet> {
     await _run(() async {
       await FirebaseFirestore.instance.collection('reports').add({
         'type': 'channel',
+        'target_type': 'channel',
+        'target_id': widget.channelId,
+        'target_name': _name,
         'channel_id': widget.channelId,
+        'reporter_uid': widget.me,
         'reporter_id': widget.me,
         'reason': r,
+        'description': '',
+        'source': 'luma_chat_app',
+        'status': 'open',
         'created_at': FieldValue.serverTimestamp(),
       });
     }, ok: 'Thanks, we will review this channel');
