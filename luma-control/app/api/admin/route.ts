@@ -126,6 +126,46 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await audit(db, actor, action, "", { count: snap.size });
     return { users: snap.docs.map(doc => { const profile = doc.data(); return { uid: doc.id, ...profile, ...premiumDetails(profile) }; }) };
   }
+  if (action === "report_create") {
+    if (!allowed(role, ["owner","admin","moderator"])) fail("Moderation permission required.",403);
+    const targetType = String(data.targetType || "").trim().toLowerCase();
+    const targetId = String(data.targetId || "").trim().slice(0,128);
+    const reason = String(data.reason || "").trim().slice(0,160);
+    const details = String(data.details || "").trim().slice(0,2000);
+    if (!["user","group","channel"].includes(targetType)) fail("Choose a user, group or channel.");
+    if (!targetId || !reason) fail("Target ID and report reason are required.");
+    let targetName = "";
+    if (targetType === "user") {
+      const target = await db.collection("users").doc(targetId).get();
+      if (!target.exists) fail("User not found.",404);
+      const profile = target.data() || {};
+      targetName = String(profile.display_name || profile.username || profile.email || targetId);
+    } else {
+      const target = await db.collection("chats").doc(targetId).get();
+      if (!target.exists) fail("Group or channel not found.",404);
+      const profile = target.data() || {};
+      const actualType = String(profile.type || "").toLowerCase();
+      if (actualType !== targetType) fail("The selected ID does not belong to a " + targetType + ".",400);
+      targetName = String(profile.name || profile.title || targetId);
+    }
+    const ref = await db.collection("reports").add({
+      type: targetType,
+      target_type: targetType,
+      target_id: targetId,
+      target_name: targetName,
+      ...(targetType === "user" ? { reported_uid: targetId } : {}),
+      reason,
+      description: details,
+      reporter_uid: actor.uid,
+      reporter_email: actor.email,
+      reporter_role: actor.role,
+      source: "luma_control_admin",
+      status: "open",
+      created_at: FieldValue.serverTimestamp()
+    });
+    await audit(db, actor, "report_created", targetId, { target_type: targetType, reason });
+    return { success: true, report_id: ref.id, target_type: targetType, target_id: targetId, status: "open" };
+  }
   if (action === "reports_list") {
     if (!allowed(role, ["owner","admin","moderator"])) fail("Moderation permission required.",403);
     const snap = await db.collection("reports").where("status","==","open").limit(100).get();
