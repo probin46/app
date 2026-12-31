@@ -574,13 +574,20 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                 await FirebaseFirestore.instance
                     .collection('reports')
                     .add({
+                  'type': 'user',
+                  'target_type': 'user',
+                  'target_id': reportedUserId,
+                  'target_name': reportedDisplayName,
+                  'reported_uid': reportedUserId,
+                  'reporter_uid': currentUserId,
                   'reporter_id': currentUserId,
                   'reported_user_id': reportedUserId,
                   'reported_username': reportedDisplayName,
                   'reason': reasonController.text.trim().isEmpty
                       ? 'No reason provided'
                       : reasonController.text.trim(),
-                  'status': 'pending',
+                  'status': 'open',
+                  'source': 'luma_chat_app',
                   'created_at': FieldValue.serverTimestamp(),
                 });
 
