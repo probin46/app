@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -15,6 +16,8 @@ class AppRemoteConfigService extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   Timer? _pollTimer;
   StreamSubscription<User?>? _authSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _flagsSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSub;
 
   final Map<String, bool> _flags = <String, bool>{};
   Map<String, dynamic>? _latestBroadcast;
@@ -71,9 +74,46 @@ class AppRemoteConfigService extends ChangeNotifier {
     _watchedUid = uid;
     if (uid == null || uid.isEmpty) {
       _pollTimer?.cancel();
+      _flagsSub?.cancel();
+      _userSub?.cancel();
       _clearForSignedOut();
       return;
     }
+    _flagsSub?.cancel();
+    _userSub?.cancel();
+
+    // Listen directly to the existing Firebase project for immediate control
+    // updates. The authenticated Vercel API remains as a fallback for fields
+    // protected from direct client reads by Firestore security rules.
+    _flagsSub = FirebaseFirestore.instance
+        .collection('app_remote_config')
+        .snapshots()
+        .listen((snapshot) {
+      _flags
+        ..clear()
+        ..addEntries(snapshot.docs.map((doc) =>
+            MapEntry(doc.id, doc.data()['enabled'] == true)));
+      notifyListeners();
+    }, onError: (Object error) {
+      debugPrint('[REMOTE CONFIG FIRESTORE] flags listener failed: $error');
+    });
+
+    _userSub = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .snapshots()
+        .listen((snapshot) {
+      if (snapshot.exists) {
+        _userControls = <String, dynamic>{
+          ..._userControls,
+          ...?snapshot.data(),
+        };
+      }
+      notifyListeners();
+    }, onError: (Object error) {
+      debugPrint('[REMOTE CONFIG FIRESTORE] user listener failed: $error');
+    });
+
     _refresh();
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(_refreshInterval, (_) => _refresh());
@@ -154,6 +194,8 @@ class AppRemoteConfigService extends ChangeNotifier {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _flagsSub?.cancel();
+    _userSub?.cancel();
     _authSub?.cancel();
     super.dispose();
   }
