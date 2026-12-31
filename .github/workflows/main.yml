@@ -21,7 +21,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Java
@@ -33,11 +33,13 @@ jobs:
       - name: Cache Gradle dependencies
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Setup Flutter
+      - name: Setup Flutter (cached)
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.0'
           channel: 'stable'
+          cache: true
+          cache-dependency-path: pubspec.lock
 
       # ═══════════════════════════════════════════════════════════════════════
       # STEP 1 — Ensure a release keystore exists
@@ -167,6 +169,8 @@ jobs:
         run: |
           cat > android/gradle.properties << 'EOF'
           org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G
+          org.gradle.caching=true
+          org.gradle.parallel=true
           android.useAndroidX=true
           android.enableJetifier=true
           android.enableR8.fullMode=false
