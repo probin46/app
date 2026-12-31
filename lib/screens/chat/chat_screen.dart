@@ -3606,12 +3606,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[\s\S]*?\]\]').hasMatch(text);
       final tw = !hasCustomEmoji ? _RichMessageText(
         text: text,
-        style: TextStyle(color: textColor, fontSize: 18, height: 1.3),
+        style: TextStyle(color: textColor, fontSize: 15, height: 1.25),
         mentionNames: const [],
         mentionColor: _kAccent,
         linkColor: _kAccent,
         trailingPad: inlinePad,
-      ) : CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 18, height: 1.3));
+      ) : CustomEmojiMessageText(text: text, assets: emojiAssets, style: TextStyle(color: textColor, fontSize: 15, height: 1.25));
       out.add(Padding(
         padding: EdgeInsets.only(top: out.isEmpty ? 0 : 4),
         child: inlineMeta != null ? Stack(children: [tw, Positioned(right: 0, bottom: 0, child: inlineMeta)]) : tw,
