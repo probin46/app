@@ -13,6 +13,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../utils/verified_badge.dart';
+import '../../widgets/custom_emoji_picker.dart';
 import '../../services/cloudinary_service.dart';
 import 'luma_premium_screen.dart';
 import 'user_qr_screen.dart';
@@ -530,6 +531,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isUploading = false;
   bool _isPremium = false;
   String? _emojiStatusUrl;
+  String? _emojiStatusText;
+  String? _verifiedBadgeStyle;
+  bool _isVerifiedAccount = false;
   List<_CustomEmoji>? _customEmojis;
   List<SavedAccount> _accounts = [];
   String? _currentUid;
@@ -558,6 +562,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _isPremium = verifiedPremium;
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
+        _emojiStatusText = data?['emoji_status_text'] as String?;
+        _verifiedBadgeStyle = data?['verified_badge_style'] as String?;
+        _isVerifiedAccount = data?['is_verified'] == true;
       });
     } catch (_) {}
   }
@@ -817,18 +824,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         .collection('custom_emojis')
         .orderBy('order')
         .get();
-    _customEmojis = snap.docs
-        .map((d) {
-          final m = d.data();
-          return _CustomEmoji(
-            id: d.id,
-            name: (m['name'] ?? '') as String,
-            url: (m['url'] ?? '') as String,
-            pack: (m['pack'] ?? 'Emojis') as String,
-          );
-        })
-        .where((e) => e.url.isNotEmpty)
-        .toList();
+    final uploaded = snap.docs.map((d) {
+      final m = d.data();
+      return _CustomEmoji(id: d.id, name: (m['name'] ?? '') as String,
+        url: (m['url'] ?? '') as String, pack: (m['pack'] ?? 'Uploaded Emojis') as String);
+    }).where((e) => e.url.isNotEmpty).toList();
+    final builtIn = kLumaCustomEmojiPacks.entries.expand((pack) =>
+      pack.value.map((emoji) => _CustomEmoji(
+        id: '${pack.key}_${emoji.hashCode}', name: emoji, url: '',
+        pack: pack.key, emoji: emoji,
+      ))).toList();
+    _customEmojis = [...builtIn, ...uploaded];
     return _customEmojis!;
   }
 
@@ -920,7 +926,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       onTap: () => Navigator.pop(ctx, e),
                                       child: Padding(
                                         padding: const EdgeInsets.all(8),
-                                        child: CustomEmojiView(url: e.url),
+                                        child: e.emoji != null ? Text(e.emoji!, style: const TextStyle(fontSize: 28)) : CustomEmojiView(url: e.url),
                                       ),
                                     ))
                                 .toList(),
@@ -938,6 +944,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _chooseVerifiedBadgeStyle() async {
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    if (!_isVerifiedAccount && !isVerified(auth.email)) return;
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(padding: EdgeInsets.all(16), child: Text('Verified badge style', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+        for (final entry in verifiedBadgeStyles.entries)
+          ListTile(leading: VerifiedBadge(size: 22, style: entry.key), title: Text(entry.value),
+            trailing: (_verifiedBadgeStyle ?? 'blue') == entry.key ? const Icon(Icons.check_circle) : null,
+            onTap: () => Navigator.pop(ctx, entry.key)),
+      ])),
+    );
+    if (selected == null) return;
+    final uid = auth.user?.uid ?? auth.mockUserId;
+    if (uid == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({'verified_badge_style': selected}, SetOptions(merge: true));
+      if (mounted) setState(() => _verifiedBadgeStyle = selected);
+    } catch (e) { _toast('Could not update badge style: $e'); }
+  }
+
   Future<void> _setEmojiStatus() async {
     if (!await _ensurePremium()) return;
     final picked = await _showCustomEmojiPicker(
@@ -952,15 +980,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (userId == null) return;
 
       final remove = picked == 'remove';
+      final choice = remove ? null : picked as _CustomEmoji;
       await FirebaseFirestore.instance.collection('users').doc(userId).set({
-        'emoji_status_url':
-            remove ? FieldValue.delete() : (picked as _CustomEmoji).url,
+        'emoji_status_url': choice == null || choice.emoji != null ? FieldValue.delete() : choice.url,
+        'emoji_status_text': choice?.emoji == null ? FieldValue.delete() : choice!.emoji,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-
       if (!mounted) return;
-      setState(() =>
-          _emojiStatusUrl = remove ? null : (picked as _CustomEmoji).url);
+      setState(() {
+        _emojiStatusUrl = choice?.emoji == null ? choice?.url : null;
+        _emojiStatusText = choice?.emoji;
+      });
       _toast(remove ? 'Emoji status removed' : 'Emoji status set');
     } catch (e) {
       _toast('Failed: $e');
@@ -1573,7 +1603,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final displayName = authProvider.displayName ?? username;
     final email = authProvider.email ?? '';
     final avatar = authProvider.userPhotoUrl;
-    final userVerified = isVerified(email);
+    final userVerified = _isVerifiedAccount || isVerified(email);
 
     final currentLang = AppLocalizations.supportedLanguages.firstWhere(
       (l) => l['code'] == AppLocalizations.currentLanguage,
@@ -1668,16 +1698,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                   if (userVerified) ...[
                                     const SizedBox(width: 6),
-                                    const VerifiedBadge(
-                                        size: 14, showTooltip: false),
+                                    VerifiedBadge(size: 14, showTooltip: false, style: _verifiedBadgeStyle),
                                   ],
-                                  if (_emojiStatusUrl != null &&
-                                      _emojiStatusUrl!.isNotEmpty) ...[
+                                  if ((_emojiStatusUrl != null && _emojiStatusUrl!.isNotEmpty) || (_emojiStatusText?.isNotEmpty ?? false)) ...[
                                     const SizedBox(width: 6),
                                     GestureDetector(
                                       onTap: _setEmojiStatus,
-                                      child: CustomEmojiView(
-                                          url: _emojiStatusUrl!, size: 20),
+                                      child: _emojiStatusText != null ? Text(_emojiStatusText!, style: const TextStyle(fontSize: 20)) : CustomEmojiView(url: _emojiStatusUrl!, size: 20),
                                     ),
                                   ],
                                 ],
@@ -1716,6 +1743,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   // ── ACCOUNT ──
                   _sectionTitle(theme, AppLocalizations.get('account')),
+                  if (userVerified) _tile(theme, icon: Icons.verified_rounded, title: 'Verified badge style', subtitle: verifiedBadgeStyles[_verifiedBadgeStyle ?? 'blue'] ?? 'Classic Blue', onTap: _chooseVerifiedBadgeStyle),
                   _tile(
                     theme,
                     icon: Icons.key_outlined,
@@ -2366,7 +2394,9 @@ class _CustomEmoji {
       {required this.id,
       required this.name,
       required this.url,
-      required this.pack});
+      required this.pack,
+      this.emoji});
+  final String? emoji;
 }
 
 /// Renders a premium custom emoji. GIF / animated WebP / PNG all work and
