@@ -124,7 +124,46 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     try { snap = await db.collection("users").orderBy("created_at","desc").limit(limit).get(); }
     catch { snap = await db.collection("users").limit(limit).get(); }
     await audit(db, actor, action, "", { count: snap.size });
-    return { users: snap.docs.map(doc => { const profile = doc.data(); return { uid: doc.id, ...profile, ...premiumDetails(profile) }; }) };
+    return { users: snap.docs.map(doc => {
+      const profile = doc.data();
+      const canViewPhone = allowed(role, ["owner","admin"]);
+      return {
+        uid: doc.id,
+        ...profile,
+        phone_number: canViewPhone ? (profile.phone_number || profile.phone || profile.mobile_number || null) : null,
+        ...premiumDetails(profile)
+      };
+    }) };
+  }
+  if (action === "communities_list") {
+    if (!allowed(role, ["owner","admin","moderator","support"])) fail("Not permitted.",403);
+    const type = String(data.communityType || "").trim().toLowerCase();
+    if (!["group","channel"].includes(type)) fail("Choose a group or channel.");
+    const limit = Math.min(100, Math.max(1, Number(data.limit) || 50));
+    const snap = await db.collection("chats").where("type","==",type).limit(limit).get();
+    await audit(db, actor, action, "", { type, count: snap.size });
+    return { communities: snap.docs.map(doc => {
+      const item = doc.data();
+      const members = Array.isArray(item.participants) ? item.participants.length
+        : Array.isArray(item.member_ids) ? item.member_ids.length
+        : Number(item.member_count || item.members_count || 0);
+      return {
+        id: doc.id,
+        type,
+        name: item.name || item.title || item.group_name || item.channel_name || "Unnamed",
+        description: item.description || item.bio || "",
+        owner_uid: item.owner_uid || item.created_by || item.creator_uid || null,
+        creator_uid: item.creator_uid || item.created_by || null,
+        member_count: members,
+        is_public: item.is_public ?? item.public ?? null,
+        username: item.username || item.public_username || null,
+        invite_link: item.invite_link || item.link || null,
+        photo_url: item.photo_url || item.avatar_url || item.image_url || null,
+        created_at: item.created_at || item.timestamp || null,
+        status: item.status || (item.is_active === false ? "inactive" : "active")
+      };
+    }) };
+  }
   }
   if (action === "report_create") {
     if (!allowed(role, ["owner","admin","moderator"])) fail("Moderation permission required.",403);
