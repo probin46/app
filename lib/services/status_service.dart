@@ -23,6 +23,8 @@ class _UploadFailure implements Exception {
 class StatusService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
   static const String _statuses = 'statuses';
+  // The single first-party Luma account. Its public statuses are visible to every user.
+  static const String officialAccountId = 'nCG15DmSpYaYmmZa4l8oIuAcoJC3';
   static const Duration _lifetime = Duration(hours: 24);
 
   // Copy these from cloudinary_service.dart. The preset must be UNSIGNED.
@@ -188,6 +190,8 @@ class StatusService {
   static Future<List<Map<String, dynamic>>> getContactStatuses(
       String userId) async {
     final known = await _knownPeople(userId);
+    // Luma Official is globally visible, even when it is not a saved contact.
+    known.add(officialAccountId);
     if (known.isEmpty) return [];
 
     final nowDt = DateTime.now();
@@ -411,7 +415,7 @@ class StatusService {
       if (!statusSnap.exists) return false;
       final status = statusSnap.data()!;
       final owner = (status['user_id'] ?? status['uid'] ?? status['owner_id'] ?? '').toString();
-      if (owner.isEmpty || owner == userId) return false;
+      if (owner.isEmpty || owner == userId || owner == officialAccountId) return false;
       final chats = await _db.collection('chats').where('participants', arrayContains: userId).limit(300).get();
       String? chatId;
       for (final chat in chats.docs) {
