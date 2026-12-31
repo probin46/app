@@ -17,13 +17,15 @@ const auth = getAuth(app);
 const OWNER_EMAIL = "nextechince@gmail.com";
 
 type Metrics = { users: number; active: number; premium: number; communities: number; reports: number; banned: number; tickets: number; admins: number; activity: {day:string;count:number}[]; recent_activity: RecordRow[] };
-type Tab = "Overview" | "Users" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles" | "Analytics" | "Promotions" | "Devices & Sessions" | "Emergency Mode";
+type Tab = "Overview" | "Users" | "Groups" | "Channels" | "Premium" | "Moderation" | "Support" | "Official Status" | "App Control" | "Broadcast" | "Audit Log" | "Admin Roles" | "Analytics" | "Promotions" | "Devices & Sessions" | "Emergency Mode";
 type RecordRow = Record<string, unknown>;
 
-const nav: Tab[] = ["Overview", "Users", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Promotions", "Devices & Sessions", "Emergency Mode", "Analytics", "Audit Log", "Admin Roles"];
+const nav: Tab[] = ["Overview", "Users", "Groups", "Channels", "Premium", "Moderation", "Support", "Official Status", "App Control", "Broadcast", "Promotions", "Devices & Sessions", "Emergency Mode", "Analytics", "Audit Log", "Admin Roles"];
 const moduleCopy: Record<Tab, string> = {
   Overview: "Live platform metrics and service health.",
-  Users: "Find accounts, inspect profiles, and apply account controls.",
+  Users: "Find accounts, inspect profiles, phone numbers and apply account controls.",
+  Groups: "Inspect group names, owners, membership counts, visibility and invite details.",
+  Channels: "Inspect channel names, owners, subscribers, visibility and invite details.",
   Premium: "Grant or revoke time-limited administrative Premium access.",
   Moderation: "Review reports and enforce account restrictions.",
   Support: "Review customer tickets and update their status.",
@@ -49,7 +51,7 @@ function errorText(error: unknown) {
 function asRows(data: unknown): RecordRow[] {
   if (!data || typeof data !== "object") return [];
   const value = data as Record<string, unknown>;
-  for (const key of ["users", "reports", "entries", "statuses", "flags", "tickets", "admins", "promotions", "devices"]) {
+  for (const key of ["users", "communities", "reports", "entries", "statuses", "flags", "tickets", "admins", "promotions", "devices"]) {
     if (Array.isArray(value[key])) return value[key] as RecordRow[];
   }
   if (value.found === true && value.profile && typeof value.profile === "object") return [value.profile as RecordRow];
@@ -197,10 +199,10 @@ export default function Home() {
     }
   }
 
-  async function loadList(action: "users_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list" | "admin_accounts_list" | "promotion_list") {
+  async function loadList(action: "users_list" | "communities_list" | "reports_list" | "audit_list" | "official_status_list" | "app_flags_list" | "support_tickets_list" | "admin_accounts_list" | "promotion_list") {
     setBusy(true); setError(""); setNotice(""); setResult(null); setRows([]);
     try {
-      const response = await callAdmin<Record<string, unknown>>({ action, limit: 100 });
+      const response = await callAdmin<Record<string, unknown>>({ action, limit: 100, ...(tab === "Groups" ? { communityType: "group" } : tab === "Channels" ? { communityType: "channel" } : {}) });
       setResult(response);
       setRows(asRows(response));
       setNotice("Records loaded.");
@@ -214,7 +216,9 @@ export default function Home() {
   const columns = useMemo(() => {
     if (!rows.length) return [];
     const preferred = tab === "Users" || tab === "Premium"
-      ? ["uid", "email", "username", "display_name", "premium_status", "premium_source", "premium_expires_at", "premium_days_remaining", "account_status"]
+      ? ["uid", "email", "phone_number", "username", "display_name", "premium_status", "premium_source", "premium_expires_at", "premium_days_remaining", "account_status"]
+      : tab === "Groups" || tab === "Channels"
+      ? ["id", "name", "type", "description", "owner_uid", "member_count", "is_public", "username", "invite_link", "created_at"]
       : tab === "Moderation"
       ? ["id", "type", "reason", "reporter_uid", "reported_uid", "status", "created_at"]
       : tab === "Support"
@@ -225,7 +229,7 @@ export default function Home() {
       ? ["id", "enabled", "updated_by", "updated_at"]
       : ["created_at", "actor_email", "actor_role", "action", "target"];
     const keys = Object.keys(rows[0]);
-    return [...preferred.filter(key => keys.includes(key)), ...keys.filter(key => !preferred.includes(key))].slice(0, 9);
+    return [...preferred.filter(key => keys.includes(key)), ...keys.filter(key => !preferred.includes(key))].slice(0, 10);
   }, [rows, tab]);
 
   if (!authReady) return <main className="auth-shell"><section className="auth-card"><div className="brand-mark">L</div><p className="muted">Checking secure Owner session…</p></section></main>;
@@ -302,6 +306,9 @@ export default function Home() {
             <div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID" /><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (required for moderation)" /></div>
             <div className="action-row"><button className="refresh danger" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_ban", uid, reason })}>Ban user</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_unban", uid, reason })}>Unban user</button><button className="refresh" disabled={busy || !uid.trim() || !reason.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason, messaging: true, calling: true, groups: true })}>Restrict messaging / calls / groups</button><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_restrict", uid, reason: "Restrictions cleared by Owner", messaging: false, calling: false, groups: false })}>Clear restrictions</button></div>
           </>}
+
+          {tab === "Groups" && <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("communities_list")}>Load groups</button><span className="hint">Group ID, description, owner, member count, public/private state and invite details.</span></div>}
+          {tab === "Channels" && <div className="action-row"><button className="refresh" disabled={busy} onClick={() => loadList("communities_list")}>Load channels</button><span className="hint">Channel ID, description, owner, subscriber count, public/private state and invite details.</span></div>}
 
           {tab === "Premium" && <><div className="action-row"><input value={uid} onChange={e => setUid(e.target.value)} placeholder="Target user UID or email" /><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "user_lookup", query: uid.trim() })}>Check Premium status</button><select value={duration} onChange={e => setDuration(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></div><div className="action-row"><button className="refresh" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_grant", uid, days: Number(duration) })}>Grant Premium</button><button className="refresh danger" disabled={busy || !uid.trim()} onClick={() => runAction({ action: "premium_revoke_admin_grant", uid })}>Revoke admin grant</button></div><p className="hint">Use Check Premium status to view whether the account is Premium, its entitlement source, exact expiry date and remaining days.</p></>}
 
