@@ -1313,6 +1313,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final me = _currentUserId;
     if (me == null) return null;
     if (!system) {
+      if (_otherId == 'nCG15DmSpYaYmmZa4l8oIuAcoJC3') {
+        _showSnack('Luma Official does not accept direct messages.', icon: Icons.verified);
+        return null;
+      }
       final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
       if (remote.isBanned || remote.messagingRestricted ||
           !remote.featureAllowed('messaging_enabled')) {
