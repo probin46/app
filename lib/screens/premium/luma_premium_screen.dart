@@ -106,11 +106,6 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
           const SizedBox(height: 5),
           Text(remainingText, style: const TextStyle(color: Color(0xFFD4A73A), fontSize: 14, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _manageSubscription,
-            icon: const Icon(Icons.settings_outlined),
-            label: const Text('Manage subscription'),
-          ),
         ],
       ),
     );
