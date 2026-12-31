@@ -534,6 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isPremium = false;
   String? _emojiStatusUrl;
   String? _emojiStatusText;
+  String? _verifiedBadgeStyle;
   List<_CustomEmoji>? _customEmojis;
   List<SavedAccount> _accounts = [];
   String? _currentUid;
@@ -563,6 +564,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _isPremium = verifiedPremium;
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
         _emojiStatusText = data?['emoji_status_text'] as String?;
+        _verifiedBadgeStyle = data?['verified_badge_style'] as String?;
       });
     } catch (_) {}
   }
@@ -1713,8 +1715,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                   if (userVerified) ...[
                                     const SizedBox(width: 6),
-                                    const VerifiedBadge(
-                                        size: 14, showTooltip: false),
+                                    VerifiedBadge(
+                                        size: 14, showTooltip: false,
+                                        style: _verifiedBadgeStyle),
                                   ],
                                   if ((_emojiStatusUrl != null && _emojiStatusUrl!.isNotEmpty) || (_emojiStatusText?.isNotEmpty ?? false)) ...[
                                     const SizedBox(width: 6),
