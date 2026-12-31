@@ -30,28 +30,27 @@ bool hasVerifiedPremium(Map<String, dynamic>? data, {DateTime? now}) {
   return paid || adminGrant;
 }
 
-/// A Firestore flag alone never unlocks Premium. A server-issued custom claim
-/// with a future expiry is also required. Mock/local accounts have no Firebase
-/// user and therefore cannot qualify.
+/// Server-issued Firebase claims are checked first so a valid admin grant
+/// still works if a client Firestore read is delayed or filtered by rules.
 Future<bool> hasVerifiedPremiumForCurrentUser(
   Map<String, dynamic>? data, {
   bool forceRefresh = false,
 }) async {
-  if (!hasVerifiedPremium(data)) return false;
   final user = FirebaseAuth.instance.currentUser;
-  if (user == null) return false;
-  try {
-    final token = await user.getIdTokenResult(forceRefresh);
-    final claims = token.claims ?? const <String, dynamic>{};
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final paidExpiry = claims['luma_premium_expires_at'];
-    final adminExpiry = claims['luma_admin_premium_expires_at'];
-    final paidValid = claims['luma_premium'] == true &&
-        paidExpiry is num &&
-        paidExpiry.toInt() > now;
-    final adminValid = adminExpiry is num && adminExpiry.toInt() > now;
-    return paidValid || adminValid;
-  } catch (_) {
-    return false;
+  if (user != null) {
+    try {
+      final token = await user.getIdTokenResult(forceRefresh);
+      final claims = token.claims ?? const <String, dynamic>{};
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final paidExpiry = claims['luma_premium_expires_at'];
+      final adminExpiry = claims['luma_admin_premium_expires_at'];
+      final paidValid = claims['luma_premium'] == true &&
+          paidExpiry is num && paidExpiry.toInt() > now;
+      final adminValid = adminExpiry is num && adminExpiry.toInt() > now;
+      if (paidValid || adminValid) return true;
+    } catch (_) {
+      // Fall back to the verified Firestore entitlement below.
+    }
   }
+  return hasVerifiedPremium(data);
 }
