@@ -54,3 +54,35 @@ Future<bool> hasVerifiedPremiumForCurrentUser(
   }
   return hasVerifiedPremium(data);
 }
+
+
+/// Returns the verified entitlement end date, including admin-granted Premium.
+Future<DateTime?> getPremiumExpiryForCurrentUser(Map<String, dynamic>? data) async {
+  final paid = _dateValue(data?['premium_expires_at']);
+  final admin = _dateValue(data?['admin_premium_expires_at']);
+  DateTime? expiry;
+  if (data?['is_premium'] == true && data?['premium_verified'] == true &&
+      paid != null && paid.isAfter(DateTime.now())) {
+    expiry = paid;
+  }
+  if (data?['admin_premium_grant_source'] == 'admin_grant' &&
+      admin != null && admin.isAfter(DateTime.now()) &&
+      (expiry == null || admin.isAfter(expiry))) {
+    expiry = admin;
+  }
+  try {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      final claims = (await user.getIdTokenResult()).claims ?? const <String, dynamic>{};
+      for (final key in ['luma_premium_expires_at', 'luma_admin_premium_expires_at']) {
+        final value = claims[key];
+        if (value is num) {
+          final candidate = DateTime.fromMillisecondsSinceEpoch(value.toInt() * 1000);
+          if (candidate.isAfter(DateTime.now()) &&
+              (expiry == null || candidate.isAfter(expiry))) expiry = candidate;
+        }
+      }
+    }
+  } catch (_) {}
+  return expiry;
+}
