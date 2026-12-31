@@ -214,6 +214,8 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                               VerifiedUsername(
                                 username: displayName,
                                 email: email,
+                                verified: liveData?['is_verified'] == true,
+                                badgeStyle: liveData?['verified_badge_style'] as String?,
                                 style: theme.textTheme.titleLarge?.copyWith(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w700,
