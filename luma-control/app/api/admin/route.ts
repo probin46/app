@@ -56,6 +56,44 @@ async function audit(db: FirebaseFirestore.Firestore, actor: {uid:string;role:st
   });
 }
 
+function premiumDetails(data: Record<string, unknown>) {
+  const asDate = (value: unknown): Date | null => {
+    if (value && typeof value === "object" && "toDate" in value && typeof (value as {toDate?:unknown}).toDate === "function") {
+      const date = (value as {toDate:()=>Date}).toDate();
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    if (typeof value === "number") {
+      const date = new Date(value < 1e12 ? value * 1000 : value);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+    if (typeof value === "string" && value.trim()) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+    return null;
+  };
+  const now = Date.now();
+  const paidExpiry = asDate(data.premium_expires_at);
+  const adminExpiry = asDate(data.admin_premium_expires_at);
+  const paidActive = data.is_premium === true && data.premium_verified === true && !!paidExpiry && paidExpiry.getTime() > now;
+  const adminActive = data.admin_premium_grant_source === "admin_grant" && !!adminExpiry && adminExpiry.getTime() > now;
+  const activeExpiry = [paidActive ? paidExpiry : null, adminActive ? adminExpiry : null]
+    .filter((value): value is Date => value !== null)
+    .sort((left, right) => right.getTime() - left.getTime())[0] || null;
+  const latestExpiry = [paidExpiry, adminExpiry].filter((value): value is Date => value !== null)
+    .sort((left, right) => right.getTime() - left.getTime())[0] || null;
+  const active = paidActive || adminActive;
+  const expiry = activeExpiry || latestExpiry;
+  return {
+    premium_active: active,
+    premium_status: active ? "Active" : expiry && expiry.getTime() <= now ? "Expired" : "Not Premium",
+    premium_source: paidActive && adminActive ? "Paid + Admin grant" : paidActive ? "Paid subscription" : adminActive ? "Admin grant" : "—",
+    premium_expires_at: expiry?.toISOString() || null,
+    premium_days_remaining: active && expiry ? Math.max(0, Math.ceil((expiry.getTime() - now) / 86400000)) : 0,
+  };
+}
+
 const allowed = (role: string, roles: string[]) => roles.includes(role);
 const fail = (message: string, status = 400): never => { throw Object.assign(new Error(message), { status }); };
 
@@ -86,7 +124,7 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     try { snap = await db.collection("users").orderBy("created_at","desc").limit(limit).get(); }
     catch { snap = await db.collection("users").limit(limit).get(); }
     await audit(db, actor, action, "", { count: snap.size });
-    return { users: snap.docs.map(doc => ({ uid: doc.id, ...doc.data() })) };
+    return { users: snap.docs.map(doc => { const profile = doc.data(); return { uid: doc.id, ...profile, ...premiumDetails(profile) }; }) };
   }
   if (action === "reports_list") {
     if (!allowed(role, ["owner","admin","moderator"])) fail("Moderation permission required.",403);
@@ -109,7 +147,7 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       snap = byEmail.docs[0] || snap;
     }
     await audit(db, actor, action, query);
-    return snap.exists ? { found: true, uid: snap.id, profile: snap.data() } : { found: false };
+    return snap.exists ? { found: true, uid: snap.id, profile: { uid: snap.id, ...(snap.data() || {}), ...premiumDetails(snap.data() || {}) } } : { found: false };
   }
   if (action === "official_status_publish") {
     if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
