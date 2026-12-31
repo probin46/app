@@ -2651,13 +2651,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final topInset = MediaQuery.of(context).padding.top + 62;
+    final topInset = MediaQuery.of(context).padding.top + 72;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       extendBodyBehindAppBar: true,
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(62),
+        preferredSize: const Size.fromHeight(72),
         child: _buildHeader(theme, isDark),
       ),
       body: Stack(
@@ -2812,7 +2812,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: GestureDetector(
               onTap: _showUserSheet,
               child: Container(
-                height: 46,
+                height: 56,
                 padding: const EdgeInsets.fromLTRB(4, 0, 12, 0),
                 decoration: _headerDecoration(isDark, radius: 26),
                 child: Row(
@@ -2847,6 +2847,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                 child: Icon(Icons.volume_off, size: 14, color: theme.colorScheme.onSurface.withOpacity(0.45)),
                               ),
                           ]),
+                          if (_otherData?['is_official'] == true)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 1),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.verified, size: 12, color: Color(0xFFD6AD50)),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'OFFICIAL ACCOUNT',
+                                    style: TextStyle(
+                                      color: Color(0xFFD6AD50),
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.45,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           if (status.isNotEmpty)
                             Text(
                               status,
