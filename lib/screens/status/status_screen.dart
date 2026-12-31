@@ -197,7 +197,7 @@ class _StatusScreenState extends State<StatusScreen> {
         musicUrl: musicUrl,
         musicTitle: d.musicTitle,
         musicPublicId: musicId,
-        audience: d.audience.mode.key,
+        audience: uid == StatusService.officialAccountId ? 'all' : d.audience.mode.key,
         audienceIds: d.audience.ids,
       );
       await _loadAll();
@@ -469,12 +469,14 @@ class _StatusScreenState extends State<StatusScreen> {
               ),
             ),
           ),
-          floatingActionButton: FloatingActionButton(
+          floatingActionButton: _resolveUid(context) == StatusService.officialAccountId
+              ? FloatingActionButton(
             backgroundColor: kAccent,
             foregroundColor: Colors.white,
             onPressed: context.watch<AppRemoteConfigService>().featureAllowed('status_enabled') && !context.watch<AppRemoteConfigService>().isBanned ? _showCreateOptions : null,
             child: const Icon(Icons.camera_alt_outlined),
-          ),
+          )
+              : null,
         ),
         if (_busy)
           const Positioned.fill(
