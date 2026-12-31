@@ -19,6 +19,7 @@ class LumaPremiumScreen extends StatefulWidget {
 
 class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   bool _isPremium = false;
+  DateTime? _premiumExpiry;
   bool _isLoading = true;
   int _selectedPlanIndex = 0; // 0 = Monthly, 1 = Yearly
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _premiumSubscription;
@@ -52,16 +53,67 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .doc(uid)
         .snapshots()
         .listen((doc) async {
-      final verified = await hasVerifiedPremiumForCurrentUser(doc.data(), forceRefresh: true);
+      final data = doc.data();
+      final verified = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true);
+      final expiry = verified ? await getPremiumExpiryForCurrentUser(data) : null;
       if (!mounted) return;
       setState(() {
         _isPremium = verified;
+        _premiumExpiry = expiry;
         _isLoading = false;
       });
     }, onError: (error) {
       debugPrint('Premium status load failed: $error');
       if (mounted) setState(() => _isLoading = false);
     });
+  }
+
+  String _formatPremiumDate(DateTime date) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final local = date.toLocal();
+    return '${local.day} ${months[local.month - 1]} ${local.year}';
+  }
+
+  Widget _premiumExpiryCard(ThemeData theme) {
+    final expiry = _premiumExpiry;
+    final remaining = expiry?.difference(DateTime.now());
+    final remainingText = remaining == null
+        ? 'Expiry date is being synced'
+        : remaining.isNegative
+            ? 'Premium has expired'
+            : remaining.inDays > 0
+                ? '${remaining.inDays} days remaining'
+                : remaining.inHours > 0
+                    ? '${remaining.inHours} hours remaining'
+                    : '${remaining.inMinutes.clamp(0, 59)} minutes remaining';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFFD4A73A).withOpacity(0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFD4A73A).withOpacity(0.65)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.workspace_premium, color: Color(0xFFD4A73A), size: 30),
+          const SizedBox(height: 8),
+          const Text('YOUR PREMIUM MEMBERSHIP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
+          const SizedBox(height: 10),
+          Text(expiry == null ? 'Expiry date unavailable' : 'Expires on ${_formatPremiumDate(expiry)}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 5),
+          Text(remainingText, style: const TextStyle(color: Color(0xFFD4A73A), fontSize: 14, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _manageSubscription,
+            icon: const Icon(Icons.settings_outlined),
+            label: const Text('Manage subscription'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -298,17 +350,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
                         style: TextStyle(color: theme.colorScheme.error, fontSize: 12)),
                     ),
                   ] else ...[
-                    ElevatedButton(
-                      onPressed: _manageSubscription,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.transparent,
-                        foregroundColor: Colors.red,
-                        side: const BorderSide(color: Colors.red),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: const Text('Manage subscription in Google Play'),
-                    ),
+                    _premiumExpiryCard(theme),
                   ],
                   const SizedBox(height: 48),
                 ],
