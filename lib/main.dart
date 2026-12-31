@@ -904,65 +904,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                      if (remote.isBanned)
-                        Positioned.fill(
-                          child: Material(
-                            color: const Color(0xF20B1020),
-                            child: SafeArea(
-                              child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(28),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: const [
-                                      Icon(Icons.gpp_bad_outlined, color: Colors.redAccent, size: 54),
-                                      SizedBox(height: 18),
-                                      Text('Account disabled', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)),
-                                      SizedBox(height: 10),
-                                      Text('This account has been disabled by Luma moderation. Contact support if you believe this is a mistake.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (remote.isEnabled('maintenance_mode'))
-                        Positioned.fill(
-                          child: Material(
-                            color: const Color(0xF20B1020),
-                            child: SafeArea(
-                              child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(28),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: const [
-                                      Icon(Icons.construction_rounded,
-                                          color: Color(0xFF9ABEFF), size: 54),
-                                      SizedBox(height: 18),
-                                      Text(
-                                        'Luma is under maintenance',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 23,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      SizedBox(height: 10),
-                                      Text(
-                                        'We are making improvements. Please try again shortly.',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: Colors.white70),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+
                     ],
                   );
                 },
