@@ -540,11 +540,12 @@ class _StatusViewerState extends State<StatusViewer>
     }
 
     final liked = _liked(item);
+    final isOfficial = (item['user_id'] ?? item['uid'] ?? '').toString() == StatusService.officialAccountId;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       child: Row(
         children: [
-          Expanded(
+          if (!isOfficial) Expanded(
             child: TextField(
               controller: _reply,
               focusNode: _replyFocus,
