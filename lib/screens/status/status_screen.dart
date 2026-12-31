@@ -15,6 +15,7 @@ import '../../services/status_service.dart';
 import '../../services/premium_access.dart';
 import '../../services/app_remote_config_service.dart';
 import '../../utils/luma_toast.dart';
+import '../../utils/verified_badge.dart';
 import 'status_editor.dart';
 import 'status_shared.dart';
 import 'status_viewer.dart';
@@ -746,10 +747,16 @@ class _StatusScreenState extends State<StatusScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(g.username,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 15)),
+                  VerifiedUsername(
+                    username: g.username,
+                    email: g.email,
+                    verified: g.verified,
+                    badgeStyle: g.badgeStyle,
+                    badgeSize: 14,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   const SizedBox(height: 2),
                   Text(timeAgo(dt(last['created_at'])),
                       style: TextStyle(
