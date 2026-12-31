@@ -226,7 +226,7 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       snap = byEmail.docs[0] || snap;
     }
     await audit(db, actor, action, query);
-    return snap.exists ? { found: true, uid: snap.id, profile: { uid: snap.id, ...(snap.data() || {}), ...premiumDetails(snap.data() || {}) } } : { found: false };
+    return snap.exists ? { found: true, uid: snap.id, profile: { uid: snap.id, ...(snap.data() || {}), phone_number: allowed(role, ["owner","admin"]) ? ((snap.data() || {}).phone_number || (snap.data() || {}).phone || (snap.data() || {}).mobile_number || null) : null, ...premiumDetails(snap.data() || {}) } } : { found: false };
   }
   if (action === "official_status_publish") {
     if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
