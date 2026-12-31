@@ -6,6 +6,8 @@ import { getFirestore } from "firebase-admin/firestore";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// This endpoint is the authenticated live-control bridge for Android and Web.
+
 const PROJECT_ID = "luma-chat-2b103";
 
 function services() {
