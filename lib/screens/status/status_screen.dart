@@ -265,7 +265,7 @@ class _StatusScreenState extends State<StatusScreen> {
         musicUrl: musicUrl,
         musicTitle: d.musicTitle,
         musicPublicId: musicId,
-        audience: uid == StatusService.officialAccountId ? 'all' : d.audience.mode.key,
+        audience: uid == (remote.officialStatusAccountUid ?? StatusService.officialAccountId) ? 'all' : d.audience.mode.key,
         audienceIds: d.audience.ids,
       );
       await _loadAll();
