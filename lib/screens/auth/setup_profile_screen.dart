@@ -11,6 +11,8 @@ import '../../services/app_remote_config_service.dart';
 import '../../services/cloudinary_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
 import '../../utils/luma_toast.dart';
+import '../../services/account_manager.dart';
+import '../../services/premium_access.dart';
 
 class SetupProfileScreen extends StatefulWidget {
   const SetupProfileScreen({super.key});
@@ -40,7 +42,11 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
   }
 
   // FIX: read from FirebaseAuth directly, not provider
-  String? get _userId => FirebaseAuth.instance.currentUser?.uid;
+  // The mock-account flow is the app's active identity. FirebaseAuth may still
+  // hold a previous account while a second account is being created.
+  String? get _userId =>
+      Provider.of<LumaAuthProvider>(context, listen: false).currentUserId ??
+      FirebaseAuth.instance.currentUser?.uid;
 
   Future<void> _loadExistingProfile() async {
     final userId = _userId;
@@ -350,6 +356,28 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
         debugPrint('Provider update warning (non-fatal): $e');
       }
 
+      // Persist the newly-created account without replacing any account already saved.
+      // The Premium limit is captured before leaving the original account's session.
+      final accountPrefs = await SharedPreferences.getInstance();
+      final savedLimit = accountPrefs.getInt('account_add_limit') ?? 1;
+      final accountDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .get();
+      final canStoreMultiple = savedLimit > 1 ||
+          hasVerifiedPremium(accountDoc.data());
+      await AccountManager.upsert(
+        SavedAccount(
+          uid: userId,
+          name: _nameController.text.trim(),
+          email: accountDoc.data()?['email']?.toString() ?? '',
+          photoUrl: photoUrl ?? accountDoc.data()?['avatar_url']?.toString(),
+        ),
+        premium: canStoreMultiple,
+      );
+      await accountPrefs.remove('account_add_in_progress');
+      await accountPrefs.remove('account_add_limit');
+
       if (!mounted) return;
       setState(() => _isLoading = false);
       Navigator.pushReplacementNamed(context, '/main');
@@ -384,277 +412,218 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final page = dark ? const Color(0xFF080B12) : const Color(0xFFF4F6FA);
+    final card = dark ? const Color(0xFF141A25) : Colors.white;
+    final text = dark ? Colors.white : const Color(0xFF172033);
+    final muted = dark ? Colors.white60 : const Color(0xFF687386);
 
     return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 8),
-
-              // Header
-              Row(
+      backgroundColor: page,
+      body: Stack(
+        children: [
+          Positioned(
+            top: -120,
+            right: -90,
+            child: Container(
+              width: 300,
+              height: 300,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(colors: [
+                  theme.colorScheme.primary.withOpacity(dark ? .24 : .12),
+                  theme.colorScheme.primary.withOpacity(0),
+                ]),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      _hasCompleteProfile ? 'Your Profile' : 'Set up profile',
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                    ),
-                  ),
-                  if (_hasCompleteProfile)
-                    TextButton(
-                      onPressed: _proceedToApp,
-                      style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.primary,
-                        textStyle: const TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 14),
-                      ),
-                      child: const Text('Proceed'),
-                    ),
-                ],
-              ),
-
-              const SizedBox(height: 8),
-              Text(
-                _hasCompleteProfile
-                    ? 'Review or update your profile info.'
-                    : 'Add a name and username so people can find you.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurface.withOpacity(0.6),
-                  height: 1.4,
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              // Avatar picker
-              Center(
-                child: GestureDetector(
-                  onTap: _showImagePickerOptions,
-                  child: Stack(
+                  Row(
                     children: [
                       Container(
-                        width: 112,
-                        height: 112,
+                        width: 42,
+                        height: 42,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color:
-                              theme.colorScheme.primary.withOpacity(0.15),
-                          image: _profileImage != null
-                              ? DecorationImage(
-                                  image: FileImage(_profileImage!),
-                                  fit: BoxFit.cover,
-                                )
-                              : _existingAvatarUrl != null
-                                  ? DecorationImage(
-                                      image: NetworkImage(
-                                          _existingAvatarUrl!),
-                                      fit: BoxFit.cover,
-                                    )
-                                  : null,
-                        ),
-                        child: _profileImage == null &&
-                                _existingAvatarUrl == null
-                            ? Icon(
-                                Icons.person,
-                                size: 48,
-                                color: theme.colorScheme.primary,
-                              )
-                            : null,
-                      ),
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: theme.scaffoldBackgroundColor,
-                              width: 2,
-                            ),
-                          ),
-                          child: const Icon(
-                            Icons.camera_alt,
-                            size: 14,
-                            color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          gradient: LinearGradient(
+                            colors: [theme.colorScheme.primary, const Color(0xFF8056E8)],
                           ),
                         ),
+                        child: const Icon(Icons.chat_bubble_rounded, color: Colors.white),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Center(
-                child: Text(
-                  'Tap to add photo',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurface.withOpacity(0.5),
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              _buildField(
-                theme,
-                label: 'Display name',
-                hint: 'Your name',
-                icon: Icons.person_outline,
-                controller: _nameController,
-              ),
-              const SizedBox(height: 16),
-              _buildField(
-                theme,
-                label: 'Username',
-                hint: 'username',
-                icon: Icons.alternate_email,
-                controller: _usernameController,
-                onChanged: _validateUsername,
-                errorText: _usernameError,
-                prefix: const Text(
-                  '@',
-                  style: TextStyle(color: Color(0xFF999999), fontSize: 16),
-                ),
-              ),
-              const SizedBox(height: 16),
-              _buildField(
-                theme,
-                label: 'Bio (optional)',
-                hint: 'Tell people about you',
-                icon: Icons.edit_note,
-                controller: _bioController,
-                maxLines: 3,
-              ),
-
-              const SizedBox(height: 24),
-
-              // Verification info box
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: theme.colorScheme.primary.withOpacity(0.2),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withOpacity(0.15),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.verified_outlined,
-                        color: theme.colorScheme.primary,
-                        size: 18,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
+                      const SizedBox(width: 12),
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Verification',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
+                          Text('Luma Chat', style: TextStyle(
+                            color: text, fontSize: 17, fontWeight: FontWeight.w800,
+                          )),
+                          Text('YOUR PROFILE', style: TextStyle(
+                            color: muted, fontSize: 10, letterSpacing: 1.5,
+                            fontWeight: FontWeight.w700,
+                          )),
+                        ],
+                      ),
+                      const Spacer(),
+                      if (_hasCompleteProfile)
+                        TextButton(
+                          onPressed: _isLoading ? null : _proceedToApp,
+                          child: const Text('Skip'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 30),
+                  Text(
+                    _hasCompleteProfile ? 'Make it yours.' : 'Let’s get you set up.',
+                    style: TextStyle(color: text, fontSize: 29, height: 1.12, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _hasCompleteProfile
+                        ? 'Update the details people see on your profile.'
+                        : 'Choose how people will recognize you on Luma Chat.',
+                    style: TextStyle(color: muted, fontSize: 14, height: 1.45),
+                  ),
+                  const SizedBox(height: 24),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
+                    decoration: BoxDecoration(
+                      color: card,
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(color: theme.dividerColor.withOpacity(.35)),
+                      boxShadow: [
+                        BoxShadow(color: Colors.black.withOpacity(dark ? .18 : .05), blurRadius: 26, offset: const Offset(0, 12)),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: GestureDetector(
+                            onTap: _showImagePickerOptions,
+                            child: Column(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(4),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: LinearGradient(colors: [
+                                      theme.colorScheme.primary,
+                                      const Color(0xFF9A6BFF),
+                                    ]),
+                                  ),
+                                  child: Container(
+                                    width: 112,
+                                    height: 112,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: page,
+                                      image: _profileImage != null
+                                          ? DecorationImage(image: FileImage(_profileImage!), fit: BoxFit.cover)
+                                          : (_existingAvatarUrl != null && _existingAvatarUrl!.isNotEmpty)
+                                              ? DecorationImage(image: NetworkImage(_existingAvatarUrl!), fit: BoxFit.cover)
+                                              : null,
+                                    ),
+                                    child: _profileImage == null &&
+                                            (_existingAvatarUrl == null || _existingAvatarUrl!.isEmpty)
+                                        ? Icon(Icons.person_rounded, size: 48, color: muted)
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.add_a_photo_outlined, size: 15, color: theme.colorScheme.primary),
+                                  const SizedBox(width: 6),
+                                  Text('Add profile photo', style: TextStyle(
+                                    color: theme.colorScheme.primary, fontSize: 13, fontWeight: FontWeight.w700,
+                                  )),
+                                ]),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Verified badges are available for public figures, brands and businesses.',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurface
-                                  .withOpacity(0.6),
-                              height: 1.4,
+                        ),
+                        const SizedBox(height: 26),
+                        _buildField(
+                          theme,
+                          label: 'DISPLAY NAME',
+                          hint: 'What should we call you?',
+                          icon: Icons.person_outline_rounded,
+                          controller: _nameController,
+                        ),
+                        const SizedBox(height: 18),
+                        _buildField(
+                          theme,
+                          label: 'USERNAME',
+                          hint: 'Choose a unique username',
+                          icon: Icons.alternate_email_rounded,
+                          controller: _usernameController,
+                          onChanged: _validateUsername,
+                          errorText: _usernameError,
+                          prefix: const Text('@', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(height: 18),
+                        _buildField(
+                          theme,
+                          label: 'BIO',
+                          hint: 'A little about you (optional)',
+                          icon: Icons.edit_note_rounded,
+                          controller: _bioController,
+                          maxLines: 3,
+                        ),
+                        const SizedBox(height: 26),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: FilledButton(
+                            onPressed: _isLoading ? null : _completeSetup,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: theme.colorScheme.primary,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            ),
+                            child: _isLoading
+                                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : Text(
+                                    _hasCompleteProfile ? 'Save changes' : 'Create my profile',
+                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                                  ),
+                          ),
+                        ),
+                        if (_hasCompleteProfile) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: OutlinedButton(
+                              onPressed: _isLoading ? null : _proceedToApp,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: text,
+                                side: BorderSide(color: theme.dividerColor),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              ),
+                              child: const Text('Back to Luma Chat'),
                             ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              // Buttons
-              if (_hasCompleteProfile) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 52,
-                        child: OutlinedButton(
-                          onPressed: _isLoading ? null : _proceedToApp,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: theme.colorScheme.onSurface,
-                            side: BorderSide(color: theme.dividerColor),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: const Text('Proceed'),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SizedBox(
-                        height: 52,
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _completeSetup,
-                          child: _isLoading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Text('Update'),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: _isLoading ? null : _completeSetup,
-                    child: _isLoading
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Complete Setup'),
                   ),
-                ),
-              ],
-
-              const SizedBox(height: 16),
-            ],
+                  const SizedBox(height: 16),
+                  Center(
+                    child: Text('Your profile details can be changed anytime in Settings.',
+                      textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -691,8 +660,20 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
           ),
           decoration: InputDecoration(
             hintText: hint,
-            prefixIcon:
-                prefix ?? Icon(icon, color: theme.colorScheme.primary),
+            prefixIcon: prefix == null
+                ? Icon(icon, color: theme.colorScheme.primary)
+                : Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: prefix),
+            prefixIconConstraints: const BoxConstraints(minWidth: 46),
+            filled: true,
+            fillColor: theme.brightness == Brightness.dark
+                ? const Color(0xFF0D121C)
+                : const Color(0xFFF5F7FB),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 17),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide.none),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: theme.dividerColor.withOpacity(.35))),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.5)),
+            errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: const BorderSide(color: Colors.redAccent)),
+            focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: const BorderSide(color: Colors.redAccent, width: 1.5)),
             errorText: errorText,
           ),
         ),
