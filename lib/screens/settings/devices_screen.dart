@@ -38,7 +38,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final id=device['device_id']?.toString()??'';
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Remove device?'),
-      content:Text('Remove ${device['device_name']??'this device'} from your linked devices?'),
+      content: const Text('Remove this device from your linked devices?'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
     if(ok!=true||id.isEmpty)return;
     try{
@@ -91,7 +91,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           return Card(child:ListTile(
             leading:Icon(platform=='web'?Icons.language_rounded:Icons.smartphone_rounded),
             title:Text((device['device_name']??'Unknown device').toString()),
-            subtitle:Text('${platform.toUpperCase()} • Last active: ${_date(device['last_seen'])}\nLocation: not shared',maxLines:2,overflow:TextOverflow.ellipsis),
+            subtitle: Text(platform.toUpperCase() + ' • Last active: ' + _date(device['last_seen']) + '\nLocation: not shared', maxLines: 2, overflow: TextOverflow.ellipsis),
             isThreeLine:true,
             trailing:revoked?const Text('Removed'):IconButton(tooltip:'Remove device',icon:const Icon(Icons.logout_rounded,color:Colors.redAccent),onPressed:()=>_revoke(device))));
         }),
