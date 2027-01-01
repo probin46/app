@@ -878,9 +878,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(title,
-                          style: theme.textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600)),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(title,
+                                style: theme.textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600)),
+                          ),
+                          if (title == 'Emoji Status' && _isPremium) ...[
+                            const SizedBox(width: 7),
+                            const PremiumVerifiedBadge(size: 17),
+                          ],
+                        ],
+                      ),
                     ),
                     if (allowRemove)
                       TextButton(
