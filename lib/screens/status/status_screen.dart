@@ -844,6 +844,13 @@ class _StatusScreenState extends State<StatusScreen> {
                 style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurface.withOpacity(0.5)),
               ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () => _showCreateOptions(),
+                icon: const Icon(Icons.add_a_photo_outlined),
+                label: const Text('Add status'),
+                style: FilledButton.styleFrom(backgroundColor: kAccent, foregroundColor: Colors.white),
+              ),
             ],
           ),
         ),
