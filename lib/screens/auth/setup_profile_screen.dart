@@ -7,7 +7,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
-import '../../services/app_localizations.dart';
 import '../../services/app_remote_config_service.dart';
 import '../../services/cloudinary_service.dart';
 import '../../widgets/luma_gallery_picker.dart';
