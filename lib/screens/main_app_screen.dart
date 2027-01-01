@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../services/premium_access.dart';
+import '../services/account_manager.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -70,6 +71,9 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
   StreamSubscription? _blockedSub;
   StreamSubscription? _statusSub;
+  StreamSubscription? _accountSub;
+  List<SavedAccount> _savedAccounts = [];
+  bool _isCurrentAccountPremium = false;
   Timer? _saveDebounce;
   final ValueNotifier<int> _tick = ValueNotifier<int>(0); // refreshes the archived page too
   List<Map<String, dynamic>> _rawChats = []; // straight from Firestore (archive flag, unread counters)
@@ -115,6 +119,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
       await _loadCaches();
       if (!mounted) return;
+      _listenToAccountStatus();
 
       if (auth.mockUserId != null) {
         chat.setMockUser(auth.mockUserId!);
@@ -133,6 +138,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     _blockedSub?.cancel();
     _statusSub?.cancel();
     _rawSub?.cancel();
+    _accountSub?.cancel();
     _saveDebounce?.cancel();
     _tick.dispose();
     super.dispose();
@@ -1353,8 +1359,20 @@ class _MainAppScreenState extends State<MainAppScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text('Luma Chat', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text('Luma Chat', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface)),
+                ),
+                if (_isCurrentAccountPremium) ...[
+                  const SizedBox(width: 7),
+                  const PremiumVerifiedBadge(size: 17),
+                ],
+              ],
+            ),
           ),
+          _accountSwitcherButton(theme),
           IconButton(
             icon: Icon(Icons.search, color: theme.colorScheme.onSurface),
             onPressed: () => Navigator.pushNamed(context, '/global_search'),
