@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 import '../../services/app_localizations.dart';
@@ -350,7 +351,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
               ? _bioController.text.trim()
               : null,
           photoUrl: photoUrl,
-          email: FirebaseAuth.instance.currentUser?.email,
+          email: authProvider.email ?? FirebaseAuth.instance.currentUser?.email,
         );
       } catch (e) {
         debugPrint('Provider update warning (non-fatal): $e');
