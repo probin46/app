@@ -34,7 +34,9 @@ class AuraAuthProvider extends ChangeNotifier {
 
   String? get mockUserId => _mockUserId;
 
-  String? get currentUserId => _user?.uid ?? _mockUserId;
+  // Mock phone accounts are the active app identity even if FirebaseAuth still
+  // has an older user cached from a previous sign-in.
+  String? get currentUserId => _mockUserId ?? _user?.uid;
 
   // ─── Aliases for newer UI screens ───
   String? get currentEmail => _email;
@@ -221,6 +223,17 @@ class AuraAuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> _detachFirebaseUserForMockSession() async {
+    if (_user == null) return;
+    try {
+      await OnlineStatusService.setOffline();
+    } catch (_) {}
+    try {
+      await _auth.signOut();
+    } catch (_) {}
+    _user = null;
+  }
+
   /// ==================== SAVE PENDING USER DATA ====================
   Future<void> savePendingUserData({
     required String userId,
@@ -231,6 +244,7 @@ class AuraAuthProvider extends ChangeNotifier {
     String? bio,
     String? avatarUrl,
   }) async {
+    await _detachFirebaseUserForMockSession();
     _mockUserId = userId;
     _email = email;
     _phoneNumber = phone;
@@ -267,6 +281,7 @@ class AuraAuthProvider extends ChangeNotifier {
       {Map<String, dynamic>? userData}) async {
     _setLoading(true);
     try {
+      await _detachFirebaseUserForMockSession();
       final data = userData ?? await checkPhoneExists(phone);
 
       if (data == null) {
@@ -633,6 +648,7 @@ class AuraAuthProvider extends ChangeNotifier {
   }
 
   Future<void> createMockUser() async {
+    await _detachFirebaseUserForMockSession();
     final prefs = await SharedPreferences.getInstance();
     _mockUserId = 'mock_${DateTime.now().millisecondsSinceEpoch}';
     _isAuthenticated = true;
