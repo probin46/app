@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../utils/luma_toast.dart';
@@ -13,7 +16,22 @@ class _DevicesScreenState extends State<DevicesScreen> {
   bool _loading=true,_scanning=false,_handled=false;
   final _devices=<Map<String,dynamic>>[];
   final _scanner=MobileScannerController();
-  @override void initState(){super.initState();_load();}
+  @override void initState(){super.initState();_start();}
+  Future<void> _start() async { await _registerCurrentDevice(); await _load(); }
+  Future<void> _registerCurrentDevice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      var id = prefs.getString('luma_device_id');
+      if (id == null || id.isEmpty) {
+        id = 'luma_' + DateTime.now().microsecondsSinceEpoch.toRadixString(36) + Random.secure().nextInt(0x7fffffff).toRadixString(36);
+        await prefs.setString('luma_device_id', id);
+      }
+      final token = await _token();
+      final r = await http.post(Uri.parse(_api), headers: {'Authorization':'Bearer $token','Content-Type':'application/json'},
+        body: jsonEncode({'action':'register','device_id':id,'device_name':kIsWeb?'Luma Chat browser':'Luma Chat phone','platform':kIsWeb?'web':'mobile'}));
+      if (r.statusCode != 200) { final d=jsonDecode(r.body) as Map<String,dynamic>; throw Exception(d['error'] ?? 'Could not register this device.'); }
+    } catch (e) { if (mounted) LumaToast.error(context, e.toString().replaceFirst('Exception: ','')); }
+  }
   @override void dispose(){_scanner.dispose();super.dispose();}
   Future<String> _token() async {
     final user=FirebaseAuth.instance.currentUser;
