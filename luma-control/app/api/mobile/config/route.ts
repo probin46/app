@@ -58,8 +58,8 @@ export async function GET(request: NextRequest) {
       db.collection("users").doc(decoded.uid).get(),
       db.collection("admin_broadcasts").where("status", "==", "published").get(),
       db.collection("official_statuses").where("status", "==", "published").get(),
-      db.collection("app_remote_config").doc("official_status_account_uid").get(),
       db.collection("admin_emergency_notices").where("status", "==", "published").get(),
+      db.collection("app_remote_config").doc("official_status_account_uid").get(),
     ]);
     const now = Date.now();
     const active = (doc: FirebaseFirestore.QueryDocumentSnapshot) => {
