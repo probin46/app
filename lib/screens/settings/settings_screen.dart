@@ -908,15 +908,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         return [
                           Padding(
                             padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
-                            child: Text(
-                              entry.key.toUpperCase(),
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.6,
-                                color: theme.colorScheme.onSurface
-                                    .withOpacity(0.55),
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  entry.key.toUpperCase(),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.6,
+                                    color: theme.colorScheme.onSurface.withOpacity(0.55),
+                                  ),
+                                ),
+                                if (kLumaCustomEmojiPacks.containsKey(entry.key)) ...[
+                                  const SizedBox(width: 6),
+                                  const VerifiedBadge(size: 13, style: 'blue'),
+                                ],
+                              ],
                             ),
                           ),
                           GridView.count(
