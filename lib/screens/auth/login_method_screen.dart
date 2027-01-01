@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'device_link_web_screen.dart';
 
 class LoginMethodScreen extends StatelessWidget {
   const LoginMethodScreen({super.key});
@@ -59,24 +60,7 @@ class LoginMethodScreen extends StatelessWidget {
                     icon: Icons.qr_code_2_rounded,
                     title: 'Continue with QR code',
                     subtitle: 'Link this browser using your Luma Chat app',
-                    onTap: () {
-                      showDialog<void>(
-                        context: context,
-                        builder: (dialogContext) => AlertDialog(
-                          title: const Text('QR sign-in'),
-                          content: const Text(
-                            'QR sign-in needs the secure browser-to-phone pairing service. '
-                            'That service is not connected yet, so this option cannot sign you in today.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(dialogContext),
-                              child: const Text('Close'),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeviceLinkWebScreen())), 
                   ),
                   const SizedBox(height: 14),
                   _LoginOption(
