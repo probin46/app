@@ -167,6 +167,7 @@ class _StatusScreenState extends State<StatusScreen> {
       ((s['viewed_by'] as List?)?.contains(uid) ?? false));
 
   Future<void> _publish(Draft d) async {
+    final remote = Provider.of<AppRemoteConfigService>(context, listen: false);
     final uid = _resolveUid(context);
     if (uid == null) return;
     setState(() => _busy = true);
