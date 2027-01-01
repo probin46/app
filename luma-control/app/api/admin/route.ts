@@ -244,6 +244,18 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     await audit(db, actor, "officiality_" + (enabled ? "granted" : "revoked"), uid);
     return { success: true, uid, is_official: enabled };
   }
+  if (action === "official_status_account_set") {
+    if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
+    const uid = String(data.uid || "").trim().slice(0,128);
+    if (!uid) fail("Account UID is required.");
+    const target = await db.collection("users").doc(uid).get();
+    if (!target.exists) fail("User account not found.",404);
+    await db.collection("app_remote_config").doc("official_status_account_uid").set({
+      value: uid, enabled: true, updated_by: actor.uid, updated_at: FieldValue.serverTimestamp()
+    }, { merge: true });
+    await audit(db, actor, "official_status_account_set", uid);
+    return { success: true, official_status_account_uid: uid };
+  }
   if (action === "official_status_publish") {
     if (!allowed(role, ["owner","admin"])) fail("Not permitted.",403);
     const body = String(data.body || "").trim().slice(0,2000);
