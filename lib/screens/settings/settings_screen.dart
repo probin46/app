@@ -598,13 +598,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _addAccount() async {
+    // Refresh entitlement and saved accounts before deciding whether to allow this.
+    await _loadAccounts();
+    if (!mounted) return;
     final limit = _isPremium ? AccountManager.premiumAccountLimit : AccountManager.freeAccountLimit;
     if (!_isPremium || _accounts.length >= limit) {
       _toast(_isPremium ? 'Premium allows up to $limit accounts' : 'Multiple accounts require Luma Premium');
       return;
     }
-    await _loadAccounts(); // make sure the current account is saved first
-    if (!mounted) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('account_add_in_progress', true);
     await prefs.setInt('account_add_limit', limit);
