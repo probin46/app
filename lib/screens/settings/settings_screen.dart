@@ -956,10 +956,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     color: theme.colorScheme.onSurface.withOpacity(0.55),
                                   ),
                                 ),
-                                if (kLumaCustomEmojiPacks.containsKey(entry.key)) ...[
-                                  const SizedBox(width: 6),
-                                  const VerifiedBadge(size: 13, style: 'blue'),
-                                ],
+                                const SizedBox.shrink(),
                               ],
                             ),
                           ),
