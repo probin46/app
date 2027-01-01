@@ -178,6 +178,106 @@ class _MainAppScreenState extends State<MainAppScreen> {
     if (mounted) setState(() {});
   }
 
+  void _listenToAccountStatus() {
+    final uid = _myUid;
+    if (uid.isEmpty) return;
+    _accountSub?.cancel();
+    _accountSub = FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) async {
+      if (!mounted) return;
+      final data = doc.data();
+      final premium = hasVerifiedPremium(data);
+      final auth = context.read<LumaAuthProvider>();
+      final account = SavedAccount(
+        uid: uid,
+        name: auth.displayName ?? auth.userName ?? (data?['display_name'] ?? data?['username'] ?? 'Account').toString(),
+        email: auth.email ?? (data?['email'] ?? '').toString(),
+        photoUrl: auth.userPhotoUrl ?? (data?['avatar_url'] ?? data?['avatar_base64'])?.toString(),
+      );
+      await AccountManager.upsert(account, premium: premium);
+      final accounts = await AccountManager.load();
+      if (!mounted) return;
+      setState(() {
+        _savedAccounts = accounts;
+        _isCurrentAccountPremium = premium;
+      });
+    }, onError: (_) {});
+  }
+
+  Future<void> _startAddAccount() async {
+    if (!_isCurrentAccountPremium) {
+      LumaToast.warning(context, 'Multiple accounts require Luma Premium.');
+      return;
+    }
+    if (_savedAccounts.length >= AccountManager.premiumAccountLimit) {
+      LumaToast.warning(context, 'Premium allows up to 5 accounts.');
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('account_add_in_progress', true);
+    await prefs.setInt('account_add_limit', AccountManager.premiumAccountLimit);
+    if (!mounted) return;
+    Navigator.pushNamed(context, '/phone_entry');
+  }
+
+  Future<void> _switchSavedAccount(String uid) async {
+    if (uid == _myUid) return;
+    try {
+      await context.read<LumaAuthProvider>().switchAccount(uid);
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(context, '/', (route) => false);
+    } catch (_) {
+      if (mounted) LumaToast.error(context, 'Could not switch account. Try again.');
+    }
+  }
+
+  Widget _accountSwitcherButton(ThemeData theme) {
+    return PopupMenuButton<String>(
+      tooltip: 'Switch account',
+      icon: Icon(Icons.manage_accounts_outlined, color: theme.colorScheme.onSurface),
+      onSelected: (value) {
+        if (value == 'add_account') {
+          _startAddAccount();
+        } else {
+          _switchSavedAccount(value);
+        }
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem<String>(
+          enabled: false,
+          value: 'accounts_heading',
+          child: Text('Switch account', style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
+        ..._savedAccounts.where((account) => account.uid != _myUid).map((account) =>
+          PopupMenuItem<String>(
+            value: account.uid,
+            child: Row(children: [
+              CircleAvatar(
+                radius: 15,
+                backgroundImage: account.photoUrl != null && account.photoUrl!.isNotEmpty
+                    ? NetworkImage(account.photoUrl!) : null,
+                child: account.photoUrl == null || account.photoUrl!.isEmpty
+                    ? Text(account.name.isNotEmpty ? account.name[0].toUpperCase() : '?',
+                        style: const TextStyle(fontSize: 12))
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(account.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const Icon(Icons.swap_horiz, size: 18),
+            ]),
+          )),
+        if (_isCurrentAccountPremium && _savedAccounts.length < AccountManager.premiumAccountLimit)
+          const PopupMenuItem<String>(
+            value: 'add_account',
+            child: Row(children: [
+              Icon(Icons.person_add_alt_1_outlined, size: 19),
+              SizedBox(width: 10),
+              Text('Add account'),
+            ]),
+          ),
+      ],
+    );
+  }
+
   void _scheduleSaveChats(List<Map<String, dynamic>> chats) {
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(milliseconds: 900), () async {
