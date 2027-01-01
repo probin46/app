@@ -32,6 +32,9 @@ class AppRemoteConfigService extends ChangeNotifier {
       _latestBroadcast == null ? null : Map.unmodifiable(_latestBroadcast!);
   List<Map<String, dynamic>> get officialStatuses =>
       List.unmodifiable(_officialStatuses.map((item) => Map.unmodifiable(item)));
+  String? get officialStatusAccountUid =>
+      _officialStatusAccountUid;
+  String? _officialStatusAccountUid;
 
   bool get hasAdminPremium {
     final expiry = _date(_userControls['admin_premium_expires_at']);
@@ -65,6 +68,7 @@ class AppRemoteConfigService extends ChangeNotifier {
     _flags.clear();
     _latestBroadcast = null;
     _officialStatuses = <Map<String, dynamic>>[];
+    _officialStatusAccountUid = null;
     _userControls = <String, dynamic>{};
     notifyListeners();
   }
@@ -164,6 +168,8 @@ class AppRemoteConfigService extends ChangeNotifier {
           : <String, dynamic>{};
       final expiry = _userControls['admin_premium_expires_at'];
       if (expiry is String) _userControls['admin_premium_expires_at'] = expiry;
+
+      _officialStatusAccountUid = payload['official_status_account_uid']?.toString();
 
       final broadcast = payload['latest_broadcast'];
       _latestBroadcast = broadcast is Map
