@@ -605,6 +605,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     await _loadAccounts(); // make sure the current account is saved first
     if (!mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('account_add_in_progress', true);
+    await prefs.setInt('account_add_limit', limit);
+    if (!mounted) return;
     Navigator.pushNamed(context, '/phone_entry');
   }
 
@@ -1775,6 +1779,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           : CustomEmojiView(url: _emojiStatusUrl!, size: 20),
                                     ),
                                   ],
+                                  if (_isPremium) ...[
+                                    const SizedBox(width: 5),
+                                    const PremiumVerifiedBadge(size: 15),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 2),
@@ -1834,6 +1842,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: _isPremium
                         ? 'Show a premium emoji next to your name'
                         : 'Premium • show an emoji next to your name',
+                    premiumVerified: _isPremium,
                     onTap: _setEmojiStatus,
                   ),
                   _tile(
@@ -2102,6 +2111,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required IconData icon,
     required String title,
     String? subtitle,
+    bool premiumVerified = false,
     required VoidCallback onTap,
   }) {
     return ListTile(
@@ -2123,10 +2133,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             )
           : null,
-      trailing: Icon(
-        Icons.chevron_right,
-        color: theme.colorScheme.onSurface.withOpacity(0.35),
-        size: 20,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (premiumVerified) ...[
+            const PremiumVerifiedBadge(size: 17),
+            const SizedBox(width: 8),
+          ],
+          Icon(
+            Icons.chevron_right,
+            color: theme.colorScheme.onSurface.withOpacity(0.35),
+            size: 20,
+          ),
+        ],
       ),
       onTap: onTap,
     );
