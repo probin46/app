@@ -17,7 +17,6 @@ const Map<String, List<String>> kLumaCustomEmojiPacks = {
   'Food & Random': <String>['🍕', '🍟', '🍔', '🌮', '🍩', '🍪', '🍫', '🍓', '🍒', '🍉', '🥑', '🍌', '🥐', '🧋', '☕', '🧃', '🍿', '🧀', '🌶️', '🥵', '🧊', '🥤', '🍭', '🍬', '🎂', '🧁', '🍰', '🍜', '🍣', '🥨'],
 };
 
-import 'package:flutter/material.dart';
 
 class CustomEmojiPicker extends StatefulWidget {
   final Function(String) onEmojiSelected;
