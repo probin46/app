@@ -46,6 +46,31 @@ class VerifiedBadge extends StatelessWidget {
   }
 }
 
+
+/// Gold verification mark used for active Luma Premium entitlements.
+class PremiumVerifiedBadge extends StatelessWidget {
+  final double size;
+  const PremiumVerifiedBadge({super.key, this.size = 15});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Luma Premium verified',
+      child: Container(
+        width: size,
+        height: size,
+        decoration: const BoxDecoration(
+          color: Color(0xFFD6AD50),
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Icon(Icons.workspace_premium_rounded,
+            size: size * .72, color: const Color(0xFF17120A)),
+      ),
+    );
+  }
+}
+
 class VerifiedUsername extends StatelessWidget {
   final String username;
   final String? email;
