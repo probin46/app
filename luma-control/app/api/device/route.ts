@@ -89,6 +89,23 @@ export async function POST(request: NextRequest) {
       return response({ ok: true, status: "approved" });
     }
 
+    if (action === "register") {
+      const user = await signedIn(request);
+      const deviceId = String(body.device_id || "").slice(0, 100);
+      if (!/^[A-Za-z0-9_-]{8,100}$/.test(deviceId)) return response({ error: "Invalid device ID." }, 400);
+      const deviceRef = db.collection("users").doc(user.uid).collection("devices").doc(deviceId);
+      await deviceRef.set({
+        device_id: deviceId,
+        device_name: String(body.device_name || "Luma Chat device").slice(0, 100),
+        platform: String(body.platform || "mobile").slice(0, 40),
+        user_agent: String(body.user_agent || "").slice(0, 300),
+        linked_at: FieldValue.serverTimestamp(),
+        last_seen: FieldValue.serverTimestamp(),
+        revoked: false,
+      }, { merge: true });
+      return response({ ok: true, device_id: deviceId });
+    }
+
     if (action === "revoke") {
       const user = await signedIn(request);
       const deviceId = String(body.device_id || "");
