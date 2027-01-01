@@ -17,6 +17,7 @@ import '../../widgets/custom_emoji_picker.dart';
 import '../../services/cloudinary_service.dart';
 import 'luma_premium_screen.dart';
 import 'user_qr_screen.dart';
+import 'devices_screen.dart';
 import '../../utils/luma_toast.dart';
 import '../../services/account_manager.dart';
 import '../../services/premium_access.dart';
@@ -1786,6 +1787,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: AppLocalizations.get('avatar'),
                     subtitle: AppLocalizations.get('create_edit_photo'),
                     onTap: _showAvatarOptions,
+                  ),
+                  _tile(
+                    theme,
+                    icon: Icons.devices_other_rounded,
+                    title: 'Devices',
+                    subtitle: 'Manage linked phones and browsers',
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DevicesScreen())),
                   ),
 
                   Divider(height: 0.5, color: theme.dividerColor),
