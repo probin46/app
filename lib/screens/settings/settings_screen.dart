@@ -826,25 +826,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<List<_CustomEmoji>> _fetchCustomEmojis() async {
     if (_customEmojis != null) return _customEmojis!;
-    final uploaded = <_CustomEmoji>[];
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    final uid = auth.user?.uid ?? auth.mockUserId;
+    if (uid == null || uid.isEmpty) return _customEmojis = <_CustomEmoji>[];
+
+    // Emoji Status must use the same user-owned/added packs shown in the
+    // Custom Emoji tab (custom_emoji_packs), never the standard emoji packs.
+    final result = <_CustomEmoji>[];
     try {
-      final snap = await FirebaseFirestore.instance
-          .collection('custom_emojis').orderBy('order').get();
-      uploaded.addAll(snap.docs.map((d) {
-        final m = d.data();
-        return _CustomEmoji(id: d.id, name: (m['name'] ?? '') as String,
-          url: (m['url'] ?? '') as String, pack: (m['pack'] ?? 'Uploaded Emojis') as String);
-      }).where((e) => e.url.isNotEmpty));
+      final settings = await FirebaseFirestore.instance
+          .collection('user_settings').doc(uid).get();
+      final rawIds = settings.data()?['custom_emoji_pack_ids'];
+      final packIds = rawIds is List
+          ? rawIds.map((value) => value.toString()).toSet().toList()
+          : <String>[];
+      final snapshots = await Future.wait(packIds.map((id) =>
+          FirebaseFirestore.instance.collection('custom_emoji_packs').doc(id).get()));
+      for (final snapshot in snapshots) {
+        final data = snapshot.data();
+        if (data == null) continue;
+        final packName = (data['title'] ?? 'My Emoji Pack').toString();
+        final rawItems = data['items'];
+        if (rawItems is! List) continue;
+        for (final raw in rawItems.whereType<Map>()) {
+          final item = Map<String, dynamic>.from(raw);
+          final url = (item['url'] ?? '').toString().trim();
+          if (url.isEmpty) continue;
+          result.add(_CustomEmoji(
+            id: (item['id'] ?? url).toString(),
+            name: (item['name'] ?? 'Custom emoji').toString(),
+            url: url,
+            pack: packName,
+          ));
+        }
+      }
     } catch (e) {
-      debugPrint('[EMOJI STATUS] uploaded emoji fetch unavailable: $e');
+      debugPrint('[EMOJI STATUS] custom emoji packs unavailable: $e');
     }
-    final builtIn = kLumaCustomEmojiPacks.entries.expand((pack) =>
-      pack.value.map((emoji) => _CustomEmoji(
-        id: '${pack.key}_${emoji.hashCode}', name: emoji, url: '',
-        pack: pack.key, emoji: emoji,
-      ))).toList();
-    _customEmojis = [...builtIn, ...uploaded];
-    return _customEmojis!;
+    _customEmojis = result;
+    return result;
   }
 
   /// Returns a _CustomEmoji, the string 'remove', or null if dismissed.
