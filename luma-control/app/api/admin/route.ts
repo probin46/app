@@ -140,9 +140,14 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
     const type = String(data.communityType || "").trim().toLowerCase();
     if (!["group","channel"].includes(type)) fail("Choose a group or channel.");
     const limit = Math.min(100, Math.max(1, Number(data.limit) || 50));
-    const snap = await db.collection("chats").where("type","==",type).limit(limit).get();
-    await audit(db, actor, action, "", { type, count: snap.size });
-    return { communities: snap.docs.map(doc => {
+    const source = await db.collection("chats").limit(Math.min(500, limit * 5)).get();
+    const matches = source.docs.filter(doc => {
+      const item = doc.data();
+      const actual = String(item.type || item.chat_type || item.kind || "").toLowerCase();
+      return actual === type || (type === "group" && item.is_group === true) || (type === "channel" && item.is_channel === true);
+    }).slice(0, limit);
+    await audit(db, actor, action, "", { type, count: matches.length });
+    return { communities: matches.map(doc => {
       const item = doc.data();
       const members = Array.isArray(item.participants) ? item.participants.length
         : Array.isArray(item.member_ids) ? item.member_ids.length
