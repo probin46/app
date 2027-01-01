@@ -169,7 +169,6 @@ async function handleAction(db: FirebaseFirestore.Firestore, auth: ReturnType<ty
       };
     }) };
   }
-  }
   if (action === "report_create") {
     if (!allowed(role, ["owner","admin","moderator"])) fail("Moderation permission required.",403);
     const targetType = String(data.targetType || "").trim().toLowerCase();
