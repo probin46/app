@@ -53,11 +53,12 @@ export async function GET(request: NextRequest) {
     // Do not reject revoked tokens here: banned users still need to receive
     // their account_status control so the app can render the ban gate.
     const decoded = await auth.verifyIdToken(token);
-    const [flagsSnap, userSnap, broadcastsSnap, statusesSnap, emergenciesSnap] = await Promise.all([
+    const [flagsSnap, userSnap, broadcastsSnap, statusesSnap, emergenciesSnap, officialAccountSnap] = await Promise.all([
       db.collection("app_remote_config").get(),
       db.collection("users").doc(decoded.uid).get(),
       db.collection("admin_broadcasts").where("status", "==", "published").get(),
       db.collection("official_statuses").where("status", "==", "published").get(),
+      db.collection("app_remote_config").doc("official_status_account_uid").get(),
       db.collection("admin_emergency_notices").where("status", "==", "published").get(),
     ]);
     const now = Date.now();
@@ -83,6 +84,7 @@ export async function GET(request: NextRequest) {
       user: userSnap.exists ? serialise(userSnap.data() ?? {}) : {},
       latest_broadcast: latestBroadcast,
       official_statuses: sortNewest(convert(statusesSnap.docs)),
+      official_status_account_uid: officialAccountSnap.exists ? officialAccountSnap.data()?.value ?? null : null,
       emergency_notice: emergencyNotice,
     }, { headers: CORS_HEADERS });
   } catch (error) {
