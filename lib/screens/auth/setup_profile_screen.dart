@@ -71,7 +71,6 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
     if (uid == null) return;
     final profile = await FirebaseFirestore.instance.collection('users').doc(uid).get();
     final data = profile.data() ?? <String, dynamic>{};
-    final limit = prefs.getInt('account_add_limit') ?? 1;
     await AccountManager.upsert(
       SavedAccount(
         uid: uid,
@@ -79,7 +78,9 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
         email: (data['email'] ?? '').toString(),
         photoUrl: (data['avatar_url'] ?? data['avatar_base64'])?.toString(),
       ),
-      premium: limit > 1 || hasVerifiedPremium(data),
+      // The added account keeps its own entitlement. AccountManager checks
+      // whether an existing saved Premium account unlocks the device limit.
+      premium: hasVerifiedPremium(data),
     );
     await prefs.remove('account_add_in_progress');
     await prefs.remove('account_add_limit');
@@ -410,8 +411,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
           .collection('users')
           .doc(userId)
           .get();
-      final canStoreMultiple = savedLimit > 1 ||
-          hasVerifiedPremium(accountDoc.data());
+      final canStoreMultiple = hasVerifiedPremium(accountDoc.data());
       final accountSaved = await AccountManager.upsert(
         SavedAccount(
           uid: userId,
