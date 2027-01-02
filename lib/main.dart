@@ -400,7 +400,8 @@ class _AuthRouterState extends State<AuthRouter> {
     final pendingMockUid = prefs.getString('pending_mock_user_id');
     if (pendingMockUid != null && pendingMockUid.isNotEmpty) {
       if (mounted) {
-        Provider.of<LumaAuthProvider>(context, listen: false).setMockUserId(pendingMockUid);
+        await Provider.of<LumaAuthProvider>(context, listen: false)
+            .activateMockUser(pendingMockUid);
         Provider.of<ChatProvider>(context, listen: false).setMockUser(pendingMockUid);
       }
       return const SetupProfileScreen();
