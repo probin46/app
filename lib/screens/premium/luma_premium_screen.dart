@@ -62,9 +62,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
       final cachedAccounts = await AccountManager.load();
       final cachedMatches = cachedAccounts.where((account) => account.uid == uid);
       final cachedPremium = cachedMatches.isNotEmpty && cachedMatches.first.isPremium;
-      final verified = claimsBelongToThisUser || entitlementInDocument
-          ? await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: uid)
-          : cachedPremium;
+      final verified = await hasVerifiedPremiumForAccount(uid, data, forceRefresh: true);
       final expiry = verified && (claimsBelongToThisUser || entitlementInDocument)
           ? await getPremiumExpiryForCurrentUser(data, expectedUid: uid)
           : null;
