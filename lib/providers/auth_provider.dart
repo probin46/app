@@ -548,6 +548,7 @@ class AuraAuthProvider extends ChangeNotifier {
   Future<void> refreshSession() async {
     try {
       _user = _auth.currentUser;
+      if (_user != null) _mockUserId = null;
       _isAuthenticated = _user != null || _mockUserId != null;
       if (_isAuthenticated) await _loadUserProfile();
     } catch (e) {
