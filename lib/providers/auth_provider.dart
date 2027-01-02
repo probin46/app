@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/online_status_service.dart';
+import '../services/account_manager.dart';
 import '../utils/luma_toast.dart';
 
 class AuraAuthProvider extends ChangeNotifier {
@@ -112,33 +113,31 @@ class AuraAuthProvider extends ChangeNotifier {
     if (targetUid == currentUserId) return;
     _setLoading(true);
     try {
-      final doc = await _firestore.collection('users').doc(targetUid).get();
-      if (!doc.exists) throw Exception('Account no longer exists');
-      final data = doc.data()!;
+      // Use the saved profile snapshot. Reading another user's Firestore
+      // document while authenticated as the current account is correctly
+      // rejected by owner-only rules and made switching fail.
+      final saved = await AccountManager.load();
+      final matches = saved.where((account) => account.uid == targetUid);
+      if (matches.isEmpty) throw Exception('Saved account not found');
+      final account = matches.first;
 
-      // 1. End the current session (mark offline BEFORE the id changes)
       try {
         await OnlineStatusService.setOffline();
       } catch (_) {}
-      // _initAuth prefers a Firebase user over the mock session, so the
-      // Firebase session must go or the old account comes back on restart.
       if (_user != null) {
         await _auth.signOut();
         _user = null;
       }
 
-      // 2. Load the target account into memory
       _mockUserId = targetUid;
       _isAuthenticated = true;
-      _phoneNumber = data['phone'] as String?;
-      _email = data['email'] as String?;
-      _userName = data['username'] as String?;
-      _displayName = data['display_name'] as String?;
-      _userBio = data['bio'] as String?;
-      _userPhotoUrl =
-          data['avatar_base64'] as String? ?? data['avatar_url'] as String?;
+      _phoneNumber = account.phone;
+      _email = account.email;
+      _userName = account.username ?? account.name;
+      _displayName = account.name;
+      _userBio = account.bio;
+      _userPhotoUrl = account.photoUrl;
 
-      // 3. Persist it as the active session
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('mock_user_id', targetUid);
       await prefs.setString('mock_phone', _phoneNumber ?? '');
@@ -148,12 +147,11 @@ class AuraAuthProvider extends ChangeNotifier {
       await prefs.setString('mock_avatar', _userPhotoUrl ?? '');
       await prefs.setString('mock_email', _email ?? '');
 
-
       await OnlineStatusService.setOnline();
       notifyListeners();
     } catch (e) {
       _error = 'Switch account failed: $e';
-      rethrow; // settings screen shows "Could not switch account"
+      rethrow;
     } finally {
       _setLoading(false);
     }
