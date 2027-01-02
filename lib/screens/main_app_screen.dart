@@ -212,6 +212,20 @@ class _MainAppScreenState extends State<MainAppScreen> {
       LumaToast.warning(context, 'Premium allows up to 5 accounts.');
       return;
     }
+    final auth = context.read<LumaAuthProvider>();
+    final activeUid = auth.currentUserId;
+    if (activeUid != null && activeUid.isNotEmpty) {
+      await AccountManager.upsert(
+        SavedAccount(
+          uid: activeUid,
+          name: auth.displayName ?? auth.userName ?? 'Account',
+          email: auth.email ?? '',
+          photoUrl: auth.userPhotoUrl,
+        ),
+        premium: true,
+      );
+      _savedAccounts = await AccountManager.load();
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('account_add_in_progress', true);
     await prefs.setInt('account_add_limit', AccountManager.premiumAccountLimit);
@@ -1472,7 +1486,6 @@ class _MainAppScreenState extends State<MainAppScreen> {
               ],
             ),
           ),
-          _accountSwitcherButton(theme),
           IconButton(
             icon: Icon(Icons.search, color: theme.colorScheme.onSurface),
             onPressed: () => Navigator.pushNamed(context, '/global_search'),
