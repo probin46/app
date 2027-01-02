@@ -1,8 +1,4 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -16,7 +12,6 @@ class _SplashScreenState extends State<SplashScreen>
   late AnimationController _controller;
   late Animation<double> _fade;
   late Animation<double> _scale;
-  bool _hasNavigated = false;
 
   @override
   void initState() {
@@ -40,47 +35,8 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _controller.forward();
-    _selfNavigateIfNeeded();
   }
 
-  Future<void> _selfNavigateIfNeeded() async {
-    await Future.delayed(const Duration(seconds: 3));
-    if (!mounted || _hasNavigated) return;
-    _hasNavigated = true;
-
-    final prefs = await SharedPreferences.getInstance();
-    final pendingPhone = prefs.getString('pending_phone');
-    final currentUser = FirebaseAuth.instance.currentUser;
-
-    if (currentUser != null) {
-      try {
-        final doc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(currentUser.uid)
-            .get();
-        final data = doc.data();
-        final hasUsername =
-            (data?['username'] as String?)?.trim().isNotEmpty ?? false;
-        final hasName =
-            (data?['display_name'] as String?)?.trim().isNotEmpty ?? false;
-
-        if (doc.exists && hasUsername && hasName) {
-          Navigator.pushReplacementNamed(context, '/main');
-        } else {
-          Navigator.pushReplacementNamed(context, '/setup_profile');
-        }
-      } catch (_) {
-        Navigator.pushReplacementNamed(context, '/setup_profile');
-      }
-      return;
-    }
-
-    if (pendingPhone == null) {
-      Navigator.pushReplacementNamed(context, '/phone_entry');
-      return;
-    }
-    Navigator.pushReplacementNamed(context, '/email_entry');
-  }
 
   @override
   void dispose() {
