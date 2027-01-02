@@ -43,7 +43,7 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
 
   void _checkPremiumStatus() {
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-    final uid = auth.user?.uid;
+    final uid = auth.currentUserId;
     if (uid == null || uid.isEmpty) {
       _isLoading = false;
       return;
@@ -54,8 +54,8 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .snapshots()
         .listen((doc) async {
       final data = doc.data();
-      final verified = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true);
-      final expiry = verified ? await getPremiumExpiryForCurrentUser(data) : null;
+      final verified = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: uid);
+      final expiry = verified ? await getPremiumExpiryForCurrentUser(data, expectedUid: uid) : null;
       if (!mounted) return;
       setState(() {
         _isPremium = verified;
