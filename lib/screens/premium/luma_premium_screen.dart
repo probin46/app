@@ -119,9 +119,13 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
     super.dispose();
   }
 
-  Future<void> _loadBillingProducts() async {
+  bool _billingIdentityMatches() {
     final activeUid = context.read<LumaAuthProvider>().currentUserId;
-    if (activeUid == null || FirebaseAuth.instance.currentUser?.uid != activeUid) {
+    return activeUid != null && FirebaseAuth.instance.currentUser?.uid == activeUid;
+  }
+
+  Future<void> _loadBillingProducts() async {
+    if (!_billingIdentityMatches()) {
       if (mounted) setState(() {
         _billingLoading = false;
         _billingError = 'Sign in to this account to purchase or restore Premium.';
@@ -184,6 +188,10 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   }
 
   Future<void> _restorePurchases() async {
+    if (!_billingIdentityMatches()) {
+      if (mounted) setState(() => _billingError = 'Sign in to this account to restore Premium.');
+      return;
+    }
     try {
       await PremiumBillingService.restore();
       if (mounted) {
@@ -450,6 +458,10 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   }
 
   Future<void> _handleSubscribe() async {
+    if (!_billingIdentityMatches()) {
+      setState(() => _billingError = 'Sign in to this account to purchase Premium.');
+      return;
+    }
     final productId = _selectedPlanIndex == 0
         ? PremiumBillingService.monthlyProductId
         : PremiumBillingService.yearlyProductId;
