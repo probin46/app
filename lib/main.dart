@@ -395,6 +395,17 @@ class _AuthRouterState extends State<AuthRouter> {
   Future<Widget> _pickTarget() async {
     final prefs = await SharedPreferences.getInstance();
 
+    // Pending identity wins during signup / Add Account. The Firebase SDK
+    // may still be restoring the previous session for a short moment.
+    final pendingMockUid = prefs.getString('pending_mock_user_id');
+    if (pendingMockUid != null && pendingMockUid.isNotEmpty) {
+      if (mounted) {
+        Provider.of<LumaAuthProvider>(context, listen: false).setMockUserId(pendingMockUid);
+        Provider.of<ChatProvider>(context, listen: false).setMockUser(pendingMockUid);
+      }
+      return const SetupProfileScreen();
+    }
+
     // 1. Signed in with Firebase (works offline, Firebase keeps the session on the phone)
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser != null) {
@@ -476,9 +487,7 @@ class _AuthRouterState extends State<AuthRouter> {
       return ok;
     } catch (_) {}
 
-    final cachedUsername = prefs.getString('mock_username');
-    final cachedName = prefs.getString('mock_display_name');
-    return (cachedUsername?.isNotEmpty ?? false) && (cachedName?.isNotEmpty ?? false);
+    return false;
   }
 
   @override
