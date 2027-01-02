@@ -83,7 +83,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
       ),
       // The added account keeps its own entitlement. AccountManager checks
       // whether an existing saved Premium account unlocks the device limit.
-      premium: hasVerifiedPremium(data),
+      premium: await hasVerifiedPremiumForCurrentUser(data, expectedUid: uid),
     );
     await prefs.remove('account_add_in_progress');
     await prefs.remove('account_add_limit');
@@ -413,7 +413,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
           .collection('users')
           .doc(userId)
           .get();
-      final canStoreMultiple = hasVerifiedPremium(accountDoc.data());
+      final canStoreMultiple = await hasVerifiedPremiumForCurrentUser(accountDoc.data(), expectedUid: userId);
       final accountSaved = await AccountManager.upsert(
         SavedAccount(
           uid: userId,
