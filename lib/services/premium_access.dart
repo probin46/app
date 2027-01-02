@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'account_manager.dart';
 
 DateTime? _dateValue(dynamic value) {
   if (value is Timestamp) return value.toDate();
@@ -56,6 +57,32 @@ Future<bool> hasVerifiedPremiumForCurrentUser(
   return hasVerifiedPremium(data);
 }
 
+
+/// Resolves Premium for a specific account. If the current Firebase session
+/// belongs to another saved account (or the account is in local switch mode),
+/// use the previously verified per-account entitlement rather than the other
+/// Firebase user's claims.
+Future<bool> hasVerifiedPremiumForAccount(
+  String uid,
+  Map<String, dynamic>? data, {
+  bool forceRefresh = false,
+}) async {
+  final firebaseUid = FirebaseAuth.instance.currentUser?.uid;
+  final entitlementInDocument = data?.containsKey('is_premium') == true ||
+      data?.containsKey('admin_premium_grant_source') == true;
+  if (firebaseUid == uid || entitlementInDocument) {
+    return hasVerifiedPremiumForCurrentUser(
+      data,
+      forceRefresh: forceRefresh,
+      expectedUid: uid,
+    );
+  }
+  final accounts = await AccountManager.load();
+  for (final account in accounts) {
+    if (account.uid == uid) return account.isPremium;
+  }
+  return false;
+}
 
 /// Returns the verified entitlement end date, including admin-granted Premium.
 Future<DateTime?> getPremiumExpiryForCurrentUser(
