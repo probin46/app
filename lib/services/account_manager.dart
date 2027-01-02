@@ -6,16 +6,19 @@ class SavedAccount {
   final String name;
   final String email;
   final String? photoUrl;
+  final bool isPremium;
 
   const SavedAccount({
     required this.uid,
     required this.name,
     required this.email,
     this.photoUrl,
+    this.isPremium = false,
   });
 
   Map<String, dynamic> toJson() => {
     'uid': uid, 'name': name, 'email': email, 'photoUrl': photoUrl,
+    'isPremium': isPremium,
   };
 
   factory SavedAccount.fromJson(Map<String, dynamic> json) => SavedAccount(
@@ -23,6 +26,7 @@ class SavedAccount {
     name: (json['name'] as String?) ?? 'Account',
     email: (json['email'] as String?) ?? '',
     photoUrl: json['photoUrl'] as String?,
+    isPremium: json['isPremium'] == true,
   );
 }
 
@@ -46,15 +50,30 @@ class AccountManager {
     }
   }
 
-  static Future<bool> upsert(SavedAccount account, {bool premium = false}) async {
+  static Future<bool> upsert(SavedAccount account, {bool? premium}) async {
     final accounts = await load();
     final index = accounts.indexWhere((item) => item.uid == account.uid);
     if (index >= 0) {
-      accounts[index] = account;
+      accounts[index] = SavedAccount(
+        uid: account.uid,
+        name: account.name,
+        email: account.email,
+        photoUrl: account.photoUrl,
+        isPremium: premium ?? accounts[index].isPremium,
+      );
     } else {
-      final limit = premium ? premiumAccountLimit : freeAccountLimit;
+      // A Premium account on this device unlocks the five-account storage
+      // capacity; the newly added account keeps its own entitlement status.
+      final hasPremiumAccount = premium == true || accounts.any((item) => item.isPremium);
+      final limit = hasPremiumAccount ? premiumAccountLimit : freeAccountLimit;
       if (accounts.length >= limit) return false;
-      accounts.add(account);
+      accounts.add(SavedAccount(
+        uid: account.uid,
+        name: account.name,
+        email: account.email,
+        photoUrl: account.photoUrl,
+        isPremium: premium == true,
+      ));
     }
     final prefs = await SharedPreferences.getInstance();
     return prefs.setString(_key, jsonEncode(accounts.map((item) => item.toJson()).toList()));
