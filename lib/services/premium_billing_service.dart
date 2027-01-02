@@ -55,10 +55,10 @@ class PremiumBillingService {
 
   static Future<void> restore() => _store.restorePurchases();
 
-  static Future<bool> verify(PurchaseDetails purchase) async {
+  static Future<bool> verify(PurchaseDetails purchase, {String? expectedUid}) async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      throw const PremiumBillingException('Sign in before verifying Premium.');
+    if (user == null || (expectedUid != null && user.uid != expectedUid)) {
+      throw const PremiumBillingException('Sign in to this account before verifying Premium.');
     }
     final purchaseToken = purchase.verificationData.serverVerificationData;
     if (purchaseToken.isEmpty) {
