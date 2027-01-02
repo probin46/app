@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
+import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class SigninPasscodeScreen extends StatefulWidget {
   const SigninPasscodeScreen({super.key});
@@ -70,11 +72,22 @@ class _SigninPasscodeScreenState extends State<SigninPasscodeScreen> {
       await prefs.setString('mock_email', _email!);
       await prefs.setString('mock_phone', _phone ?? '');
 
+      // Update the shared auth provider before any screen reads the active UID.
+      await context.read<LumaAuthProvider>().adoptFirebaseUser(cred.user!);
+
+      final addingAccount = prefs.getBool('account_add_in_progress') == true;
+      if (addingAccount) {
+        await prefs.setString('pending_mock_user_id', uid);
+        await prefs.setString('pending_mock_email', _email!);
+        await prefs.setString('pending_mock_phone', _phone ?? '');
+      }
+
       if (!mounted) return;
       setState(() => _isLoading = false);
 
-      // Check if profile is complete
-      Navigator.pushReplacementNamed(context, '/main');
+      // The setup screen finalizes the saved-account record for an existing
+      // account being added; ordinary sign-in goes straight to the app.
+      Navigator.pushReplacementNamed(context, addingAccount ? '/setup_profile' : '/main');
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       setState(() {
