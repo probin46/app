@@ -825,7 +825,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) async {
       final d = doc.data();
       if (!mounted || d == null) return;
-      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(d);
+      final verifiedPremium = await hasVerifiedPremiumForAccount(_currentUserId, d);
       if (!mounted) return;
       setState(() {
         _myData = d;
