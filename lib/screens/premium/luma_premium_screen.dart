@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../services/premium_access.dart';
 import 'premium_features_screen.dart';
 import '../../services/premium_billing_service.dart';
+import '../../services/account_manager.dart';
 import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class LumaPremiumScreen extends StatefulWidget {
@@ -55,8 +56,18 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
         .snapshots()
         .listen((doc) async {
       final data = doc.data();
-      final verified = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: uid);
-      final expiry = verified ? await getPremiumExpiryForCurrentUser(data, expectedUid: uid) : null;
+      final claimsBelongToThisUser = FirebaseAuth.instance.currentUser?.uid == uid;
+      final entitlementInDocument = data?.containsKey('is_premium') == true ||
+          data?.containsKey('admin_premium_grant_source') == true;
+      final cachedAccounts = await AccountManager.load();
+      final cachedMatches = cachedAccounts.where((account) => account.uid == uid);
+      final cachedPremium = cachedMatches.isNotEmpty && cachedMatches.first.isPremium;
+      final verified = claimsBelongToThisUser || entitlementInDocument
+          ? await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: uid)
+          : cachedPremium;
+      final expiry = verified && (claimsBelongToThisUser || entitlementInDocument)
+          ? await getPremiumExpiryForCurrentUser(data, expectedUid: uid)
+          : null;
       if (!mounted) return;
       setState(() {
         _isPremium = verified;
