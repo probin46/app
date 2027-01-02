@@ -718,7 +718,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
   void _listenToPremium() {
     _premiumSub = FirebaseFirestore.instance.collection('users').doc(_currentUserId).snapshots().listen((doc) async {
       if (!mounted || !doc.exists) return;
-      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(doc.data());
+      final verifiedPremium = await hasVerifiedPremiumForAccount(_currentUserId, doc.data());
       if (mounted) setState(() => _isMePremium = verifiedPremium);
     }, onError: (_) {});
   }
