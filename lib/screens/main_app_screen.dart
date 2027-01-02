@@ -882,7 +882,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
       final userDoc = uid.isEmpty
           ? null
           : await FirebaseFirestore.instance.collection('users').doc(uid).get();
-      final premium = await hasVerifiedPremiumForCurrentUser(userDoc?.data());
+      final premium = await hasVerifiedPremiumForAccount(uid, userDoc?.data());
       final limit = premium ? 10 : 5;
       final currentlyPinned = _allChats().where((c) => c['is_pinned'] == true).length;
       final adding = chats.where((c) => c['is_pinned'] != true).length;
