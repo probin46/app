@@ -59,9 +59,6 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
       final claimsBelongToThisUser = FirebaseAuth.instance.currentUser?.uid == uid;
       final entitlementInDocument = data?.containsKey('is_premium') == true ||
           data?.containsKey('admin_premium_grant_source') == true;
-      final cachedAccounts = await AccountManager.load();
-      final cachedMatches = cachedAccounts.where((account) => account.uid == uid);
-      final cachedPremium = cachedMatches.isNotEmpty && cachedMatches.first.isPremium;
       final verified = await hasVerifiedPremiumForAccount(uid, data, forceRefresh: true);
       final expiry = verified && (claimsBelongToThisUser || entitlementInDocument)
           ? await getPremiumExpiryForCurrentUser(data, expectedUid: uid)
