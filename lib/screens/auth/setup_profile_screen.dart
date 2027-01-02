@@ -77,6 +77,9 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
         name: (data['display_name'] ?? data['username'] ?? 'Account').toString(),
         email: (data['email'] ?? '').toString(),
         photoUrl: (data['avatar_url'] ?? data['avatar_base64'])?.toString(),
+        phone: (data['phone'] ?? '').toString(),
+        username: (data['username'] ?? '').toString(),
+        bio: (data['bio'] ?? '').toString(),
       ),
       // The added account keeps its own entitlement. AccountManager checks
       // whether an existing saved Premium account unlocks the device limit.
