@@ -207,6 +207,9 @@ class _MainAppScreenState extends State<MainAppScreen> {
         name: auth.displayName ?? auth.userName ?? (data?['display_name'] ?? data?['username'] ?? 'Account').toString(),
         email: auth.email ?? (data?['email'] ?? '').toString(),
         photoUrl: auth.userPhotoUrl ?? (data?['avatar_url'] ?? data?['avatar_base64'])?.toString(),
+        phone: auth.phoneNumber ?? data?['phone']?.toString(),
+        username: auth.userName ?? data?['username']?.toString(),
+        bio: auth.userBio ?? data?['bio']?.toString(),
       );
       await AccountManager.upsert(account, premium: premium);
       final accounts = await AccountManager.load();
@@ -236,6 +239,9 @@ class _MainAppScreenState extends State<MainAppScreen> {
           name: auth.displayName ?? auth.userName ?? 'Account',
           email: auth.email ?? '',
           photoUrl: auth.userPhotoUrl,
+          phone: auth.phoneNumber,
+          username: auth.userName,
+          bio: auth.userBio,
         ),
         premium: true,
       );
