@@ -584,7 +584,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final uid = auth.currentUserId ?? auth.user?.uid ?? auth.mockUserId;
       if (uid == null) return;
       final cachedAccounts = await AccountManager.load();
-      final cachedCurrent = cachedAccounts.where((account) => account.uid == uid).firstOrNull;
+      final cachedMatches = cachedAccounts.where((account) => account.uid == uid);
+      final cachedCurrent = cachedMatches.isEmpty ? null : cachedMatches.first;
       if (!flagsLoaded && cachedCurrent?.isPremium == true && mounted) {
         setState(() => _isPremium = true);
       }
