@@ -64,6 +64,33 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
       });
     }
     await _loadExistingProfile();
+    if (!mounted || !addingAccount || !_hasCompleteProfile) return;
+
+    // Logging into an already-created account should not show profile setup.
+    final uid = _setupUserId;
+    if (uid == null) return;
+    final profile = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    final data = profile.data() ?? <String, dynamic>{};
+    final limit = prefs.getInt('account_add_limit') ?? 1;
+    await AccountManager.upsert(
+      SavedAccount(
+        uid: uid,
+        name: (data['display_name'] ?? data['username'] ?? 'Account').toString(),
+        email: (data['email'] ?? '').toString(),
+        photoUrl: (data['avatar_url'] ?? data['avatar_base64'])?.toString(),
+      ),
+      premium: limit > 1 || hasVerifiedPremium(data),
+    );
+    await prefs.remove('account_add_in_progress');
+    await prefs.remove('account_add_limit');
+    await prefs.remove('pending_mock_user_id');
+    await prefs.remove('pending_mock_phone');
+    await prefs.remove('pending_mock_username');
+    await prefs.remove('pending_mock_display_name');
+    await prefs.remove('pending_mock_bio');
+    await prefs.remove('pending_mock_avatar');
+    await prefs.remove('pending_mock_email');
+    _proceedToApp();
   }
 
   Future<void> _loadExistingProfile() async {
