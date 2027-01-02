@@ -36,7 +36,7 @@ class AuraAuthProvider extends ChangeNotifier {
 
   // Mock phone accounts are the active app identity even if FirebaseAuth still
   // has an older user cached from a previous sign-in.
-  String? get currentUserId => _mockUserId ?? _user?.uid;
+  String? get currentUserId => _user?.uid ?? _mockUserId;
 
   // ─── Aliases for newer UI screens ───
   String? get currentEmail => _email;
@@ -489,15 +489,35 @@ class AuraAuthProvider extends ChangeNotifier {
 
   /// ==================== LISTEN TO AUTH CHANGES ====================
   void listenToAuthChanges() {
-    _auth.authStateChanges().listen((firebase_auth.User? user) {
+    _auth.authStateChanges().listen((firebase_auth.User? user) async {
       if (user != null) {
+        // A Firebase sign-in is a new authoritative session. Never let the
+        // previous mock account ID shadow the newly authenticated UID.
         _user = user;
+        _mockUserId = null;
         _isAuthenticated = true;
-        _loadUserProfile();
-        OnlineStatusService.setOnline();
+        _email = user.email ?? _email;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('mock_user_id', user.uid);
+        await _loadUserProfile();
+        await OnlineStatusService.setOnline();
         notifyListeners();
       }
     });
+  }
+
+  /// Adopts a successful Firebase sign-in immediately instead of waiting for
+  /// authStateChanges, so navigation cannot render using the previous account.
+  Future<void> adoptFirebaseUser(firebase_auth.User user) async {
+    _user = user;
+    _mockUserId = null;
+    _isAuthenticated = true;
+    _email = user.email ?? _email;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('mock_user_id', user.uid);
+    await _loadUserProfile();
+    await OnlineStatusService.setOnline();
+    notifyListeners();
   }
 
   Future<void> refreshSession() async {
@@ -523,6 +543,7 @@ class AuraAuthProvider extends ChangeNotifier {
       _phoneNumber = phone;
       _email = email;
       _user = cred.user;
+      _mockUserId = null;
       _isAuthenticated = cred.user != null;
       _setLoading(false);
       return cred.user != null;
@@ -541,6 +562,7 @@ class AuraAuthProvider extends ChangeNotifier {
         password: password,
       );
       _user = cred.user;
+      _mockUserId = null;
       _isAuthenticated = true;
       _email = email;
       await _loadUserProfile();
@@ -604,6 +626,7 @@ class AuraAuthProvider extends ChangeNotifier {
 
       final cred = await _auth.signInWithCredential(credential);
       _user = cred.user;
+      _mockUserId = null;
       _isAuthenticated = cred.user != null;
       _phoneNumber = phone;
       await _loadUserProfile();
