@@ -550,11 +550,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   // Reads premium flag + current emoji status from the user's Firestore doc
-  Future<void> _loadUserFlags() async {
+  Future<bool> _loadUserFlags() async {
     try {
       final auth = Provider.of<LumaAuthProvider>(context, listen: false);
       final userId = auth.currentUserId ?? auth.user?.uid ?? auth.mockUserId;
-      if (userId == null) return;
+      if (userId == null) return false;
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(userId)
@@ -569,7 +569,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _verifiedBadgeStyle = data?['verified_badge_style'] as String?;
         _isVerifiedAccount = data?['is_verified'] == true;
       });
-    } catch (_) {}
+      return true;
+    } catch (_) { return false; }
   }
 
 
@@ -578,16 +579,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // =========================================================================
   Future<void> _loadAccounts() async {
     try {
-      await _loadUserFlags();
+      final flagsLoaded = await _loadUserFlags();
       final auth = Provider.of<LumaAuthProvider>(context, listen: false);
       final uid = auth.currentUserId ?? auth.user?.uid ?? auth.mockUserId;
       if (uid == null) return;
+      final cachedAccounts = await AccountManager.load();
+      final cachedCurrent = cachedAccounts.where((account) => account.uid == uid).firstOrNull;
+      if (!flagsLoaded && cachedCurrent?.isPremium == true && mounted) {
+        setState(() => _isPremium = true);
+      }
       await AccountManager.upsert(SavedAccount(
         uid: uid,
-        name: auth.displayName ?? auth.userName ?? 'Account',
-        email: auth.email ?? '',
-        photoUrl: auth.userPhotoUrl,
-      ), premium: _isPremium);
+        name: auth.displayName ?? auth.userName ?? cachedCurrent?.name ?? 'Account',
+        email: auth.email ?? cachedCurrent?.email ?? '',
+        photoUrl: auth.userPhotoUrl ?? cachedCurrent?.photoUrl,
+      ), premium: flagsLoaded ? _isPremium : null);
       final list = await AccountManager.load();
       if (!mounted) return;
       setState(() {
