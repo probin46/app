@@ -56,7 +56,7 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     try {
       final snap = await ref.get();
       final data = snap.data() ?? <String, dynamic>{};
-      final verified = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true);
+      final verified = await hasVerifiedPremiumForAccount(ref.id, data, forceRefresh: true);
       if (!mounted) return;
       setState(() {
         _user = data;
@@ -73,7 +73,8 @@ class _PremiumFeaturesScreenState extends State<PremiumFeaturesScreen> {
     if (ref != null) {
       try {
         final snapshot = await ref.get();
-        final verified = await hasVerifiedPremiumForCurrentUser(
+        final verified = await hasVerifiedPremiumForAccount(
+          ref.id,
           snapshot.data(),
           forceRefresh: true,
         );
