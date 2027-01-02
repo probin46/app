@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/premium_access.dart';
@@ -119,6 +120,14 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
   }
 
   Future<void> _loadBillingProducts() async {
+    final activeUid = context.read<LumaAuthProvider>().currentUserId;
+    if (activeUid == null || FirebaseAuth.instance.currentUser?.uid != activeUid) {
+      if (mounted) setState(() {
+        _billingLoading = false;
+        _billingError = 'Sign in to this account to purchase or restore Premium.';
+      });
+      return;
+    }
     try {
       final products = await PremiumBillingService.loadProducts();
       if (!mounted) return;
@@ -141,7 +150,10 @@ class _LumaPremiumScreenState extends State<LumaPremiumScreen> {
       if (purchase.status == PurchaseStatus.purchased ||
           purchase.status == PurchaseStatus.restored) {
         try {
-          await PremiumBillingService.verify(purchase);
+          await PremiumBillingService.verify(
+            purchase,
+            expectedUid: context.read<LumaAuthProvider>().currentUserId,
+          );
           await PremiumBillingService.complete(purchase);
           if (mounted) {
             setState(() {
