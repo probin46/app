@@ -560,7 +560,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           .doc(userId)
           .get();
       final data = doc.data();
-      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true);
+      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: userId);
       if (!mounted) return;
       setState(() {
         _isPremium = verifiedPremium;
