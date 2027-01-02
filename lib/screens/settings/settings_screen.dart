@@ -553,7 +553,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _loadUserFlags() async {
     try {
       final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-      final userId = auth.user?.uid ?? auth.mockUserId;
+      final userId = auth.currentUserId ?? auth.user?.uid ?? auth.mockUserId;
       if (userId == null) return;
       final doc = await FirebaseFirestore.instance
           .collection('users')
@@ -841,7 +841,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<List<_CustomEmoji>> _fetchCustomEmojis() async {
     if (_customEmojis != null) return _customEmojis!;
     final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-    final uid = auth.user?.uid ?? auth.mockUserId;
+    final uid = auth.currentUserId ?? auth.user?.uid ?? auth.mockUserId;
     if (uid == null || uid.isEmpty) return _customEmojis = <_CustomEmoji>[];
 
     // Emoji Status must use the same user-owned/added packs shown in the
