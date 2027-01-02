@@ -200,7 +200,15 @@ class _MainAppScreenState extends State<MainAppScreen> {
     _accountSub = FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) async {
       if (!mounted) return;
       final data = doc.data();
-      final premium = await hasVerifiedPremiumForCurrentUser(data, expectedUid: uid);
+      final cachedAccounts = await AccountManager.load();
+      final cachedMatches = cachedAccounts.where((account) => account.uid == uid);
+      final cachedCurrent = cachedMatches.isEmpty ? null : cachedMatches.first;
+      final claimsBelongToThisUser = FirebaseAuth.instance.currentUser?.uid == uid;
+      final entitlementInDocument = data?.containsKey('is_premium') == true ||
+          data?.containsKey('admin_premium_grant_source') == true;
+      final premium = claimsBelongToThisUser || entitlementInDocument
+          ? await hasVerifiedPremiumForCurrentUser(data, expectedUid: uid)
+          : (cachedCurrent?.isPremium ?? false);
       final auth = context.read<LumaAuthProvider>();
       final account = SavedAccount(
         uid: uid,
