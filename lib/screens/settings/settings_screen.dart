@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../providers/settings_provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -560,16 +561,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           .doc(userId)
           .get();
       final data = doc.data();
-      final verifiedPremium = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: userId);
+      final entitlementKnown = FirebaseAuth.instance.currentUser?.uid == userId ||
+          data?.containsKey('is_premium') == true ||
+          data?.containsKey('admin_premium_grant_source') == true;
+      final verifiedPremium = entitlementKnown
+          ? await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: userId)
+          : _isPremium;
       if (!mounted) return false;
       setState(() {
-        _isPremium = verifiedPremium;
+        if (entitlementKnown) _isPremium = verifiedPremium;
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
         _emojiStatusText = data?['emoji_status_text'] as String?;
         _verifiedBadgeStyle = data?['verified_badge_style'] as String?;
         _isVerifiedAccount = data?['is_verified'] == true;
       });
-      return true;
+      return entitlementKnown;
     } catch (_) { return false; }
   }
 
