@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
+import '../../providers/auth_provider.dart' show LumaAuthProvider;
 
 class PasscodeSetupScreen extends StatefulWidget {
   const PasscodeSetupScreen({super.key});
@@ -99,10 +101,16 @@ class _PasscodeSetupScreenState extends State<PasscodeSetupScreen> {
         'created_at': FieldValue.serverTimestamp(),
       });
 
-      // Save local session
+      // Save and activate the newly-created identity before profile setup.
       await prefs.setString('mock_user_id', uid);
       await prefs.setString('mock_email', email);
       await prefs.setString('mock_phone', phone ?? '');
+      await context.read<LumaAuthProvider>().adoptFirebaseUser(cred.user!);
+      if (prefs.getBool('account_add_in_progress') == true) {
+        await prefs.setString('pending_mock_user_id', uid);
+        await prefs.setString('pending_mock_email', email);
+        await prefs.setString('pending_mock_phone', phone ?? '');
+      }
 
       if (!mounted) return;
       setState(() => _isLoading = false);
