@@ -119,6 +119,8 @@ class _MainAppScreenState extends State<MainAppScreen> {
 
       await _loadCaches();
       if (!mounted) return;
+      await _restoreSavedAccounts();
+      if (!mounted) return;
       _listenToAccountStatus();
 
       if (auth.mockUserId != null) {
@@ -176,6 +178,19 @@ class _MainAppScreenState extends State<MainAppScreen> {
       }
     } catch (_) {}
     if (mounted) setState(() {});
+  }
+
+  Future<void> _restoreSavedAccounts() async {
+    final accounts = await AccountManager.load();
+    final uid = _myUid;
+    final current = accounts.where((account) => account.uid == uid);
+    if (!mounted) return;
+    setState(() {
+      _savedAccounts = accounts;
+      if (current.isNotEmpty) {
+        _isCurrentAccountPremium = current.first.isPremium;
+      }
+    });
   }
 
   void _listenToAccountStatus() {
