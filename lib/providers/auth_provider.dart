@@ -272,15 +272,23 @@ class AuraAuthProvider extends ChangeNotifier {
   }
 
   Future<void> activateMockUser(String userId) async {
-    if (_user != null && _user!.uid != userId) {
-      try { await OnlineStatusService.setOffline(); } catch (_) {}
-      try { await _auth.signOut(); } catch (_) {}
+    final firebaseUser = _auth.currentUser;
+    if (firebaseUser != null && firebaseUser.uid == userId) {
+      // This pending UID is already the active Firebase identity.
+      _user = firebaseUser;
+      _mockUserId = null;
+    } else {
+      if (firebaseUser != null) {
+        try { await OnlineStatusService.setOffline(); } catch (_) {}
+        try { await _auth.signOut(); } catch (_) {}
+      }
+      _user = null;
+      _mockUserId = userId;
     }
-    _user = null;
-    _mockUserId = userId;
     _isAuthenticated = true;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('mock_user_id', userId);
+    await _loadUserProfile();
     notifyListeners();
   }
 
