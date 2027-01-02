@@ -594,6 +594,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         name: auth.displayName ?? auth.userName ?? cachedCurrent?.name ?? 'Account',
         email: auth.email ?? cachedCurrent?.email ?? '',
         photoUrl: auth.userPhotoUrl ?? cachedCurrent?.photoUrl,
+        phone: auth.phoneNumber ?? cachedCurrent?.phone,
+        username: auth.userName ?? cachedCurrent?.username,
+        bio: auth.userBio ?? cachedCurrent?.bio,
       ), premium: flagsLoaded ? _isPremium : null);
       final list = await AccountManager.load();
       if (!mounted) return;
@@ -622,6 +625,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           name: auth.displayName ?? auth.userName ?? 'Account',
           email: auth.email ?? '',
           photoUrl: auth.userPhotoUrl,
+          phone: auth.phoneNumber,
+          username: auth.userName,
+          bio: auth.userBio,
         ),
         premium: true,
       );
