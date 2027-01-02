@@ -7,6 +7,9 @@ class SavedAccount {
   final String email;
   final String? photoUrl;
   final bool isPremium;
+  final String? phone;
+  final String? username;
+  final String? bio;
 
   const SavedAccount({
     required this.uid,
@@ -14,11 +17,17 @@ class SavedAccount {
     required this.email,
     this.photoUrl,
     this.isPremium = false,
+    this.phone,
+    this.username,
+    this.bio,
   });
 
   Map<String, dynamic> toJson() => {
     'uid': uid, 'name': name, 'email': email, 'photoUrl': photoUrl,
     'isPremium': isPremium,
+    'phone': phone,
+    'username': username,
+    'bio': bio,
   };
 
   factory SavedAccount.fromJson(Map<String, dynamic> json) => SavedAccount(
@@ -27,6 +36,9 @@ class SavedAccount {
     email: (json['email'] as String?) ?? '',
     photoUrl: json['photoUrl'] as String?,
     isPremium: json['isPremium'] == true,
+    phone: json['phone'] as String?,
+    username: json['username'] as String?,
+    bio: json['bio'] as String?,
   );
 }
 
@@ -60,6 +72,9 @@ class AccountManager {
         email: account.email,
         photoUrl: account.photoUrl,
         isPremium: premium ?? accounts[index].isPremium,
+        phone: account.phone ?? accounts[index].phone,
+        username: account.username ?? accounts[index].username,
+        bio: account.bio ?? accounts[index].bio,
       );
     } else {
       // A Premium account on this device unlocks the five-account storage
@@ -73,6 +88,9 @@ class AccountManager {
         email: account.email,
         photoUrl: account.photoUrl,
         isPremium: premium == true,
+        phone: account.phone,
+        username: account.username,
+        bio: account.bio,
       ));
     }
     final prefs = await SharedPreferences.getInstance();
