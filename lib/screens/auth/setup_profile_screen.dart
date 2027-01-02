@@ -420,7 +420,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
           name: _nameController.text.trim(),
           email: accountDoc.data()?['email']?.toString() ?? '',
           photoUrl: photoUrl ?? accountDoc.data()?['avatar_url']?.toString(),
-          phone: accountDoc.data()?['phone']?.toString() ?? authProvider.phoneNumber,
+          phone: accountDoc.data()?['phone']?.toString() ?? Provider.of<LumaAuthProvider>(context, listen: false).phoneNumber,
           username: username,
           bio: _bioController.text.trim(),
         ),
