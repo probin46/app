@@ -2690,7 +2690,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       Navigator.pop(context);
                     },
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                       child: Row(children: [
                         CircleAvatar(radius: 18,
                           backgroundImage: avatar != null && avatar.startsWith('http') ? NetworkImage(avatar) : null,
@@ -3277,10 +3277,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: missed ? Colors.redAccent.withOpacity(0.35) : _kAccent.withOpacity(0.25))),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          CircleAvatar(radius: 19, backgroundColor: (missed ? Colors.redAccent : _kAccent).withOpacity(0.14),
+          CircleAvatar(radius: 16, backgroundColor: (missed ? Colors.redAccent : _kAccent).withOpacity(0.14),
             child: Icon(missed ? Icons.call_missed : (video ? Icons.videocam : Icons.call),
               color: missed ? Colors.redAccent : _kAccent, size: 19)),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: theme.colorScheme.onSurface)),
             Text(detail, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withOpacity(0.6))),
@@ -3322,7 +3322,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (selected) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.3), baseColor);
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
-    final maxW = MediaQuery.of(context).size.width * 0.92;
+    final maxW = MediaQuery.of(context).size.width * 0.86;
     final metaColor = theme.colorScheme.onSurface.withOpacity(0.5);
     final reactions = m['reactions'];
     final hasReactions = reactions is Map && reactions.values.any((v) => v is List && v.isNotEmpty);
@@ -3357,7 +3357,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!textInline && !mediaOnly)
         Align(
           alignment: Alignment.centerRight,
-          child: Padding(padding: const EdgeInsets.only(top: 6, bottom: 2), child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 88), child: Align(alignment: Alignment.centerRight, child: Padding(padding: const EdgeInsets.only(top: 2), child: _metaRow(m, isMe, metaColor))))),
+          child: Padding(padding: const EdgeInsets.only(top: 4, bottom: 1), child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 88), child: Align(alignment: Alignment.centerRight, child: Padding(padding: const EdgeInsets.only(top: 2), child: _metaRow(m, isMe, metaColor))))),
         ),
     ];
 
@@ -3399,7 +3399,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bubble = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       constraints: BoxConstraints(maxWidth: maxW),
-      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+      padding: noBubble ? EdgeInsets.zero : (mediaOnly ? const EdgeInsets.all(3) : const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
       decoration: noBubble
           ? null
           : BoxDecoration(
@@ -3630,7 +3630,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[\s\S]*?\]\]').hasMatch(text);
       final tw = !hasCustomEmoji ? _RichMessageText(
         text: text,
-        style: TextStyle(color: textColor, fontSize: 15, height: 1.25),
+        style: TextStyle(color: textColor, fontSize: 14.5, height: 1.2),
         mentionNames: const [],
         mentionColor: _kAccent,
         linkColor: _kAccent,
