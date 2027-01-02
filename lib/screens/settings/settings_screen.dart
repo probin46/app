@@ -561,7 +561,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           .get();
       final data = doc.data();
       final verifiedPremium = await hasVerifiedPremiumForCurrentUser(data, forceRefresh: true, expectedUid: userId);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _isPremium = verifiedPremium;
         _emojiStatusUrl = data?['emoji_status_url'] as String?;
