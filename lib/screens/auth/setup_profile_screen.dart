@@ -406,7 +406,6 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
       // Persist the newly-created account without replacing any account already saved.
       // The Premium limit is captured before leaving the original account's session.
       final accountPrefs = await SharedPreferences.getInstance();
-      final savedLimit = accountPrefs.getInt('account_add_limit') ?? 1;
       final accountDoc = await FirebaseFirestore.instance
           .collection('users')
           .doc(userId)
