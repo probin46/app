@@ -97,7 +97,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             .collection('users')
             .doc(userId)
             .get();
-        if (!await hasVerifiedPremiumForCurrentUser(userDoc.data())) {
+        if (!await hasVerifiedPremiumForAccount(userId, userDoc.data())) {
           _toast('Animated profile pictures are a Premium feature', error: true);
           return;
         }
