@@ -271,6 +271,19 @@ class AuraAuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> activateMockUser(String userId) async {
+    if (_user != null && _user!.uid != userId) {
+      try { await OnlineStatusService.setOffline(); } catch (_) {}
+      try { await _auth.signOut(); } catch (_) {}
+    }
+    _user = null;
+    _mockUserId = userId;
+    _isAuthenticated = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('mock_user_id', userId);
+    notifyListeners();
+  }
+
   void setMockUserId(String userId) {
     _mockUserId = userId;
     notifyListeners();
@@ -490,19 +503,23 @@ class AuraAuthProvider extends ChangeNotifier {
   /// ==================== LISTEN TO AUTH CHANGES ====================
   void listenToAuthChanges() {
     _auth.authStateChanges().listen((firebase_auth.User? user) async {
-      if (user != null) {
-        // A Firebase sign-in is a new authoritative session. Never let the
-        // previous mock account ID shadow the newly authenticated UID.
-        _user = user;
-        _mockUserId = null;
-        _isAuthenticated = true;
-        _email = user.email ?? _email;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('mock_user_id', user.uid);
-        await _loadUserProfile();
-        await OnlineStatusService.setOnline();
+      if (user == null) {
+        _user = null;
+        _isAuthenticated = _mockUserId != null;
         notifyListeners();
+        return;
       }
+      // A Firebase sign-in is a new authoritative session. Never let the
+      // previous mock account ID shadow the newly authenticated UID.
+      _user = user;
+      _mockUserId = null;
+      _isAuthenticated = true;
+      _email = user.email ?? _email;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('mock_user_id', user.uid);
+      await _loadUserProfile();
+      await OnlineStatusService.setOnline();
+      notifyListeners();
     });
   }
 
