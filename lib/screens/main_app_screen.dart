@@ -200,7 +200,7 @@ class _MainAppScreenState extends State<MainAppScreen> {
     _accountSub = FirebaseFirestore.instance.collection('users').doc(uid).snapshots().listen((doc) async {
       if (!mounted) return;
       final data = doc.data();
-      final premium = hasVerifiedPremium(data);
+      final premium = await hasVerifiedPremiumForCurrentUser(data, expectedUid: uid);
       final auth = context.read<LumaAuthProvider>();
       final account = SavedAccount(
         uid: uid,
