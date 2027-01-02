@@ -30,6 +30,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
   File? _profileImage;
   final ImagePicker _picker = ImagePicker();
 
+  String? _setupUserId;
   String? _existingUsername;
   bool _isExistingUser = false;
   bool _hasCompleteProfile = false;
@@ -38,15 +39,32 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
   @override
   void initState() {
     super.initState();
-    _loadExistingProfile();
+    _prepareProfile();
   }
 
   // FIX: read from FirebaseAuth directly, not provider
   // The mock-account flow is the app's active identity. FirebaseAuth may still
   // hold a previous account while a second account is being created.
   String? get _userId =>
+      _setupUserId ??
       Provider.of<LumaAuthProvider>(context, listen: false).currentUserId ??
       FirebaseAuth.instance.currentUser?.uid;
+
+  Future<void> _prepareProfile() async {
+    // During Add account, the pending identity is authoritative. The provider
+    // may still contain the previously active account while auth state settles.
+    final prefs = await SharedPreferences.getInstance();
+    final pendingUid = prefs.getString('pending_mock_user_id');
+    final addingAccount = prefs.getBool('account_add_in_progress') == true;
+    if (mounted) {
+      setState(() {
+        _setupUserId = (addingAccount && pendingUid != null && pendingUid.isNotEmpty)
+            ? pendingUid
+            : (pendingUid != null && pendingUid.isNotEmpty ? pendingUid : null);
+      });
+    }
+    await _loadExistingProfile();
+  }
 
   Future<void> _loadExistingProfile() async {
     final userId = _userId;
@@ -343,6 +361,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
       try {
         final authProvider =
             Provider.of<LumaAuthProvider>(context, listen: false);
+        authProvider.setMockUserId(userId);
         await authProvider.setupProfile(
           username: username,
           displayName: _nameController.text.trim(),
@@ -366,7 +385,7 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
           .get();
       final canStoreMultiple = savedLimit > 1 ||
           hasVerifiedPremium(accountDoc.data());
-      await AccountManager.upsert(
+      final accountSaved = await AccountManager.upsert(
         SavedAccount(
           uid: userId,
           name: _nameController.text.trim(),
@@ -375,8 +394,18 @@ class _SetupProfileScreenState extends State<SetupProfileScreen> {
         ),
         premium: canStoreMultiple,
       );
+      if (!accountSaved) {
+        throw Exception('Could not save this account to the account switcher.');
+      }
       await accountPrefs.remove('account_add_in_progress');
       await accountPrefs.remove('account_add_limit');
+      await accountPrefs.remove('pending_mock_user_id');
+      await accountPrefs.remove('pending_mock_phone');
+      await accountPrefs.remove('pending_mock_username');
+      await accountPrefs.remove('pending_mock_display_name');
+      await accountPrefs.remove('pending_mock_bio');
+      await accountPrefs.remove('pending_mock_avatar');
+      await accountPrefs.remove('pending_mock_email');
 
       if (!mounted) return;
       setState(() => _isLoading = false);
