@@ -300,7 +300,18 @@ class CustomEmojiMessageText extends StatelessWidget {
     for (final match in _customEmojiToken.allMatches(text)) {
       if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
       final token = match.group(0)!;
-      final parts = RegExp(r'^\\[\\[lumaemoji:([^:]+):([^\\]]+)\\]\\]
+      final payload = token.substring(12, token.length - 2).split(':');
+      final isLuma = payload.length == 2 && payload.first == 'luma';
+      final url = (assets[token] ?? resolved[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
+      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 1),
+        child: isLuma
+          ? LumaAnimatedEmoji(id: payload[1], size: size)
+          : url == null || url.isEmpty
+            ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 22))
+            : Image.network(url, width: size, height: size, fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => SizedBox(width: size, height: size, child: const Icon(Icons.emoji_emotions_outlined, size: 22))),
+      )));
       cursor = match.end;
     }
     if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
@@ -364,10 +375,14 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
   for (final match in _customEmojiToken.allMatches(text)) {
     if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
     final token = match.group(0)!;
-    final parts = RegExp(r'^\\[\\[lumaemoji:([^:]+):([^\\]]+)\\]\\]
-    cursor = match.end;
-  }
-  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
+    final payload = token.substring(12, token.length - 2).split(':');
+    final url = FormattedInputController.customEmojiUrls[token];
+    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: payload.length == 2 && payload.first == 'luma'
+      ? LumaAnimatedEmoji(id: payload[1], size: size)
+      : url == null || url.isEmpty
+        ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 18))
+        : Image.network(url, width: size, height: size, fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => SizedBox(width: size, height: size))));
   return spans;
 }
 ).firstMatch(token);
