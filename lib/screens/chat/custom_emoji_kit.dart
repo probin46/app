@@ -234,7 +234,7 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
                   return InkWell(
                     borderRadius: BorderRadius.circular(10),
                     onTap: () => _showBuiltInEmojiActions(emoji),
-                    child: Center(child: Text(emoji, style: const TextStyle(fontSize: 27))),
+                    child: Center(child: LumaAnimatedEmoji(id: lumaEmojiId(emoji), size: 34)),
                   );
                 },
               ),
@@ -320,7 +320,7 @@ class CustomEmojiMessageText extends StatelessWidget {
 
   @override Widget build(BuildContext context) {
     final needsLookup = _customEmojiToken.allMatches(text).any((m) =>
-      assets[m.group(0)] == null && FormattedInputController.customEmojiUrls[m.group(0)] == null);
+      !m.group(0)!.startsWith('[[lumaemoji:luma:') && assets[m.group(0)] == null && FormattedInputController.customEmojiUrls[m.group(0)] == null);
     if (!needsLookup) return _render(const {});
     return FutureBuilder<Map<String, String>>(
       future: resolveCustomEmojiAssetsForText(text),
