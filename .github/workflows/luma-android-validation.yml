@@ -64,13 +64,22 @@ jobs:
           from pathlib import Path
           import re
           roots = [Path.home() / ".pub-cache" / "hosted" / "pub.dev", Path.home() / ".pub-cache" / "hosted" / "pub.dartlang.org"]
+          patched = []
           for root in roots:
-              if root.exists():
-                  for gradle_file in root.glob("agora_rtc_engine-*/android/*.gradle*"):
-                      source = gradle_file.read_text()
-                      source = re.sub(r'compileSdkVersion\s+\d+', 'compileSdkVersion 36', source)
-                      source = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', source)
-                      gradle_file.write_text(source)
+              if not root.exists():
+                  continue
+              for gradle_file in root.glob("**/agora_rtc_engine-*/android/**/*.gradle*"):
+                  source = gradle_file.read_text()
+                  updated = re.sub(r'compileSdkVersion\s*(?:=\s*)?\d+', 'compileSdkVersion 36', source)
+                  updated = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', updated)
+                  updated = updated.replace("compileSdkVersion flutter.compileSdkVersion", "compileSdkVersion 36")
+                  updated = updated.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 36")
+                  if updated != source:
+                      gradle_file.write_text(updated)
+                      patched.append(str(gradle_file))
+          print("Agora Gradle files patched:", patched)
+          if not patched:
+              raise SystemExit("Agora Android Gradle compileSdk was not patched")
           PY
       - name: Build Android debug APK
         run: flutter build apk --debug
