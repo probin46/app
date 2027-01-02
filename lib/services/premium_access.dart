@@ -35,9 +35,10 @@ bool hasVerifiedPremium(Map<String, dynamic>? data, {DateTime? now}) {
 Future<bool> hasVerifiedPremiumForCurrentUser(
   Map<String, dynamic>? data, {
   bool forceRefresh = false,
+  String? expectedUid,
 }) async {
   final user = FirebaseAuth.instance.currentUser;
-  if (user != null) {
+  if (user != null && (expectedUid == null || user.uid == expectedUid)) {
     try {
       final token = await user.getIdTokenResult(forceRefresh);
       final claims = token.claims ?? const <String, dynamic>{};
@@ -57,7 +58,10 @@ Future<bool> hasVerifiedPremiumForCurrentUser(
 
 
 /// Returns the verified entitlement end date, including admin-granted Premium.
-Future<DateTime?> getPremiumExpiryForCurrentUser(Map<String, dynamic>? data) async {
+Future<DateTime?> getPremiumExpiryForCurrentUser(
+  Map<String, dynamic>? data, {
+  String? expectedUid,
+}) async {
   final paid = _dateValue(data?['premium_expires_at']);
   final admin = _dateValue(data?['admin_premium_expires_at']);
   DateTime? expiry;
@@ -72,7 +76,7 @@ Future<DateTime?> getPremiumExpiryForCurrentUser(Map<String, dynamic>? data) asy
   }
   try {
     final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {
+    if (user != null && (expectedUid == null || user.uid == expectedUid)) {
       final claims = (await user.getIdTokenResult()).claims ?? const <String, dynamic>{};
       for (final key in ['luma_premium_expires_at', 'luma_admin_premium_expires_at']) {
         final value = claims[key];
