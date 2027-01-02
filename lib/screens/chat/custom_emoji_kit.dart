@@ -83,7 +83,7 @@ class _CustomEmojiPanelState extends State<CustomEmojiPanel> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(emoji, style: const TextStyle(fontSize: 48)),
+            LumaAnimatedEmoji(id: lumaEmojiId(emoji), size: 64),
             const SizedBox(height: 10),
             ListTile(
               leading: const Icon(Icons.send_rounded),
@@ -377,192 +377,13 @@ List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
     final token = match.group(0)!;
     final payload = token.substring(12, token.length - 2).split(':');
     final url = FormattedInputController.customEmojiUrls[token];
-    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: payload.length == 2 && payload.first == 'luma'
-      ? LumaAnimatedEmoji(id: payload[1], size: size)
-      : url == null || url.isEmpty
-        ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 18))
-        : Image.network(url, width: size, height: size, fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => SizedBox(width: size, height: size))));
-  return spans;
-}
-).firstMatch(token);
-      final isLuma = parts?.group(1) == 'luma';
-      final url = (assets[token] ?? resolved[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
-      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 1),
-        child: isLuma
-          ? LumaAnimatedEmoji(id: parts!.group(2)!, size: size)
-          : url == null || url.isEmpty
-            ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 22))
-            : Image.network(url, width: size, height: size, fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => SizedBox(width: size, height: size, child: const Icon(Icons.emoji_emotions_outlined, size: 22))),
-      )));
-      cursor = match.end;
-    }
-    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
-    return RichText(text: TextSpan(style: style, children: spans));
-  }
-
-  @override Widget build(BuildContext context) {
-    final needsLookup = _customEmojiToken.allMatches(text).any((m) =>
-      assets[m.group(0)] == null && FormattedInputController.customEmojiUrls[m.group(0)] == null);
-    if (!needsLookup) return _render(const {});
-    return FutureBuilder<Map<String, String>>(
-      future: resolveCustomEmojiAssetsForText(text),
-      builder: (context, snapshot) => _render(snapshot.data ?? const {}),
-    );
-  }
-}
-
-Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
-  final assets = customEmojiAssetsForText(text);
-  final re = RegExp(r'\[\[lumaemoji:([^:\]]+):([^\]]+)\]\]');
-  final missing = <String, Set<String>>{};
-  for (final match in re.allMatches(text)) {
-    final token = match.group(0)!;
-    if (assets.containsKey(token)) continue;
-    missing.putIfAbsent(match.group(1)!, () => <String>{}).add(match.group(2)!);
-  }
-  for (final entry in missing.entries) {
-    try {
-      final snap = await FirebaseFirestore.instance.collection('custom_emoji_packs').doc(entry.key).get();
-      final items = snap.data()?['items'];
-      if (items is! List) continue;
-      for (final raw in items.whereType<Map>()) {
-        final item = Map<String, dynamic>.from(raw);
-        final id = item['id']?.toString();
-        final url = item['url']?.toString();
-        if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
-          final token = '[[lumaemoji:' + entry.key + ':' + id + ']]';
-          assets[token] = url;
-          FormattedInputController.registerCustomEmoji(token, url);
-        }
-      }
-    } catch (_) {}
-  }
-  return assets;
-}
-
-Map<String, String> customEmojiAssetsForText(String text) {
-  final assets = <String, String>{};
-  for (final match in _customEmojiToken.allMatches(text)) {
-    final token = match.group(0)!;
-    final url = FormattedInputController.customEmojiUrls[token];
-    if (url != null && url.isNotEmpty) assets[token] = url;
-  }
-  return assets;
-}
-
-List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
-  final spans = <InlineSpan>[];
-  final size = isCustomEmojiOnlyText(text) ? 52.0 : (style.fontSize ?? 15.0) * 1.8;
-  var cursor = 0;
-  for (final match in _customEmojiToken.allMatches(text)) {
-    if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
-    final token = match.group(0)!;
-    final url = FormattedInputController.customEmojiUrls[token];
-    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: url == null || url.isEmpty
-      ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 18))
-      : Image.network(url, width: size, height: size, fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => SizedBox(width: size, height: size))));
-    cursor = match.end;
-  }
-  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
-  return spans;
-}
-).firstMatch(token);
-    final url = FormattedInputController.customEmojiUrls[token];
-    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: parts?.group(1) == 'luma'
-      ? LumaAnimatedEmoji(id: parts!.group(2)!, size: size)
-      : url == null || url.isEmpty
-        ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 18))
-        : Image.network(url, width: size, height: size, fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => SizedBox(width: size, height: size))));
-    cursor = match.end;
-  }
-  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
-  return spans;
-}
-).firstMatch(token);
-      final isLuma = parts?.group(1) == 'luma';
-      final url = (assets[token] ?? resolved[token] ?? FormattedInputController.customEmojiUrls[token])?.toString();
-      spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 1),
-        child: isLuma
-          ? LumaAnimatedEmoji(id: parts!.group(2)!, size: size)
-          : url == null || url.isEmpty
-            ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 22))
-            : Image.network(url, width: size, height: size, fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => SizedBox(width: size, height: size, child: const Icon(Icons.emoji_emotions_outlined, size: 22))),
-      )));
-      cursor = match.end;
-    }
-    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
-    return RichText(text: TextSpan(style: style, children: spans));
-  }
-
-  @override Widget build(BuildContext context) {
-    final needsLookup = _customEmojiToken.allMatches(text).any((m) =>
-      assets[m.group(0)] == null && FormattedInputController.customEmojiUrls[m.group(0)] == null);
-    if (!needsLookup) return _render(const {});
-    return FutureBuilder<Map<String, String>>(
-      future: resolveCustomEmojiAssetsForText(text),
-      builder: (context, snapshot) => _render(snapshot.data ?? const {}),
-    );
-  }
-}
-
-Future<Map<String, String>> resolveCustomEmojiAssetsForText(String text) async {
-  final assets = customEmojiAssetsForText(text);
-  final re = RegExp(r'\[\[lumaemoji:([^:\]]+):([^\]]+)\]\]');
-  final missing = <String, Set<String>>{};
-  for (final match in re.allMatches(text)) {
-    final token = match.group(0)!;
-    if (assets.containsKey(token)) continue;
-    missing.putIfAbsent(match.group(1)!, () => <String>{}).add(match.group(2)!);
-  }
-  for (final entry in missing.entries) {
-    try {
-      final snap = await FirebaseFirestore.instance.collection('custom_emoji_packs').doc(entry.key).get();
-      final items = snap.data()?['items'];
-      if (items is! List) continue;
-      for (final raw in items.whereType<Map>()) {
-        final item = Map<String, dynamic>.from(raw);
-        final id = item['id']?.toString();
-        final url = item['url']?.toString();
-        if (id != null && entry.value.contains(id) && url != null && url.isNotEmpty) {
-          final token = '[[lumaemoji:' + entry.key + ':' + id + ']]';
-          assets[token] = url;
-          FormattedInputController.registerCustomEmoji(token, url);
-        }
-      }
-    } catch (_) {}
-  }
-  return assets;
-}
-
-Map<String, String> customEmojiAssetsForText(String text) {
-  final assets = <String, String>{};
-  for (final match in _customEmojiToken.allMatches(text)) {
-    final token = match.group(0)!;
-    final url = FormattedInputController.customEmojiUrls[token];
-    if (url != null && url.isNotEmpty) assets[token] = url;
-  }
-  return assets;
-}
-
-List<InlineSpan> customEmojiInputSpans(String text, TextStyle style) {
-  final spans = <InlineSpan>[];
-  final size = isCustomEmojiOnlyText(text) ? 52.0 : (style.fontSize ?? 15.0) * 1.8;
-  var cursor = 0;
-  for (final match in _customEmojiToken.allMatches(text)) {
-    if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start), style: style));
-    final token = match.group(0)!;
-    final url = FormattedInputController.customEmojiUrls[token];
-    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child: url == null || url.isEmpty
-      ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 18))
-      : Image.network(url, width: size, height: size, fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => SizedBox(width: size, height: size))));
+    spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, child:
+      payload.length == 2 && payload.first == 'luma'
+        ? LumaAnimatedEmoji(id: payload[1], size: size)
+        : url == null || url.isEmpty
+          ? SizedBox(width: size, height: size, child: const Icon(Icons.auto_awesome, size: 18))
+          : Image.network(url, width: size, height: size, fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => SizedBox(width: size, height: size))));
     cursor = match.end;
   }
   if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor), style: style));
