@@ -580,7 +580,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await _loadUserFlags();
       final auth = Provider.of<LumaAuthProvider>(context, listen: false);
-      final uid = auth.user?.uid ?? auth.mockUserId;
+      final uid = auth.currentUserId ?? auth.user?.uid ?? auth.mockUserId;
       if (uid == null) return;
       await AccountManager.upsert(SavedAccount(
         uid: uid,
@@ -605,6 +605,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_isPremium || _accounts.length >= limit) {
       _toast(_isPremium ? 'Premium allows up to $limit accounts' : 'Multiple accounts require Luma Premium');
       return;
+    }
+    final auth = Provider.of<LumaAuthProvider>(context, listen: false);
+    final activeUid = auth.currentUserId;
+    if (activeUid != null && activeUid.isNotEmpty) {
+      await AccountManager.upsert(
+        SavedAccount(
+          uid: activeUid,
+          name: auth.displayName ?? auth.userName ?? 'Account',
+          email: auth.email ?? '',
+          photoUrl: auth.userPhotoUrl,
+        ),
+        premium: true,
+      );
+      _accounts = await AccountManager.load();
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('account_add_in_progress', true);
