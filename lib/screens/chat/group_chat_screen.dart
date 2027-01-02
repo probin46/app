@@ -2695,7 +2695,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     if (_highlightId == id) bubbleColor = Color.alphaBlend(_kAccent.withOpacity(0.35), baseColor);
 
     final screenW = MediaQuery.of(context).size.width;
-    final maxW = math.min(screenW * 0.88, 380.0);
+    final maxW = math.min(screenW * 0.84, 360.0);
     final mediaW = math.min(screenW * 0.60, 250.0);
     final nameColor = _colorForUid(senderId);
     final role = senderId != null ? _roleOf(senderId) : 'member';
@@ -2824,7 +2824,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       );
     } else {
       final kids = <Widget>[];
-      if (nameRow != null) kids.add(Padding(padding: const EdgeInsets.fromLTRB(10, 6, 10, 2), child: nameRow));
+      if (nameRow != null) kids.add(Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 1), child: nameRow));
       if (hasForward) {
         kids.add(Padding(
           padding: EdgeInsets.fromLTRB(10, nameRow == null ? 6 : 2, 10, 2),
@@ -2838,11 +2838,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
       kids.addAll(contents);
       if (!bareMedia && !inlineMeta) {
         kids.add(Padding(
-          padding: const EdgeInsets.fromLTRB(14, 7, 14, 9),
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
           child: ConstrainedBox(constraints: const BoxConstraints(minWidth: 76), child: Align(alignment: Alignment.centerRight, child: metaRow())),
         ));
       }
-      if (hasReactions) kids.add(Padding(padding: const EdgeInsets.fromLTRB(10, 0, 10, 6), child: _reactionsRow(m)));
+      if (hasReactions) kids.add(Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 4), child: _reactionsRow(m)));
 
       final intrinsic = hasReply && !isVisual && (type == 'text' || type == 'audio' || type == 'file');
       final stretch = isVisual || intrinsic;
@@ -2863,7 +2863,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
           : BoxDecoration(
           color: bubbleColor,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
+            topLeft: const Radius.circular(16),
             topRight: const Radius.circular(18),
             bottomLeft: Radius.circular((!isMe && lastInGroup) ? 5 : 18),
             bottomRight: Radius.circular((isMe && lastInGroup) ? 5 : 18),
@@ -4678,7 +4678,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> with WidgetsBindingOb
     } else if (!hideText && text.isNotEmpty && type != 'poll') {
       final names = (m['mention_names'] is List) ? (m['mention_names'] as List).map((e) => e.toString()).toList() : <String>[];
       final emojiAssets = m['custom_emoji_assets'] is Map ? Map<String, dynamic>.from(m['custom_emoji_assets'] as Map) : <String, dynamic>{};
-      final textStyle = TextStyle(color: textColor, fontSize: 18, height: 1.3);
+      final textStyle = TextStyle(color: textColor, fontSize: 15, height: 1.22);
       final hasCustomEmoji = RegExp(r'\[\[lumaemoji:[^\]]+\]\]').hasMatch(text);
       final rich = !hasCustomEmoji
           ? _RichMessageText(text: text, style: textStyle, mentionNames: names, mentionColor: _kAccent, linkColor: _kAccent, trailingSpace: inlineMeta != null ? metaW : 0)
