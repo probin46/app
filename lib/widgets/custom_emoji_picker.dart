@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../screens/chat/luma_animated_emoji.dart';
 
 /// Built-in Luma custom emoji packs. These are emoji characters (not stickers)
 /// and are available to every user without a Premium entitlement.
@@ -322,14 +323,14 @@ class _CustomEmojiPickerState extends State<CustomEmojiPicker> {
             ),
             itemCount: emojis.length,
             itemBuilder: (context, index) => GestureDetector(
-              onTap: () => _onEmojiTap(emojis[index]),
+              onTap: () => widget.onEmojiSelected(lumaEmojiToken(emojis[index])),
               child: Container(
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.03),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Text(emojis[index], style: const TextStyle(fontSize: 30)),
+                child: LumaAnimatedEmoji(id: lumaEmojiId(emojis[index]), size: 38),
               ),
             ),
           ),
