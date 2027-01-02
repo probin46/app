@@ -867,43 +867,7 @@ class _LumaChatAppState extends State<LumaChatApp> with WidgetsBindingObserver {
                       else
                         appContent,
                       if (broadcast != null && !maintenanceMode && !banned)
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: SafeArea(
-                            bottom: false,
-                            child: Material(
-                              color: const Color(0xFF263B68),
-                              elevation: 8,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 11,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      (broadcast['title'] ?? 'Luma announcement').toString(),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      (broadcast['body'] ?? '').toString(),
-                                      maxLines: 3,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(color: Colors.white),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+                        _BroadcastNotice(broadcast: broadcast),
 
                     ],
                   );
@@ -1505,5 +1469,108 @@ class ConnectivityService {
   void dispose() {
     _sub?.cancel();
     isOnline.dispose();
+  }
+}
+
+
+class _BroadcastNotice extends StatefulWidget {
+  final Map<String, dynamic> broadcast;
+
+  const _BroadcastNotice({required this.broadcast});
+
+  @override
+  State<_BroadcastNotice> createState() => _BroadcastNoticeState();
+}
+
+class _BroadcastNoticeState extends State<_BroadcastNotice> {
+  String? _dismissedKey;
+
+  String get _noticeKey => [
+    widget.broadcast['id'],
+    widget.broadcast['created_at'],
+    widget.broadcast['title'],
+    widget.broadcast['body'],
+  ].join('|');
+
+  @override
+  void didUpdateWidget(covariant _BroadcastNotice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = [
+      oldWidget.broadcast['id'],
+      oldWidget.broadcast['created_at'],
+      oldWidget.broadcast['title'],
+      oldWidget.broadcast['body'],
+    ].join('|');
+    if (oldKey != _noticeKey) _dismissedKey = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_dismissedKey == _noticeKey) return const SizedBox.shrink();
+    final title = (widget.broadcast['title'] ?? 'Luma announcement').toString();
+    final body = (widget.broadcast['body'] ?? '').toString();
+
+    return Positioned(
+      top: 8,
+      left: 16,
+      right: 16,
+      child: SafeArea(
+        bottom: false,
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 13, 8, 13),
+            decoration: BoxDecoration(
+              color: const Color(0xFF263B68),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.white.withOpacity(0.12)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.28),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                      if (body.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          body,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 14),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss announcement',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 21),
+                  onPressed: () => setState(() => _dismissedKey = _noticeKey),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
